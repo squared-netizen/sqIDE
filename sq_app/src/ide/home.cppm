@@ -4,7 +4,8 @@
 // This file is sqIDE's own (sqterm has none of it).
 //
 //   The buttons: sqmake's verbs for this build file (Build always; Run,
-//   Test, Install as it says) and its actions, from ws.home. A tap runs
+//   Test, Install as it says) and its actions, from ws.home, after GUI
+//   editor when the workspace has layouts (sq_app/layouts/). A tap runs
 //   `sqmake VERB` in the workspace through the Runner, which does not hold
 //   the model up; its output fills the panel below as it comes, and stays
 //   at its end unless it is dragged back.
@@ -43,7 +44,7 @@ public:
 private:
     struct Button {
         std::string label;
-        std::vector<std::string> argv;
+        std::vector<std::string> argv;  ///< what it runs; none: it opens the GUI editor
     };
 
     void read_home(std::string_view json);
