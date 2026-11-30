@@ -43,8 +43,21 @@ inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::state> theme_ge
     "term.theme_generation"};
 /// The screen, as sq::term::ScreenPublisher writes it.
 inline constexpr sq::messaging::SnapshotKey screen{"term.screen"};
-/// The shell has ended: Enter now closes sqterm.
+/// The shown session's program has ended: Enter now closes it (sqterm, with
+/// the last one).
 inline constexpr sq::messaging::Key<bool, sq::messaging::state> completed{"term.completed"};
+/// A new session, shown: empty, a login shell; otherwise a command for the
+/// shell to run (`cd DIR && exec nvim`), the session ending with it.
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> new_session{
+    "term.new_session"};
+/// Show the session at this place in the list (term.sessions), from 0.
+inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::do_> session{"term.session"};
+/// Close the session at this place: its program hung up if it still runs.
+inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::do_> close_session{
+    "term.close_session"};
+/// The sessions, UTF-8 text: the shown one's place on the first line, then a
+/// line each, "ENDED\tLABEL" (ENDED 0 or 1; LABEL its title, or what it runs).
+inline constexpr sq::messaging::SnapshotKey sessions{"term.sessions"};
 /// A selection's text, asked for: "from_line from_column to_line to_column"
 /// (sq::term::TextPoint's, decimal), either way round.
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> copy{"term.copy"};
@@ -133,24 +146,41 @@ public:
     Shell& operator=(Shell&&) = delete;
 
     /// The names it takes, as a part of a composite model (sq::messaging::Composite).
-    static constexpr std::array takes{addresses::input.name(), addresses::size.name(),
-                                      addresses::copy.name(), addresses::scroll.name(),
-                                      addresses::theme.name()};
+    static constexpr std::array takes{addresses::input.name(),   addresses::size.name(),
+                                      addresses::copy.name(),    addresses::scroll.name(),
+                                      addresses::theme.name(),   addresses::new_session.name(),
+                                      addresses::session.name(), addresses::close_session.name()};
 
     void start(sq::messaging::Telegraph& t);
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
     void readable(sq::messaging::Telegraph& t, int fd);
-    /// Whether `fd` is its shell's: a composite gives it only those.
-    [[nodiscard]] bool watches(int fd) const noexcept { return fd == pty_.fd(); }
+    /// Whether `fd` is one of its sessions': a composite gives it only those.
+    [[nodiscard]] bool watches(int fd) const noexcept;
 
 private:
+    /// One terminal and what runs in it (shell.cpp, "Sessions").
+    struct Session {
+        explicit Session(const sq::term::TerminalConfig& config) : terminal(config) {}
+        sq::term::Terminal terminal;
+        sq::term::Pty pty;
+        sq::term::ScreenPublisher publisher;
+        std::string label;  ///< what it runs: "zsh", or its command
+        /// Its program has ended (or never started): what is typed is dropped.
+        bool completed = false;
+    };
+
+    void environment();
     void install(sq::messaging::Telegraph& t);
-    void spawn(sq::messaging::Telegraph& t);
-    void ended(sq::messaging::Telegraph& t);
-    void complete(sq::messaging::Telegraph& t);
+    Session& add();
+    void spawn(sq::messaging::Telegraph& t, Session& session, std::string_view command);
+    void ended(sq::messaging::Telegraph& t, Session& session);
+    void show(sq::messaging::Telegraph& t, std::size_t which);
+    void close(sq::messaging::Telegraph& t, std::size_t which);
     void copy(sq::messaging::Telegraph& t, std::span<const std::byte> asked);
     void publish(sq::messaging::Telegraph& t);
+    void publish_list(sq::messaging::Telegraph& t);
     void say(std::string_view text);
+    [[nodiscard]] Session& shown() noexcept { return *sessions_[active_]; }
 
     Places places_;
     Theme theme_;  ///< the model's copy: the palette (term.theme reads it again)
@@ -159,12 +189,12 @@ private:
     std::array<std::string_view, 12> environment_{};
     std::size_t environment_count_ = 0;
     std::string program_;  ///< the prefix's zsh, or Android's sh without it
-    sq::term::Terminal terminal_;
-    sq::term::Pty pty_;
-    sq::term::ScreenPublisher publisher_;
+    bool have_zsh_ = false;
+    std::uint16_t columns_ = 80;  ///< the grid every session has (term.size)
+    std::uint16_t rows_ = 24;
+    std::vector<std::unique_ptr<Session>> sessions_;
+    std::size_t active_ = 0;  ///< the one shown, typed to
     std::unique_ptr<std::byte[]> buffer_;
-    /// The shell has ended (or never started): what is typed is dropped.
-    bool completed_ = false;
 };
 
 /// The fonts, the atlas and its texture. UI thread only.
@@ -228,6 +258,64 @@ private:
 Glyphs& glyphs();
 
 /// The terminal widget: the newest screen, drawn; what is typed, sent.
+/// Touch for a full-screen program (program_pane.cpp): while one runs on the
+/// alternate screen (nvim, less, man, htop), or a program takes the mouse,
+/// the terminal view gives the screen's touch to this pane, and its own
+/// (the scrollback, selecting) waits until the program ends.
+///
+/// A drag is the program's wheel at the finger where it takes the mouse
+/// (across too: its wheel's left and right), and a tap its click; otherwise
+/// cursor keys, Up or Down a line at a time (xterm's alternate scroll, CSI ?
+/// 1007). A flick keeps scrolling, slowing. What it sends, it appends to
+/// `out`: the view sends it to the program.
+class ProgramPane final {
+public:
+    /// The screen's grid, in the view's logical units.
+    struct Grid {
+        float cell_w = 0.0F;
+        float cell_h = 0.0F;
+        std::uint16_t columns = 0;
+        std::uint16_t rows = 0;
+    };
+
+    /// Whether the pane has the screen's touch, for a program's modes.
+    [[nodiscard]] static bool wanted(sq::term::TerminalModes modes) noexcept {
+        return modes.alternate_screen || modes.mouse != sq::term::MouseTracking::none;
+    }
+
+    void pointer(const sq::gui::PointerEvent& event, sq::term::TerminalModes modes, Grid grid,
+                 std::string& out);
+    /// A frame: a flick's lines.
+    void act(double delta_seconds, sq::term::TerminalModes modes, Grid grid, std::string& out);
+    /// A flick stops (the program ended, the pane let go).
+    void stop() noexcept { fling_ = 0.0; }
+
+private:
+    enum class Axis : std::uint8_t { none, vertical, horizontal };
+    void lines(std::int64_t n, float x, float y, sq::term::TerminalModes modes, Grid grid,
+               std::string& out) const;
+    void across(std::int64_t n, float x, float y, sq::term::TerminalModes modes, Grid grid,
+                std::string& out) const;
+    [[nodiscard]] static std::pair<std::uint16_t, std::uint16_t> cell_at(float x, float y,
+                                                                         Grid grid) noexcept;
+
+    float press_x_ = 0.0F;
+    float press_y_ = 0.0F;
+    float last_x_ = 0.0F;
+    float last_y_ = 0.0F;
+    float rest_y_ = 0.0F;  ///< part of a line dragged, not yet sent
+    float rest_x_ = 0.0F;  ///< part of a sideways step, not yet sent
+    Axis axis_ = Axis::none;
+    bool down_ = false;
+    bool moved_ = false;
+    double velocity_ = 0.0;  ///< lines a second the finger was moving, lately
+    std::chrono::steady_clock::time_point last_move_{};
+    double fling_ = 0.0;       ///< lines a second still scrolling after a flick
+    double fling_rest_ = 0.0;  ///< part of a line flung, not yet sent
+    float fling_x_ = 0.0F;
+    float fling_y_ = 0.0F;
+};
+
 class TerminalView final : public sq::gui::Widget {
 public:
     TerminalView(sq::Stage& stage, Glyphs& glyphs) noexcept;
@@ -268,6 +356,9 @@ private:
 
     void fit() noexcept;
     void send(std::string_view bytes) noexcept;
+    /// What the program pane made: to the program, not as typing (no
+    /// selection put away, no scrollback reset).
+    void to_program(std::string_view bytes) noexcept;
 
     // The selection (12.4).
     [[nodiscard]] sq::term::TextPoint point_at(float x, float y) const noexcept;
@@ -339,12 +430,24 @@ private:
     float drag_rest_ = 0.0F;     ///< part of a line dragged, not yet scrolled
     std::int64_t scrolled_ = 0;  ///< lines back, as asked
     bool dragging_ = false;
+    ProgramPane program_;         ///< a full-screen program's touch
+    bool program_touch_ = false;  ///< the pane has this touch, from its press to its lift
+    bool alternate_ = false;      ///< the snapshot's screen was the alternate one
     bool drawer_open_ = false;
     bool edge_press_ = false;                 ///< down by the left edge: may swipe the drawer in
     bool drawer_press_ = false;               ///< down while it is open
     std::optional<std::size_t> drawer_held_;  ///< the button held down
-    std::int64_t theme_generation_ = -1;      ///< the theme read: term.theme_generation's
-    float drawer_x_ = 0.0F;                   ///< where that press went down
+    /// The sessions (term.sessions): each one's label, and whether it ended.
+    struct SessionRow {
+        std::string label;
+        bool ended = false;
+    };
+    std::vector<SessionRow> sessions_;
+    std::size_t shown_session_ = 0;        ///< the one shown
+    std::uint64_t sessions_sequence_ = 0;  ///< the list read
+    [[nodiscard]] std::size_t drawer_count() const noexcept;
+    std::int64_t theme_generation_ = -1;  ///< the theme read: term.theme_generation's
+    float drawer_x_ = 0.0F;               ///< where that press went down
     float drawer_y_ = 0.0F;
 };
 

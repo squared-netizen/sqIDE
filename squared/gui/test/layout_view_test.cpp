@@ -1,0 +1,450 @@
+// LayoutView: a layout shown as its widgets for an editor. Every node's
+// widget known, a touch selecting the node under it instead of acting (a
+// button's tap sends nothing), a list's rows selecting the list, the outline
+// drawn over the selected node, custom types made by the caller's hook, the
+// camera (a drag pans, a pinch zooms, a phone's screen fitted), the pointer,
+// and a layout that fails its check showing nothing. With it what an editor
+// steers it with: ScaledPainter, Joystick and TrackPad.
+
+#include <stdio.h>
+
+import sq.gui;
+import sq.messaging;
+
+import std;
+
+using namespace sq::gui;
+using sq::messaging::do_;
+using sq::messaging::Key;
+using sq::messaging::state;
+using sq::messaging::with_uid;
+
+namespace
+{
+
+// A test fails loudly, with its line, in any build.
+#define CHECK( ... )                                                                               \
+    do {                                                                                           \
+        if( !( __VA_ARGS__ ) ) {                                                                   \
+            std::fprintf( stderr, "layout_view_test.cpp:%d: %s\n", __LINE__, #__VA_ARGS__ );       \
+            std::abort();                                                                          \
+        }                                                                                          \
+    } while( false )
+
+inline constexpr Key<void, do_> game_start{ "game.start" };
+inline constexpr Key<std::string_view, state, with_uid> item_name{ "item.name" };
+inline constexpr Key<std::int64_t, state, with_uid> inventory{ "inventory" };
+
+/// Text 8 units a character, 16 high; the outlines drawn.
+class Recording final : public Painter
+{
+    public:
+        std::vector<Rectangle> strokes;
+        std::vector<float> thicknesses;
+        std::vector<Rectangle> fills;
+        std::vector<Rectangle> clips;
+        struct Text
+        {
+                std::string text;
+                float x;
+                float y;
+        };
+        std::vector<Text> texts;
+
+        [[nodiscard]] Size measure_text( std::string_view text ) override
+        {
+            return { 8.0F * static_cast<float>( text.size() ), 16.0F };
+        }
+        void fill_rectangle( const Rectangle &rectangle, sq::graphics::Color ) override
+        {
+            fills.push_back( rectangle );
+        }
+        void stroke_rectangle( const Rectangle &rectangle, sq::graphics::Color,
+                               float thickness ) override
+        {
+            strokes.push_back( rectangle );
+            thicknesses.push_back( thickness );
+        }
+        void draw_region( const sq::graphics::TextureRegion &, const Rectangle &,
+                          sq::graphics::Color ) override
+        {}
+        void draw_text( std::string_view text, float x, float y, sq::graphics::Color ) override
+        {
+            texts.push_back( { std::string( text ), x, y } );
+        }
+        void push_clip( const Rectangle &rectangle ) override { clips.push_back( rectangle ); }
+        void pop_clip() override {}
+};
+
+struct Scratch
+{
+        std::array<LayoutNode, 32> nodes{};
+        std::array<char, 512> text{};
+        std::array<float, 16> numbers{};
+};
+
+/// The middle of a rectangle.
+struct Point
+{
+        float x;
+        float y;
+};
+[[nodiscard]] Point middle( Rectangle at )
+{
+    return { at.x + ( at.width / 2.0F ), at.y + ( at.height / 2.0F ) };
+}
+
+[[nodiscard]] bool same( Rectangle a, Rectangle b )
+{
+    return std::fabs( a.x - b.x ) < 0.01F && std::fabs( a.y - b.y ) < 0.01F &&
+           std::fabs( a.width - b.width ) < 0.01F && std::fabs( a.height - b.height ) < 0.01F;
+}
+
+struct Told
+{
+        int times = 0;
+        std::size_t node = LayoutView::none;
+};
+
+void told( void *context, std::size_t node ) noexcept
+{
+    auto &seen = *static_cast<Told *>( context );
+    ++seen.times;
+    seen.node = node;
+}
+
+std::unique_ptr<Widget> make_dial( void *context, std::string_view name )
+{
+    ++*static_cast<int *>( context );
+    if( name != "dial" ) {
+        return nullptr;
+    }
+    return std::make_unique<Label>( "dial" );
+}
+
+[[nodiscard]] bool near( float a, float b )
+{
+    return std::fabs( a - b ) < 0.01F;
+}
+
+/// A painter wrapped, moved by (10, 20) and twice the size.
+void scales_what_it_paints()
+{
+    Recording target;
+    ScaledPainter through( target );
+    through.set_transform( 10.0F, 20.0F, 2.0F );
+    through.fill_rectangle( { 1.0F, 2.0F, 3.0F, 4.0F }, sq::graphics::Color::white() );
+    CHECK( same( target.fills.back(), { 12.0F, 24.0F, 6.0F, 8.0F } ) );
+    through.stroke_rectangle( { 0.0F, 0.0F, 5.0F, 5.0F }, sq::graphics::Color::white(), 1.5F );
+    CHECK( same( target.strokes.back(), { 10.0F, 20.0F, 10.0F, 10.0F } ) &&
+           near( target.thicknesses.back(), 3.0F ) );
+    through.push_clip( { 5.0F, 5.0F, 1.0F, 1.0F } );
+    CHECK( same( target.clips.back(), { 20.0F, 30.0F, 2.0F, 2.0F } ) );
+    // Measured as laid out, unscaled; drawn where it lands (no bitmap font
+    // here, so only moved).
+    CHECK( near( through.measure_text( "abc" ).width, 24.0F ) );
+    through.draw_text( "abc", 3.0F, 4.0F, sq::graphics::Color::white() );
+    CHECK( target.texts.back().text == "abc" && near( target.texts.back().x, 16.0F ) &&
+           near( target.texts.back().y, 28.0F ) );
+    CHECK( through.default_font() == nullptr );
+    // A scale that is no scale is ignored.
+    through.set_transform( 0.0F, 0.0F, 0.0F );
+    CHECK( near( through.scale(), 2.0F ) );
+}
+
+struct HeldSeen
+{
+        int times = 0;
+        float x = 0.0F;
+        float y = 0.0F;
+        double seconds = 0.0;
+};
+
+void held( void *context, float x, float y, double seconds ) noexcept
+{
+    auto &seen = *static_cast<HeldSeen *>( context );
+    ++seen.times;
+    seen.x = x;
+    seen.y = y;
+    seen.seconds = seconds;
+}
+
+/// A joystick filling a 400 x 600 screen: its centre (200, 300), its knob
+/// 160 across, so 120 of travel.
+void joystick_is_a_rate()
+{
+    Ui ui( 400.0F, 600.0F );
+    Recording painter;
+    auto made = std::make_unique<Joystick>();
+    Joystick &stick = *made;
+    ui.set_content( std::move( made ) );
+    ui.layout( painter );
+    HeldSeen seen;
+    stick.set_on_held( held, &seen );
+
+    // Pushed all the way right: 1, told each frame for as long as it is held.
+    CHECK( ui.pointer( PointerAction::down, 320.0F, 300.0F ) );
+    CHECK( stick.held() && near( stick.knob_x(), 1.0F ) && near( stick.knob_y(), 0.0F ) );
+    stick.act( 0.5 );
+    CHECK( seen.times == 1 && near( seen.x, 1.0F ) && seen.seconds == 0.5 );
+    // Further than its travel, diagonally: kept on the unit circle.
+    CHECK( ui.pointer( PointerAction::move, 500.0F, 500.0F ) );
+    CHECK( near( std::hypot( stick.knob_x(), stick.knob_y() ), 1.0F ) && stick.knob_y() > 0.0F );
+    // In the dead zone: nothing, though held.
+    CHECK( ui.pointer( PointerAction::move, 205.0F, 300.0F ) );
+    CHECK( stick.knob_x() == 0.0F );
+    stick.act( 0.5 );
+    CHECK( seen.times == 1 );
+    // Let go: back to the centre, and nothing told.
+    CHECK( ui.pointer( PointerAction::move, 260.0F, 300.0F ) );
+    CHECK( near( stick.knob_x(), 0.5F ) );
+    CHECK( ui.pointer( PointerAction::up, 260.0F, 300.0F ) );
+    CHECK( !stick.held() && stick.knob_x() == 0.0F );
+    stick.act( 0.5 );
+    CHECK( seen.times == 1 );
+    stick.set_dead_zone( 2.0F );
+    CHECK( near( stick.dead_zone(), 0.95F ) );
+    ui.paint( painter ); // the default skin draws a background and a knob
+    CHECK( painter.fills.size() >= 2 );
+}
+
+struct PadSeen
+{
+        float dx = 0.0F;
+        float dy = 0.0F;
+        int moves = 0;
+        std::vector<int> taps;
+};
+
+void pad_moved( void *context, float dx, float dy ) noexcept
+{
+    auto &seen = *static_cast<PadSeen *>( context );
+    seen.dx += dx;
+    seen.dy += dy;
+    ++seen.moves;
+}
+
+void pad_tapped( void *context, int taps ) noexcept
+{
+    static_cast<PadSeen *>( context )->taps.push_back( taps );
+}
+
+void track_pad_moves_and_taps()
+{
+    Ui ui( 400.0F, 600.0F );
+    Recording painter;
+    auto made = std::make_unique<TrackPad>();
+    TrackPad &pad = *made;
+    ui.set_content( std::move( made ) );
+    ui.layout( painter );
+    PadSeen seen;
+    pad.set_on_move( pad_moved, &seen );
+    pad.set_on_tap( pad_tapped, &seen );
+    CHECK( near( pad.speed(), 1.5F ) );
+
+    // Inside the slop: nothing moves yet. Past it: all of the way, times the speed.
+    CHECK( ui.pointer( PointerAction::down, 100.0F, 100.0F ) );
+    CHECK( pad.touched() );
+    CHECK( ui.pointer( PointerAction::move, 105.0F, 100.0F ) );
+    CHECK( seen.moves == 0 );
+    CHECK( ui.pointer( PointerAction::move, 130.0F, 110.0F ) );
+    CHECK( near( seen.dx, 45.0F ) && near( seen.dy, 15.0F ) );
+    CHECK( ui.pointer( PointerAction::move, 120.0F, 110.0F ) );
+    CHECK( near( seen.dx, 30.0F ) );
+    CHECK( ui.pointer( PointerAction::up, 120.0F, 110.0F ) );
+    CHECK( !pad.touched() && seen.taps.empty() ); // it moved: no tap
+
+    // Taps: one, then a second soon after (a double), then one alone.
+    const auto tap = [&] {
+        CHECK( ui.pointer( PointerAction::down, 50.0F, 50.0F ) );
+        CHECK( ui.pointer( PointerAction::up, 52.0F, 50.0F ) );
+    };
+    tap();
+    pad.act( 0.1 );
+    tap();
+    pad.act( 1.0 );
+    tap();
+    CHECK( ( seen.taps == std::vector<int>{ 1, 2, 1 } ) );
+}
+
+} // namespace
+
+int main()
+{
+    Ui ui( 400.0F, 600.0F );
+    Recording painter;
+    auto made = std::make_unique<LayoutView>();
+    LayoutView &view = *made;
+    ui.set_content( std::move( made ) );
+
+    // Nodes: 0 Title, 1 Start (taps game.start), 2 table, 3 Inside,
+    // 4 list, 5 its row's table, 6 the row's label, 7 dial.
+    Scratch scratch;
+    LayoutWriter writer( scratch.nodes, scratch.text, scratch.numbers );
+    writer.add<Label>( "Title" );
+    writer.add<Button>( "Start" ).tap( game_start );
+    writer.row();
+    writer.add<Table>().add<Label>( "Inside" );
+    writer.row();
+    NodeWriter row = writer.add_list( inventory ).grow().span( 2 ).add<Table>();
+    row.add<Label>( "-" ).bind( item_name );
+    writer.row();
+    writer.add_custom( "dial" );
+    CHECK( writer.complete() );
+
+    int customs = 0;
+    LayoutHooks hooks;
+    hooks.custom = make_dial;
+    hooks.context = &customs;
+    CHECK( view.show( writer.layout(), ui.skin(), hooks ).ok() );
+    scratch = {}; // the layout need not outlive show
+    CHECK( customs == 1 );
+    CHECK( view.node_count() == 8 );
+    // Every node has its widget, but a list's row: built for each row shown.
+    CHECK( static_cast<Label *>( view.widget_of( 0 ) )->text() == "Title" );
+    CHECK( static_cast<Button *>( view.widget_of( 1 ) )->text() == "Start" );
+    CHECK( actor_cast<Table>( view.widget_of( 2 ) ) != nullptr );
+    CHECK( static_cast<Label *>( view.widget_of( 3 ) )->text() == "Inside" );
+    CHECK( actor_cast<List>( view.widget_of( 4 ) ) != nullptr );
+    CHECK( view.widget_of( 5 ) == nullptr && view.widget_of( 6 ) == nullptr ); // a row's
+    CHECK( static_cast<Label *>( view.widget_of( 7 ) )->text() == "dial" );
+    CHECK( view.widget_of( 8 ) == nullptr );
+    CHECK( view.selected() == LayoutView::none );
+
+    ui.layout( painter );
+    ui.paint( painter );
+    CHECK( painter.strokes.empty() ); // nothing selected, nothing outlined
+    auto &list = *actor_cast<List>( view.widget_of( 4 ) );
+    CHECK( list.count() == LayoutView::list_rows && list.rows_built() > 0 );
+
+    // A touch on the button selects it, and taps nothing.
+    Told seen;
+    view.set_on_select( told, &seen );
+    const Rectangle start = view.bounds_of( 1 );
+    CHECK( start.width > 0.0F && start.height > 0.0F );
+    const Point on_start = middle( start );
+    CHECK( view.node_at( on_start.x, on_start.y ) == 1 );
+    CHECK( ui.pointer( PointerAction::down, on_start.x, on_start.y ) );
+    CHECK( ui.pointer( PointerAction::up, on_start.x, on_start.y ) );
+    CHECK( view.selected() == 1 && seen.times == 1 && seen.node == 1 );
+
+    // Its outline, over everything.
+    painter.strokes.clear();
+    ui.paint( painter );
+    CHECK( painter.strokes.size() == 1 && same( painter.strokes.back(), start ) );
+
+    // The deepest node: the label inside the table, not the table.
+    const Point inside = middle( view.bounds_of( 3 ) );
+    CHECK( view.node_at( inside.x, inside.y ) == 3 );
+    // A row of the list is the list's: rows are no nodes.
+    const Rectangle listed = view.bounds_of( 4 );
+    CHECK( view.node_at( listed.x + 2.0F, listed.y + 2.0F ) == 4 );
+    // Nothing there: none, and the selection goes.
+    CHECK( view.node_at( 399.0F, 599.0F ) == LayoutView::none );
+    CHECK( ui.pointer( PointerAction::down, 399.0F, 599.0F ) );
+    CHECK( ui.pointer( PointerAction::up, 399.0F, 599.0F ) );
+    CHECK( view.selected() == LayoutView::none && seen.times == 2 );
+    painter.strokes.clear();
+    ui.paint( painter );
+    CHECK( painter.strokes.empty() );
+
+    // A drag pans, and selects nothing.
+    const LayoutView::Camera before = view.camera();
+    CHECK( ui.pointer( PointerAction::down, 200.0F, 300.0F ) );
+    CHECK( ui.pointer( PointerAction::move, 240.0F, 290.0F ) );
+    CHECK( ui.pointer( PointerAction::up, 240.0F, 290.0F ) );
+    CHECK( near( view.camera().x, before.x - ( 40.0F / before.zoom ) ) &&
+           near( view.camera().y, before.y + ( 10.0F / before.zoom ) ) );
+    CHECK( seen.times == 2 );
+
+    // Zoomed around a point: what is under it stays under it.
+    const Point on = middle( view.bounds_of( 1 ) );
+    view.zoom_by( 2.0F, on.x, on.y );
+    CHECK( near( view.camera().zoom, before.zoom * 2.0F ) );
+    CHECK( view.node_at( on.x, on.y ) == 1 );
+    const Rectangle bigger = view.bounds_of( 1 );
+    CHECK( near( bigger.width, start.width * 2.0F ) );
+    view.zoom_by( 1000.0F, 0.0F, 0.0F );
+    CHECK( near( view.camera().zoom, LayoutView::maximum_zoom ) );
+
+    // A pinch zooms by how far the fingers moved apart; the finger that began
+    // it selects nothing as it lifts.
+    view.set_camera( { 0.0F, 0.0F, 1.0F } );
+    CHECK( ui.pointer( PointerAction::down, 10.0F, 10.0F ) );
+    CHECK( ui.pinch( { PinchPhase::begin, 1.0F, 100.0F, 100.0F } ) );
+    CHECK( ui.pinch( { PinchPhase::change, 1.5F, 100.0F, 100.0F } ) );
+    CHECK( ui.pinch( { PinchPhase::change, 3.0F, 100.0F, 100.0F } ) );
+    CHECK( ui.pinch( { PinchPhase::end, 3.0F, 100.0F, 100.0F } ) );
+    CHECK( near( view.camera().zoom, 3.0F ) );
+    CHECK( near( view.camera().x, 100.0F - ( 100.0F / 3.0F ) ) );
+    static_cast<void>( ui.pointer( PointerAction::up, 10.0F, 10.0F ) );
+    CHECK( seen.times == 2 );
+
+    // A phone's screen, fitted: as large as fits, centred.
+    view.set_design_size( { 360.0F, 800.0F } );
+    view.fit();
+    ui.layout( painter );
+    CHECK( near( view.design_size().width, 360.0F ) );
+    const float fitted = std::min( 368.0F / 360.0F, 568.0F / 800.0F );
+    CHECK( near( view.camera().zoom, fitted ) );
+    CHECK( near( ( 180.0F - view.camera().x ) * fitted, 200.0F ) &&
+           near( ( 400.0F - view.camera().y ) * fitted, 300.0F ) );
+    // Laid out on it: the widgets' design bounds are in its units.
+    const Rectangle title = view.design_bounds_of( 0 );
+    CHECK( title.x >= 0.0F && title.x + title.width <= 360.0F );
+    const Rectangle seen_title = view.bounds_of( 0 );
+    CHECK( near( seen_title.width, title.width * fitted ) );
+
+    // Painted through the camera: the screen, then the widgets, scaled.
+    painter.fills.clear();
+    ui.paint( painter );
+    CHECK( painter.fills.size() >= 2 );
+    CHECK( same( painter.fills[0], { 0.0F, 0.0F, 400.0F, 600.0F } ) ); // the backdrop
+    CHECK( same( painter.fills[1],
+                 { ( 0.0F - view.camera().x ) * fitted, ( 0.0F - view.camera().y ) * fitted,
+                   360.0F * fitted, 800.0F * fitted } ) );
+
+    // The pointer: at the centre when first shown, kept inside, and what it
+    // points at selected on asking.
+    view.set_pointer_shown( true );
+    CHECK( view.pointer_shown() && near( view.pointer_x(), 200.0F ) &&
+           near( view.pointer_y(), 300.0F ) );
+    view.move_pointer( -1000.0F, 5.0F );
+    CHECK( near( view.pointer_x(), 0.0F ) && near( view.pointer_y(), 305.0F ) );
+    const Point aim = middle( view.bounds_of( 1 ) );
+    view.set_pointer( aim.x, aim.y );
+    CHECK( view.select_at_pointer() == 1 && seen.times == 3 && seen.node == 1 );
+    CHECK( view.select_at_pointer() == 1 && seen.times == 3 ); // no change, not told
+    painter.fills.clear();
+    painter.strokes.clear();
+    ui.paint( painter );
+    CHECK( painter.strokes.size() == 1 );
+    // Its two arms, last, at the pointer.
+    CHECK( painter.fills.size() >= 2 && near( middle( painter.fills.back() ).x, aim.x ) &&
+           near( middle( painter.fills.back() ).y, aim.y ) );
+    view.set_pointer_shown( false );
+    view.set_pointer( std::numeric_limits<float>::infinity(), 0.0F ); // not a place: ignored
+    CHECK( near( view.pointer_x(), aim.x ) );
+
+    // Selected from outside: the hook is not told.
+    view.select( 7 );
+    CHECK( view.selected() == 7 && seen.times == 3 );
+    view.select( 99 );
+    CHECK( view.selected() == LayoutView::none );
+
+    // A layout that fails its check shows nothing.
+    const LayoutNode bad[] = { { .inside = 1, .type = NodeType::label },
+                               { .type = NodeType::label } };
+    const LayoutCheck refused =
+        view.show( Layout( "bad", LayoutKind::screen, bad, {} ), ui.skin() );
+    CHECK( refused.problem == LayoutProblem::bad_text ||
+           refused.problem == LayoutProblem::not_a_container );
+    CHECK( view.node_count() == 0 && view.node_at( 10.0F, 10.0F ) == LayoutView::none );
+
+    scales_what_it_paints();
+    joystick_is_a_rate();
+    track_pad_moves_and_taps();
+
+    std::printf( "layout_view: all assertions passed\n" );
+    return 0;
+}

@@ -201,7 +201,8 @@ files need a way in are added to sqterm first, doing nothing there.
 - **squared-pg**: the template template (and the kit and package
   templates, if they are not there yet).
 - **squared**: `gui::LayoutView` (a compiled layout drawn into a rectangle,
-  scaled; taps to the GUI editor), before the GUI editor.
+  scaled; taps to the GUI editor), before the GUI editor. Done: squared
+  1.4.0, with its camera and pointer, `Joystick` and `TrackPad`.
 - **packages**: `sqide-nvim` (the plugin, `actions.lua`'s default), nvim-dap,
   a file tree; clangd if llvm-tools lacks it.
 
@@ -219,22 +220,43 @@ for a hex value; Reset puts back cyberpunk dream.
 
 ## The GUI editor
 
-Portrait, the palette on top (as the pixel editor does):
+Portrait, the palette on top (as the pixel editor does), two pads at the
+bottom: a joystick for the camera, a track pad for a pointer, so a finger
+never covers what it picks (2026-11-30).
 
 ```
 ┌─────────────────────────────────┐
 │ [lbl][btn][sld][tgl][txt][img]… │  widget palette, two rows, scrolls
 │ [row][stk][scr][lst][pane]…     │
 ├─────────────────────────────────┤
-│        live preview, scaled     │  the selected widget outlined, handles
-│ (✥ pan)                (🔍 zoom) │  over it
-├──── settings.json · rows[1][0] ─┤  the file, the selected path
-│ [select][move][size][dup][del]  │  tools
-│ [props][tree][check][undo][⌨ ]  │  ⌨: the terminal
-└─────────────────────────────────┘
+│ settings.json · rows[1][0]      │  the file, the selected path
+│        live preview, scaled     │  the selected widget outlined; the
+│              ┼                  │  pointer; drag pans, pinch zooms
+├─────────────────────────────────┤
+│ button "Start" · tap push game  │  what the selected widget is
+│ ( camera )        [ pointer   ] │  joystick: pans while held; track pad:
+└─────────────────────────────────┘  moves the pointer, tap selects
 ```
 
 Landscape: the palette on the left, the tools on the right.
+
+**Read-only first** (sq_app/src/ide/editor.cpp): Home's **GUI editor**
+button, on a workspace with `sq_app/layouts/`, shows its layouts, read as
+the build reads them (squared's layout_file, as `sqgui.reading` does: a
+file that does not read shows the build's problems, in its words). The
+preview is squared's `gui::LayoutView` (1.4.0), on a phone's screen
+(360×760, or landscape); the pads are its `Joystick` and `TrackPad`. A tap
+on the preview, or on the track pad, selects the widget there (the pointer's,
+for the pad); a double tap on the pad, the one holding it. The selected
+widget's path is the build's (`rows[1][0].nodes[2]`), and below the preview,
+what it is: its type and words, its bind and tap, its cell. The right
+drawer: the next and the previous file, Fit, Portrait or landscape, Read
+again. Nothing is written yet: the Editor part (sqgui's edits, undo) comes
+with editing, and the palette and the tools with it.
+
+One finger at a time on the pads for now: the Stage makes any second finger
+a pinch. Both at once needs a widget that keeps its fingers from the pinch
+(squared).
 
 - **Drag from the palette** into the preview: the gaps between cells and
   rows light up as targets; the drop is `insert`. **Drag a widget**: `move`.

@@ -135,6 +135,9 @@ void HomeView::read_home(std::string_view json) {
             }
         }
     }
+    if (has_layouts(path_)) {
+        buttons_.push_back({.label = "GUI editor", .argv = {}});
+    }
     if (const sq::data::JsonValue* verbs = home.find("verbs");
         verbs != nullptr && verbs->array_if() != nullptr) {
         for (const auto& v : *verbs->array_if()) {
@@ -179,6 +182,11 @@ void HomeView::read_output(std::string_view json) {
 }
 
 void HomeView::run(const Button& b) {
+    if (b.argv.empty()) {
+        set_editor_workspace(path_);
+        go_editor(stage_);
+        return;
+    }
     if (path_.empty() || run_state_ == "running") {
         return;
     }
@@ -333,7 +341,10 @@ bool HomeView::pointer_event(const sq::gui::PointerEvent& event) {
     }
     switch (event.action) {
         case PointerAction::down:
-            pressed_ = run_state_ == "running" ? std::nullopt : button_at(event.x, event.y);
+            pressed_ = button_at(event.x, event.y);
+            if (pressed_ && run_state_ == "running" && !buttons_[*pressed_].argv.empty()) {
+                pressed_.reset();  // one run at a time; the GUI editor runs nothing
+            }
             in_panel_ = event.y >= panel_top();
             last_y_ = event.y;
             return true;
