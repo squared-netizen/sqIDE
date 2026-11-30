@@ -8,9 +8,16 @@
 // Terminal and the whole screen is published as a snapshot; the UI draws the
 // newest one. When the shell ends, the terminal says so as Termux does,
 // `[Process completed (code N) - press Enter]`, and what is typed after is
-// dropped: Enter closes sqterm (the widget sees term.completed and quits the
-// app). One session for now; with several (later), only the last one's end
-// will close the app.
+// dropped: Enter closes that session (the widget sees term.completed), and
+// sqterm with the last one.
+//
+// Sessions: several terminals, each its own program in its own pty, one
+// shown (term.session) and typed to; the others keep running, their output
+// read into their terminals as it comes. A new one (term.new_session) is a
+// login shell, or a command the shell runs (sqIDE's Code: `cd DIR && exec
+// nvim`); the list (term.sessions) is published when one starts, ends,
+// changes its title or is closed. Every session has the grid the widget
+// asked for, and the theme's palette.
 //
 // A selection's text (do term.copy, two places) is made here, where the
 // scrollback is: Terminal::copy_text into the snapshot term.copied, which the
@@ -40,22 +47,63 @@ constexpr int key_wait_ms = 100;
 
 /// Android's shell: what runs when the prefix has no zsh.
 constexpr std::string_view android_shell = "/system/bin/sh";
-/// zsh as a login shell: it reads $PREFIX/etc/zprofile and ~/.zprofile too.
-constexpr std::array<std::string_view, 1> login{"-l"};
 
 }  // namespace
 
 Shell::Shell(Places places)
     : places_(std::move(places)),
       theme_(read_theme(places_.home)),
-      terminal_(sq::term::TerminalConfig{.columns = 80, .rows = 24, .palette = theme_.palette}),
       buffer_(std::make_unique_for_overwrite<std::byte[]>(buffer_bytes)) {}
 
 Shell::~Shell() = default;
 
+bool Shell::watches(int fd) const noexcept {
+    return std::ranges::any_of(sessions_,
+                               [fd](const auto& session) { return session->pty.fd() == fd; });
+}
+
 void Shell::start(sq::messaging::Telegraph& t) {
+    environment();
+    static_cast<void>(add());  // the first session: the unpacking is said in it
     install(t);
-    spawn(t);
+    spawn(t, shown(), {});
+    publish_list(t);
+}
+
+void Shell::environment() {
+    // zsh from the prefix when it is there; Android's sh when it is not.
+    const std::string zsh = places_.prefix + "/bin/zsh";
+    have_zsh_ = !places_.prefix.empty() && ::access(zsh.c_str(), X_OK) == 0;
+    program_ = have_zsh_ ? zsh : std::string(android_shell);
+    // The environment every session starts with; $PREFIX/etc/zshrc and the
+    // user's ~/.zshrc add the rest.
+    const std::string bin = places_.prefix.empty() ? std::string() : places_.prefix + "/bin:";
+    // Android's trust store, for curl (pkg's downloads) and what else
+    // speaks TLS: the one Google Play updates (Android 14 and later) where it
+    // is there, else the system's.
+    const char* certificates = ::access("/apex/com.android.conscrypt/cacerts", R_OK) == 0
+                                   ? "/apex/com.android.conscrypt/cacerts"
+                                   : "/system/etc/security/cacerts";
+    const std::array<std::string, 12> text{
+        "TERM=sqterm",
+        "COLORTERM=truecolor",
+        "LANG=en_US.UTF-8",
+        "HOME=" + places_.home,
+        "TMPDIR=" + places_.tmp,
+        "PREFIX=" + places_.prefix,
+        "PATH=" + bin + "/system/bin:/system/xbin",
+        "SHELL=" + program_,
+        "SQTERM=1",
+        // What Android's own tools (am, pm) look for, as an app's process has them.
+        "ANDROID_DATA=/data",
+        "ANDROID_ROOT=/system",
+        std::string("SSL_CERT_DIR=") + certificates,
+    };
+    environment_text_ = text;
+    environment_count_ = 0;
+    for (const std::string& line : environment_text_) {
+        environment_[environment_count_++] = line;
+    }
 }
 
 void Shell::install(sq::messaging::Telegraph& t) {
@@ -91,78 +139,67 @@ void Shell::install(sq::messaging::Telegraph& t) {
     places_.index.shrink_to_fit();
 }
 
-void Shell::spawn(sq::messaging::Telegraph& t) {
-    pty_ = sq::term::Pty{};
-    // zsh from the prefix when it is there; Android's sh when it is not.
-    const std::string zsh = places_.prefix + "/bin/zsh";
-    const bool have_zsh = !places_.prefix.empty() && ::access(zsh.c_str(), X_OK) == 0;
-    program_ = have_zsh ? zsh : std::string(android_shell);
-    // The environment the shell starts with; $PREFIX/etc/zshrc and the
-    // user's ~/.zshrc add the rest.
-    const std::string bin = places_.prefix.empty() ? std::string() : places_.prefix + "/bin:";
-    // Android's trust store, for curl (pkg's downloads) and what else
-    // speaks TLS: the one Google Play updates (Android 14 and later) where it
-    // is there, else the system's.
-    const char* certificates = ::access("/apex/com.android.conscrypt/cacerts", R_OK) == 0
-                                   ? "/apex/com.android.conscrypt/cacerts"
-                                   : "/system/etc/security/cacerts";
-    const std::array<std::string, 12> text{
-        "TERM=sqterm",
-        "COLORTERM=truecolor",
-        "LANG=en_US.UTF-8",
-        "HOME=" + places_.home,
-        "TMPDIR=" + places_.tmp,
-        "PREFIX=" + places_.prefix,
-        "PATH=" + bin + "/system/bin:/system/xbin",
-        "SHELL=" + program_,
-        "SQTERM=1",
-        // What Android's own tools (am, pm) look for, as an app's process has them.
-        "ANDROID_DATA=/data",
-        "ANDROID_ROOT=/system",
-        std::string("SSL_CERT_DIR=") + certificates,
-    };
-    environment_text_ = text;
-    environment_count_ = 0;
-    for (const std::string& line : environment_text_) {
-        environment_[environment_count_++] = line;
+Shell::Session& Shell::add() {
+    sessions_.push_back(std::make_unique<Session>(
+        sq::term::TerminalConfig{.columns = columns_, .rows = rows_, .palette = theme_.palette}));
+    active_ = sessions_.size() - 1;
+    return *sessions_.back();
+}
+
+void Shell::spawn(sq::messaging::Telegraph& t, Session& session, std::string_view command) {
+    session.pty = sq::term::Pty{};
+    session.completed = false;
+    const std::string name = program_.substr(program_.rfind('/') + 1);
+    session.label = command.empty() ? name : std::string(command);
+    // A login shell, or the shell running the command (a login one, zsh's:
+    // its profile sets what the command needs, $PATH and the rest).
+    std::array<std::string_view, 3> arguments{};
+    std::size_t count = 0;
+    if (have_zsh_) {
+        arguments[count++] = "-l";  // it reads $PREFIX/etc/zprofile and ~/.zprofile too
+    }
+    if (!command.empty()) {
+        arguments[count++] = "-c";
+        arguments[count++] = command;
     }
     const sq::term::PtyConfig config{
         .program = program_,
-        .arguments = have_zsh ? std::span<const std::string_view>(login)
-                              : std::span<const std::string_view>(),
+        .arguments = std::span<const std::string_view>(arguments.data(), count),
         .environment = std::span(environment_.data(), environment_count_),
         .directory = places_.home,
-        .columns = terminal_.columns(),
-        .rows = terminal_.rows(),
+        .columns = session.terminal.columns(),
+        .rows = session.terminal.rows(),
     };
-    if (const sq::term::PtyError error = pty_.spawn(config)) {
+    if (const sq::term::PtyError error = session.pty.spawn(config)) {
         std::array<char, 160> line{};
         const int n = std::snprintf(line.data(), line.size(), "\r\n[%s: %.*s (errno %d)]\r\n",
                                     places_.name.c_str(), static_cast<int>(error.what().size()),
                                     error.what().data(), error.system_error);
-        say({line.data(), static_cast<std::size_t>(n > 0 ? n : 0)});
-        say("[Process completed - press Enter]");
-        complete(t);
+        session.terminal.feed(
+            std::string_view{line.data(), static_cast<std::size_t>(n > 0 ? n : 0)});
+        session.terminal.feed(std::string_view{"[Process completed - press Enter]"});
+        session.completed = true;
+    } else if (!t.watch(session.pty.fd())) {
+        session.terminal.feed("\r\n[" + places_.name + ": cannot watch the shell]\r\n");
+    }
+    if (&session == &shown()) {
+        static_cast<void>(t.state(addresses::completed, session.completed));
         publish(t);
-        return;
     }
-    if (!t.watch(pty_.fd())) {
-        say("\r\n[" + places_.name + ": cannot watch the shell]\r\n");
-    }
-    publish(t);
 }
 
 void Shell::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received) {
     const sq::messaging::Name to = received.telegram.address().name;
     if (to == addresses::input.name()) {
-        if (completed_) {
-            return;  // Enter closes the app: the widget's to do
+        Session& session = shown();
+        if (session.completed) {
+            return;  // Enter closes the session: the widget's to do
         }
-        if (publisher_.scrolled_back() != 0) {
-            publisher_.scroll_back(0);  // typing goes back to the prompt
+        if (session.publisher.scrolled_back() != 0) {
+            session.publisher.scroll_back(0);  // typing goes back to the prompt
             publish(t);
         }
-        static_cast<void>(pty_.write(received.data, key_wait_ms));
+        static_cast<void>(session.pty.write(received.data, key_wait_ms));
     } else if (to == addresses::size.name()) {
         const std::array<float, 4> wanted = received.telegram.as_floats();
         const auto clamp = [](float value) {
@@ -170,58 +207,112 @@ void Shell::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& 
         };
         const std::uint16_t columns = clamp(wanted[0]);
         const std::uint16_t rows = clamp(wanted[1]);
-        if (columns != terminal_.columns() || rows != terminal_.rows()) {
-            terminal_.resize(columns, rows);
-            pty_.resize(columns, rows);
+        if (columns != columns_ || rows != rows_) {
+            columns_ = columns;
+            rows_ = rows;
+            for (const auto& session : sessions_) {
+                session->terminal.resize(columns, rows);
+                session->pty.resize(columns, rows);
+            }
             publish(t);
         }
     } else if (to == addresses::copy.name()) {
         copy(t, received.data);
     } else if (to == addresses::theme.name()) {
         // Settings changed theme.json: the palette from it, for what the
-        // shell writes from now on (what is on the screen keeps its colours),
-        // and the widget told to read its part again.
+        // programs write from now on (what is on the screen keeps its
+        // colours), and the widget told to read its part again.
         theme_ = read_theme(places_.home);
-        terminal_.set_palette(theme_.palette);
+        for (const auto& session : sessions_) {
+            session->terminal.set_palette(theme_.palette);
+        }
         static_cast<void>(t.state(addresses::theme_generation, ++theme_generation_));
         publish(t);
     } else if (to == addresses::scroll.name()) {
         const std::int64_t lines = received.telegram.as_integer();
-        publisher_.scroll_back(lines > 0 ? static_cast<std::size_t>(lines) : 0);
+        shown().publisher.scroll_back(lines > 0 ? static_cast<std::size_t>(lines) : 0);
         publish(t);
+    } else if (to == addresses::new_session.name()) {
+        const std::string_view command(reinterpret_cast<const char*>(received.data.data()),
+                                       received.data.size());
+        spawn(t, add(), command);
+        publish_list(t);
+    } else if (to == addresses::session.name()) {
+        const std::int64_t which = received.telegram.as_integer();
+        if (which >= 0 && static_cast<std::size_t>(which) < sessions_.size()) {
+            show(t, static_cast<std::size_t>(which));
+        }
+    } else if (to == addresses::close_session.name()) {
+        const std::int64_t which = received.telegram.as_integer();
+        if (which >= 0 && static_cast<std::size_t>(which) < sessions_.size()) {
+            close(t, static_cast<std::size_t>(which));
+        }
     }
+}
+
+void Shell::show(sq::messaging::Telegraph& t, std::size_t which) {
+    active_ = which;
+    static_cast<void>(t.state(addresses::completed, shown().completed));
+    publish(t);
+    publish_list(t);
+}
+
+void Shell::close(sq::messaging::Telegraph& t, std::size_t which) {
+    if (sessions_.size() == 1) {
+        return;  // the last one ends with sqterm: the widget's to do
+    }
+    Session& session = *sessions_[which];
+    if (!session.completed) {
+        t.unwatch(session.pty.fd());
+        session.pty.hang_up();  // its program told the terminal is gone, and reaped
+    }
+    sessions_.erase(sessions_.begin() + static_cast<std::ptrdiff_t>(which));
+    if (active_ > which || active_ >= sessions_.size()) {
+        active_ = active_ > 0 ? active_ - 1 : 0;
+    }
+    show(t, active_);
 }
 
 void Shell::readable(sq::messaging::Telegraph& t, int fd) {
-    if (fd != pty_.fd()) {
-        t.unwatch(fd);  // an old shell's: it is gone
+    const auto found = std::ranges::find_if(
+        sessions_, [fd](const auto& session) { return session->pty.fd() == fd; });
+    if (found == sessions_.end()) {
+        t.unwatch(fd);  // a closed session's: it is gone
         return;
     }
+    Session& session = **found;
     std::size_t total = 0;
     while (total < read_per_turn) {
-        const std::size_t got = pty_.read({buffer_.get(), buffer_bytes});
+        const std::size_t got = session.pty.read({buffer_.get(), buffer_bytes});
         if (got == 0) {
             break;
         }
-        terminal_.feed(std::span<const std::byte>(buffer_.get(), got));
+        session.terminal.feed(std::span<const std::byte>(buffer_.get(), got));
         total += got;
     }
     // What the terminal answers (where the cursor is, what it is) goes back.
-    if (const auto replies = terminal_.replies(); !replies.empty()) {
-        static_cast<void>(pty_.write(replies, key_wait_ms));
-        terminal_.clear_replies();
+    if (const auto replies = session.terminal.replies(); !replies.empty()) {
+        static_cast<void>(session.pty.write(replies, key_wait_ms));
+        session.terminal.clear_replies();
     }
-    static_cast<void>(terminal_.take_events());  // the bell, the title: 12.4
-    if (pty_.closed()) {
-        ended(t);
+    const sq::term::TerminalEvents events = session.terminal.take_events();
+    bool listed = events.title;  // its title changed: the list says it
+    if (session.pty.closed()) {
+        ended(t, session);
+        listed = true;
     }
-    publish(t);
+    if (&session == &shown()) {
+        publish(t);
+    }
+    if (listed) {
+        publish_list(t);
+    }
 }
 
-void Shell::ended(sq::messaging::Telegraph& t) {
-    t.unwatch(pty_.fd());
-    pty_.hang_up();  // reaps it
-    const std::optional<sq::term::ProcessExit> exit = pty_.poll_exit();
+void Shell::ended(sq::messaging::Telegraph& t, Session& session) {
+    t.unwatch(session.pty.fd());
+    session.pty.hang_up();  // reaps it
+    const std::optional<sq::term::ProcessExit> exit = session.pty.poll_exit();
     std::array<char, 96> line{};
     int n = 0;
     // Termux's words, on a line of their own.
@@ -232,16 +323,14 @@ void Shell::ended(sq::messaging::Telegraph& t) {
         n = std::snprintf(line.data(), line.size(),
                           "\r\n[Process completed (code %d) - press Enter]", exit ? exit->code : 0);
     }
-    say({line.data(), static_cast<std::size_t>(n > 0 ? n : 0)});
-    complete(t);
-}
-
-void Shell::complete(sq::messaging::Telegraph& t) {
-    completed_ = true;
-    if (publisher_.scrolled_back() != 0) {
-        publisher_.scroll_back(0);  // the words are at the bottom
+    session.terminal.feed(std::string_view{line.data(), static_cast<std::size_t>(n > 0 ? n : 0)});
+    session.completed = true;
+    if (session.publisher.scrolled_back() != 0) {
+        session.publisher.scroll_back(0);  // the words are at the bottom
     }
-    static_cast<void>(t.state(addresses::completed, true));
+    if (&session == &shown()) {
+        static_cast<void>(t.state(addresses::completed, true));
+    }
 }
 
 void Shell::copy(sq::messaging::Telegraph& t, std::span<const std::byte> asked) {
@@ -265,7 +354,8 @@ void Shell::copy(sq::messaging::Telegraph& t, std::span<const std::byte> asked) 
     };
     const sq::term::TextPoint from{.line = number[0], .column = column(number[1])};
     const sq::term::TextPoint to{.line = number[2], .column = column(number[3])};
-    const std::size_t size = terminal_.copy_text(from, to, {});
+    sq::term::Terminal& terminal = shown().terminal;
+    const std::size_t size = terminal.copy_text(from, to, {});
     if (size == 0) {
         return;  // nothing to copy: the clipboard keeps what it had
     }
@@ -274,24 +364,43 @@ void Shell::copy(sq::messaging::Telegraph& t, std::span<const std::byte> asked) 
         return;
     }
     const std::span<char> out(reinterpret_cast<char*>(room.data()), size);
-    static_cast<void>(terminal_.copy_text(from, to, out));
+    static_cast<void>(terminal.copy_text(from, to, out));
     static_cast<void>(t.publish(addresses::copied, size));
 }
 
 void Shell::say(std::string_view text) {
-    terminal_.feed(text);
+    shown().terminal.feed(text);
 }
 
 void Shell::publish(sq::messaging::Telegraph& t) {
+    Session& session = shown();
     const std::span<std::byte> room =
-        t.snapshot(addresses::screen, publisher_.bytes_for(terminal_));
+        t.snapshot(addresses::screen, session.publisher.bytes_for(session.terminal));
     if (room.empty()) {
         return;
     }
-    const std::size_t written = publisher_.write(terminal_, room);
+    const std::size_t written = session.publisher.write(session.terminal, room);
     if (written != 0) {
         static_cast<void>(t.publish(addresses::screen, written));
     }
+}
+
+void Shell::publish_list(sq::messaging::Telegraph& t) {
+    std::string text = std::to_string(active_) + "\n";
+    for (const auto& session : sessions_) {
+        const std::string_view title = session->terminal.title();
+        text += session->completed ? "1\t" : "0\t";
+        // One line each: a title or command with a line break in it is cut there.
+        const std::string_view label = title.empty() ? std::string_view(session->label) : title;
+        text += label.substr(0, label.find_first_of("\r\n"));
+        text += '\n';
+    }
+    const std::span<std::byte> room = t.snapshot(addresses::sessions, text.size());
+    if (room.size() < text.size()) {
+        return;
+    }
+    std::memcpy(room.data(), text.data(), text.size());
+    static_cast<void>(t.publish(addresses::sessions, text.size()));
 }
 
 }  // namespace sqterm

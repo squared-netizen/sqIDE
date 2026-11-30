@@ -43,8 +43,21 @@ inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::state> theme_ge
     "term.theme_generation"};
 /// The screen, as sq::term::ScreenPublisher writes it.
 inline constexpr sq::messaging::SnapshotKey screen{"term.screen"};
-/// The shell has ended: Enter now closes sqterm.
+/// The shown session's program has ended: Enter now closes it (sqterm, with
+/// the last one).
 inline constexpr sq::messaging::Key<bool, sq::messaging::state> completed{"term.completed"};
+/// A new session, shown: empty, a login shell; otherwise a command for the
+/// shell to run (`cd DIR && exec nvim`), the session ending with it.
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> new_session{
+    "term.new_session"};
+/// Show the session at this place in the list (term.sessions), from 0.
+inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::do_> session{"term.session"};
+/// Close the session at this place: its program hung up if it still runs.
+inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::do_> close_session{
+    "term.close_session"};
+/// The sessions, UTF-8 text: the shown one's place on the first line, then a
+/// line each, "ENDED\tLABEL" (ENDED 0 or 1; LABEL its title, or what it runs).
+inline constexpr sq::messaging::SnapshotKey sessions{"term.sessions"};
 /// A selection's text, asked for: "from_line from_column to_line to_column"
 /// (sq::term::TextPoint's, decimal), either way round.
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> copy{"term.copy"};
@@ -133,24 +146,41 @@ public:
     Shell& operator=(Shell&&) = delete;
 
     /// The names it takes, as a part of a composite model (sq::messaging::Composite).
-    static constexpr std::array takes{addresses::input.name(), addresses::size.name(),
-                                      addresses::copy.name(), addresses::scroll.name(),
-                                      addresses::theme.name()};
+    static constexpr std::array takes{addresses::input.name(),   addresses::size.name(),
+                                      addresses::copy.name(),    addresses::scroll.name(),
+                                      addresses::theme.name(),   addresses::new_session.name(),
+                                      addresses::session.name(), addresses::close_session.name()};
 
     void start(sq::messaging::Telegraph& t);
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
     void readable(sq::messaging::Telegraph& t, int fd);
-    /// Whether `fd` is its shell's: a composite gives it only those.
-    [[nodiscard]] bool watches(int fd) const noexcept { return fd == pty_.fd(); }
+    /// Whether `fd` is one of its sessions': a composite gives it only those.
+    [[nodiscard]] bool watches(int fd) const noexcept;
 
 private:
+    /// One terminal and what runs in it (shell.cpp, "Sessions").
+    struct Session {
+        explicit Session(const sq::term::TerminalConfig& config) : terminal(config) {}
+        sq::term::Terminal terminal;
+        sq::term::Pty pty;
+        sq::term::ScreenPublisher publisher;
+        std::string label;  ///< what it runs: "zsh", or its command
+        /// Its program has ended (or never started): what is typed is dropped.
+        bool completed = false;
+    };
+
+    void environment();
     void install(sq::messaging::Telegraph& t);
-    void spawn(sq::messaging::Telegraph& t);
-    void ended(sq::messaging::Telegraph& t);
-    void complete(sq::messaging::Telegraph& t);
+    Session& add();
+    void spawn(sq::messaging::Telegraph& t, Session& session, std::string_view command);
+    void ended(sq::messaging::Telegraph& t, Session& session);
+    void show(sq::messaging::Telegraph& t, std::size_t which);
+    void close(sq::messaging::Telegraph& t, std::size_t which);
     void copy(sq::messaging::Telegraph& t, std::span<const std::byte> asked);
     void publish(sq::messaging::Telegraph& t);
+    void publish_list(sq::messaging::Telegraph& t);
     void say(std::string_view text);
+    [[nodiscard]] Session& shown() noexcept { return *sessions_[active_]; }
 
     Places places_;
     Theme theme_;  ///< the model's copy: the palette (term.theme reads it again)
@@ -159,12 +189,12 @@ private:
     std::array<std::string_view, 12> environment_{};
     std::size_t environment_count_ = 0;
     std::string program_;  ///< the prefix's zsh, or Android's sh without it
-    sq::term::Terminal terminal_;
-    sq::term::Pty pty_;
-    sq::term::ScreenPublisher publisher_;
+    bool have_zsh_ = false;
+    std::uint16_t columns_ = 80;  ///< the grid every session has (term.size)
+    std::uint16_t rows_ = 24;
+    std::vector<std::unique_ptr<Session>> sessions_;
+    std::size_t active_ = 0;  ///< the one shown, typed to
     std::unique_ptr<std::byte[]> buffer_;
-    /// The shell has ended (or never started): what is typed is dropped.
-    bool completed_ = false;
 };
 
 /// The fonts, the atlas and its texture. UI thread only.
@@ -407,8 +437,17 @@ private:
     bool edge_press_ = false;                 ///< down by the left edge: may swipe the drawer in
     bool drawer_press_ = false;               ///< down while it is open
     std::optional<std::size_t> drawer_held_;  ///< the button held down
-    std::int64_t theme_generation_ = -1;      ///< the theme read: term.theme_generation's
-    float drawer_x_ = 0.0F;                   ///< where that press went down
+    /// The sessions (term.sessions): each one's label, and whether it ended.
+    struct SessionRow {
+        std::string label;
+        bool ended = false;
+    };
+    std::vector<SessionRow> sessions_;
+    std::size_t shown_session_ = 0;        ///< the one shown
+    std::uint64_t sessions_sequence_ = 0;  ///< the list read
+    [[nodiscard]] std::size_t drawer_count() const noexcept;
+    std::int64_t theme_generation_ = -1;  ///< the theme read: term.theme_generation's
+    float drawer_x_ = 0.0F;               ///< where that press went down
     float drawer_y_ = 0.0F;
 };
 
