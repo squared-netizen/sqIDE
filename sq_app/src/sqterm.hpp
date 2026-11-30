@@ -228,6 +228,64 @@ private:
 Glyphs& glyphs();
 
 /// The terminal widget: the newest screen, drawn; what is typed, sent.
+/// Touch for a full-screen program (program_pane.cpp): while one runs on the
+/// alternate screen (nvim, less, man, htop), or a program takes the mouse,
+/// the terminal view gives the screen's touch to this pane, and its own
+/// (the scrollback, selecting) waits until the program ends.
+///
+/// A drag is the program's wheel at the finger where it takes the mouse
+/// (across too: its wheel's left and right), and a tap its click; otherwise
+/// cursor keys, Up or Down a line at a time (xterm's alternate scroll, CSI ?
+/// 1007). A flick keeps scrolling, slowing. What it sends, it appends to
+/// `out`: the view sends it to the program.
+class ProgramPane final {
+public:
+    /// The screen's grid, in the view's logical units.
+    struct Grid {
+        float cell_w = 0.0F;
+        float cell_h = 0.0F;
+        std::uint16_t columns = 0;
+        std::uint16_t rows = 0;
+    };
+
+    /// Whether the pane has the screen's touch, for a program's modes.
+    [[nodiscard]] static bool wanted(sq::term::TerminalModes modes) noexcept {
+        return modes.alternate_screen || modes.mouse != sq::term::MouseTracking::none;
+    }
+
+    void pointer(const sq::gui::PointerEvent& event, sq::term::TerminalModes modes, Grid grid,
+                 std::string& out);
+    /// A frame: a flick's lines.
+    void act(double delta_seconds, sq::term::TerminalModes modes, Grid grid, std::string& out);
+    /// A flick stops (the program ended, the pane let go).
+    void stop() noexcept { fling_ = 0.0; }
+
+private:
+    enum class Axis : std::uint8_t { none, vertical, horizontal };
+    void lines(std::int64_t n, float x, float y, sq::term::TerminalModes modes, Grid grid,
+               std::string& out) const;
+    void across(std::int64_t n, float x, float y, sq::term::TerminalModes modes, Grid grid,
+                std::string& out) const;
+    [[nodiscard]] static std::pair<std::uint16_t, std::uint16_t> cell_at(float x, float y,
+                                                                         Grid grid) noexcept;
+
+    float press_x_ = 0.0F;
+    float press_y_ = 0.0F;
+    float last_x_ = 0.0F;
+    float last_y_ = 0.0F;
+    float rest_y_ = 0.0F;  ///< part of a line dragged, not yet sent
+    float rest_x_ = 0.0F;  ///< part of a sideways step, not yet sent
+    Axis axis_ = Axis::none;
+    bool down_ = false;
+    bool moved_ = false;
+    double velocity_ = 0.0;  ///< lines a second the finger was moving, lately
+    std::chrono::steady_clock::time_point last_move_{};
+    double fling_ = 0.0;       ///< lines a second still scrolling after a flick
+    double fling_rest_ = 0.0;  ///< part of a line flung, not yet sent
+    float fling_x_ = 0.0F;
+    float fling_y_ = 0.0F;
+};
+
 class TerminalView final : public sq::gui::Widget {
 public:
     TerminalView(sq::Stage& stage, Glyphs& glyphs) noexcept;
@@ -268,19 +326,9 @@ private:
 
     void fit() noexcept;
     void send(std::string_view bytes) noexcept;
-    /// Bytes for the program that are not typing (a scroll's, a click's):
-    /// no selection put away, no scrollback reset.
+    /// What the program pane made: to the program, not as typing (no
+    /// selection put away, no scrollback reset).
     void to_program(std::string_view bytes) noexcept;
-    /// A drag of `lines` (down positive), as the screen's program wants it:
-    /// its mouse's wheel, cursor keys on the alternate screen, or the
-    /// scrollback (terminal_view.cpp, "Touch scrolling").
-    void scroll_by(std::int64_t lines, float x, float y) noexcept;
-    /// A sideways drag of `steps` (right positive): the wheel's left and right.
-    void scroll_across(std::int64_t steps, float x, float y) noexcept;
-    /// A tap, as a click, where the program takes the mouse; false where not.
-    bool click(float x, float y) noexcept;
-    /// The screen's cell under a point (column, row), from 0.
-    [[nodiscard]] std::pair<std::uint16_t, std::uint16_t> cell_at(float x, float y) const noexcept;
 
     // The selection (12.4).
     [[nodiscard]] sq::term::TextPoint point_at(float x, float y) const noexcept;
@@ -352,19 +400,9 @@ private:
     float drag_rest_ = 0.0F;     ///< part of a line dragged, not yet scrolled
     std::int64_t scrolled_ = 0;  ///< lines back, as asked
     bool dragging_ = false;
-    /// Which way a drag scrolls, decided as it starts: up and down, or (a
-    /// program that takes the mouse) sideways too.
-    enum class Axis : std::uint8_t { none, vertical, horizontal };
-    Axis drag_axis_ = Axis::none;
-    float drag_x_ = 0.0F;       ///< where a drag last was, across
-    float drag_x_rest_ = 0.0F;  ///< part of a sideways step dragged, not yet sent
-    double velocity_ = 0.0;     ///< lines a second the finger was moving, lately
-    std::chrono::steady_clock::time_point last_move_{};
-    double fling_ = 0.0;       ///< lines a second still scrolling after a flick
-    double fling_rest_ = 0.0;  ///< part of a line flung, not yet scrolled
-    float fling_x_ = 0.0F;     ///< where a flick's wheel events go
-    float fling_y_ = 0.0F;
-    bool alternate_ = false;  ///< the snapshot's screen was the alternate one
+    ProgramPane program_;         ///< a full-screen program's touch
+    bool program_touch_ = false;  ///< the pane has this touch, from its press to its lift
+    bool alternate_ = false;      ///< the snapshot's screen was the alternate one
     bool drawer_open_ = false;
     bool edge_press_ = false;                 ///< down by the left edge: may swipe the drawer in
     bool drawer_press_ = false;               ///< down while it is open
