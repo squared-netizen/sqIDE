@@ -8,7 +8,10 @@
 // first, then the glyphs, then underlines, so the painter's batch changes
 // texture twice a frame, not twice a cell. What is typed goes to the Shell
 // as the bytes a program reads (sq::term::key_bytes); a vertical drag
-// scrolls back into the scrollback. Once the shell has ended
+// scrolls back into the scrollback. While a full-screen program runs (the
+// alternate screen), or a program takes the mouse, a touch is the program
+// pane's (program_pane.cpp: its wheel, its keys, its click), and the
+// scrollback goes back to the bottom when one starts or ends. Once the shell has ended
 // (term.completed), Enter closes sqterm and nothing else is sent.
 //
 // Selecting (12.4), as Termux does: a long press selects the word under the
@@ -300,6 +303,59 @@ void TerminalView::act(double delta_seconds) {
             sequence_ = shot->sequence;
         }
     }
+    // The sessions: "SHOWN\n", then "ENDED\tLABEL\n" each.
+    if (const auto list = stage_.telegraph().snapshot(addresses::sessions);
+        list && list->sequence != sessions_sequence_) {
+        sessions_sequence_ = list->sequence;
+        const std::string_view text(reinterpret_cast<const char*>(list->bytes.data()),
+                                    list->bytes.size());
+        sessions_.clear();
+        std::size_t at = 0;
+        bool first = true;
+        while (at < text.size()) {
+            const std::size_t end = std::min(text.find('\n', at), text.size());
+            const std::string_view line = text.substr(at, end - at);
+            at = end + 1;
+            if (first) {
+                first = false;
+                std::size_t shown = 0;
+                static_cast<void>(std::from_chars(line.data(), line.data() + line.size(), shown));
+                if (shown != shown_session_) {
+                    // Another session shown: the scroll, the selection and a
+                    // flick were the last one's.
+                    shown_session_ = shown;
+                    scrolled_ = 0;
+                    program_.stop();
+                    if (selecting_ || bar_shown_) {
+                        clear_selection();
+                    }
+                }
+            } else if (line.size() >= 2) {
+                sessions_.push_back(
+                    {.label = std::string(line.substr(2)), .ended = line[0] == '1'});
+            }
+        }
+    }
+    // A full-screen program started or ended: its screen, or the shell's, at
+    // the bottom, not the scrollback where a drag left it.
+    if (view_ && view_->modes().alternate_screen != alternate_) {
+        alternate_ = view_->modes().alternate_screen;
+        program_.stop();
+        if (scrolled_ != 0) {
+            scrolled_ = 0;
+            static_cast<void>(stage_.telegraph().do_(addresses::scroll, scrolled_));
+        }
+    }
+    if (view_) {
+        std::string out;
+        program_.act(delta_seconds, view_->modes(),
+                     {.cell_w = cell_w_,
+                      .cell_h = cell_h_,
+                      .columns = view_->columns(),
+                      .rows = view_->rows()},
+                     out);
+        to_program(out);
+    }
     // A selection's text the Shell made: the clipboard's now.
     if (const auto copied = stage_.telegraph().snapshot(addresses::copied);
         copied && copied->sequence != copied_sequence_) {
@@ -481,21 +537,31 @@ sq::gui::Rectangle TerminalView::drawer() const noexcept {
     return {0.0F, 0.0F, std::min(width() * 0.75F, drawer_width_units), height()};
 }
 
+// The drawer's buttons, as Termux's drawer has them: 0 Keyboard and 1 New
+// session along the bottom; then the app's buttons (sqIDE's screens, sqterm's
+// Settings) from the top; then the sessions, one a row, the shown one lit.
+std::size_t TerminalView::drawer_count() const noexcept {
+    return 2 + the_drawer().buttons.size() + sessions_.size();
+}
+
 sq::gui::Rectangle TerminalView::drawer_button(std::size_t i) const noexcept {
     const sq::gui::Rectangle pane = drawer();
+    const float half = (pane.width - (drawer_margin_units * 3.0F)) * 0.5F;
+    const float bottom = pane.height - drawer_margin_units - button_height_units;
     if (i == 0) {
-        // Keyboard: at the bottom left, as Termux's drawer has it.
-        return {drawer_margin_units, pane.height - drawer_margin_units - button_height_units,
-                (pane.width - (drawer_margin_units * 3.0F)) * 0.5F, button_height_units};
+        return {drawer_margin_units, bottom, half, button_height_units};
     }
-    // The app's buttons (sqIDE's screens), from the top.
+    if (i == 1) {
+        return {(drawer_margin_units * 2.0F) + half, bottom, half, button_height_units};
+    }
+    // The app's buttons, then the sessions, from the top.
     const float step = button_height_units + drawer_margin_units;
-    return {drawer_margin_units, (drawer_margin_units * 4.0F) + (static_cast<float>(i - 1) * step),
+    return {drawer_margin_units, (drawer_margin_units * 4.0F) + (static_cast<float>(i - 2) * step),
             pane.width - (drawer_margin_units * 2.0F), button_height_units};
 }
 
 std::optional<std::size_t> TerminalView::drawer_button_at(float x, float y) const noexcept {
-    for (std::size_t i = 0; i <= the_drawer().buttons.size(); ++i) {
+    for (std::size_t i = 0; i < drawer_count(); ++i) {
         if (inside(drawer_button(i), x, y)) {
             return i;
         }
@@ -512,16 +578,33 @@ void TerminalView::paint_drawer(sq::gui::Painter& painter, float x0, float y0) c
     painter.fill_rectangle({x0 + pane.x, y0 + pane.y, pane.width, pane.height}, bar_color);
     painter.draw_text(the_drawer().title, x0 + drawer_margin_units, y0 + drawer_margin_units,
                       bar_text_color);
-    for (std::size_t i = 0; i <= the_drawer().buttons.size(); ++i) {
+    const std::size_t apps = the_drawer().buttons.size();
+    for (std::size_t i = 0; i < drawer_count(); ++i) {
         const sq::gui::Rectangle button = drawer_button(i);
+        if (i >= 2 && button.y + button.height > drawer_button(0).y - drawer_margin_units) {
+            break;  // no room for more sessions above the bottom row
+        }
         const sq::gui::Rectangle at{x0 + button.x, y0 + button.y, button.width, button.height};
-        painter.fill_rectangle(at, drawer_held_ == i ? bar_pressed_color : drawer_button_color);
-        const std::string_view label =
-            i == 0 ? (stage_.keyboard_shown() ? "Hide keyboard" : "Keyboard")
-                   : std::string_view(the_drawer().buttons[i - 1].label);
+        const bool session = i >= 2 + apps;
+        const bool lit = session && i - 2 - apps == shown_session_;
+        painter.fill_rectangle(at,
+                               drawer_held_ == i || lit ? bar_pressed_color : drawer_button_color);
+        std::string label;
+        if (i == 0) {
+            label = stage_.keyboard_shown() ? "Hide keyboard" : "Keyboard";
+        } else if (i == 1) {
+            label = "+ New session";
+        } else if (!session) {
+            label = the_drawer().buttons[i - 2].label;
+        } else {
+            const SessionRow& row = sessions_[i - 2 - apps];
+            label =
+                std::to_string(i - 1 - apps) + "  " + row.label + (row.ended ? "  (ended)" : "");
+        }
         const sq::gui::Size size = painter.measure_text(label);
-        painter.draw_text(label, at.x + ((at.width - size.width) * 0.5F),
-                          at.y + ((at.height - size.height) * 0.5F), bar_text_color);
+        // A session's label from the left, the buttons' centred.
+        const float text_x = session ? at.x + 12.0F : at.x + ((at.width - size.width) * 0.5F);
+        painter.draw_text(label, text_x, at.y + ((at.height - size.height) * 0.5F), bar_text_color);
     }
 }
 
@@ -549,11 +632,20 @@ bool TerminalView::drawer_pointer(const sq::gui::PointerEvent& event) noexcept {
                 if (drawer_press_ && event.action == PointerAction::up) {
                     if (drawer_held_ && drawer_button_at(event.x, event.y) == drawer_held_) {
                         const std::size_t i = *drawer_held_;
+                        const std::size_t apps = the_drawer().buttons.size();
                         drawer_open_ = false;
                         if (i == 0) {
                             stage_.toggle_keyboard();
-                        } else if (const auto tap = the_drawer().buttons[i - 1].tap) {
-                            tap(stage_);
+                        } else if (i == 1) {
+                            static_cast<void>(
+                                stage_.telegraph().do_(addresses::new_session, std::string_view{}));
+                        } else if (i < 2 + apps) {
+                            if (const auto tap = the_drawer().buttons[i - 2].tap) {
+                                tap(stage_);
+                            }
+                        } else {
+                            static_cast<void>(stage_.telegraph().do_(
+                                addresses::session, static_cast<std::int64_t>(i - 2 - apps)));
                         }
                     } else if (!inside(drawer(), event.x, event.y)) {
                         drawer_open_ = false;  // a tap beside it puts it away
@@ -636,6 +728,26 @@ void TerminalView::paint_selection(sq::gui::Painter& painter, float x0, float y0
 bool TerminalView::pointer_event(const sq::gui::PointerEvent& event) {
     using sq::gui::PointerAction;
     if (drawer_pointer(event)) {
+        return true;
+    }
+    // A full-screen program's touch is the program pane's, from the press to
+    // the lift (a program that starts or ends under the finger does not split
+    // a touch between them).
+    if (event.action == PointerAction::down) {
+        program_touch_ = view_ && ProgramPane::wanted(view_->modes()) && !selecting_ && !bar_shown_;
+    }
+    if (program_touch_ && view_) {
+        std::string out;
+        program_.pointer(event, view_->modes(),
+                         {.cell_w = cell_w_,
+                          .cell_h = cell_h_,
+                          .columns = view_->columns(),
+                          .rows = view_->rows()},
+                         out);
+        to_program(out);
+        if (event.action == PointerAction::up || event.action == PointerAction::cancel) {
+            program_touch_ = false;
+        }
         return true;
     }
     switch (event.action) {
@@ -1037,11 +1149,24 @@ void TerminalView::input_event(sq::gui::InputEvent& event) {
     sq::gui::Widget::input_event(event);
 }
 
+void TerminalView::to_program(std::string_view bytes) noexcept {
+    if (bytes.empty() || stage_.telegraph().value(addresses::completed).value_or(false)) {
+        return;
+    }
+    static_cast<void>(stage_.telegraph().do_(addresses::input, bytes));
+}
+
 void TerminalView::send(std::string_view bytes) noexcept {
     if (stage_.telegraph().value(addresses::completed).value_or(false)) {
-        // The shell has ended: Enter closes sqterm, the rest is dropped.
+        // The shown session has ended: Enter closes it (sqterm, with the last
+        // one), the rest is dropped.
         if (bytes.find_first_of("\r\n") != std::string_view::npos) {
-            quit_app();
+            if (sessions_.size() > 1) {
+                static_cast<void>(stage_.telegraph().do_(
+                    addresses::close_session, static_cast<std::int64_t>(shown_session_)));
+            } else {
+                quit_app();
+            }
         }
         return;
     }
