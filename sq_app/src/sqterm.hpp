@@ -268,6 +268,19 @@ private:
 
     void fit() noexcept;
     void send(std::string_view bytes) noexcept;
+    /// Bytes for the program that are not typing (a scroll's, a click's):
+    /// no selection put away, no scrollback reset.
+    void to_program(std::string_view bytes) noexcept;
+    /// A drag of `lines` (down positive), as the screen's program wants it:
+    /// its mouse's wheel, cursor keys on the alternate screen, or the
+    /// scrollback (terminal_view.cpp, "Touch scrolling").
+    void scroll_by(std::int64_t lines, float x, float y) noexcept;
+    /// A sideways drag of `steps` (right positive): the wheel's left and right.
+    void scroll_across(std::int64_t steps, float x, float y) noexcept;
+    /// A tap, as a click, where the program takes the mouse; false where not.
+    bool click(float x, float y) noexcept;
+    /// The screen's cell under a point (column, row), from 0.
+    [[nodiscard]] std::pair<std::uint16_t, std::uint16_t> cell_at(float x, float y) const noexcept;
 
     // The selection (12.4).
     [[nodiscard]] sq::term::TextPoint point_at(float x, float y) const noexcept;
@@ -339,6 +352,19 @@ private:
     float drag_rest_ = 0.0F;     ///< part of a line dragged, not yet scrolled
     std::int64_t scrolled_ = 0;  ///< lines back, as asked
     bool dragging_ = false;
+    /// Which way a drag scrolls, decided as it starts: up and down, or (a
+    /// program that takes the mouse) sideways too.
+    enum class Axis : std::uint8_t { none, vertical, horizontal };
+    Axis drag_axis_ = Axis::none;
+    float drag_x_ = 0.0F;       ///< where a drag last was, across
+    float drag_x_rest_ = 0.0F;  ///< part of a sideways step dragged, not yet sent
+    double velocity_ = 0.0;     ///< lines a second the finger was moving, lately
+    std::chrono::steady_clock::time_point last_move_{};
+    double fling_ = 0.0;       ///< lines a second still scrolling after a flick
+    double fling_rest_ = 0.0;  ///< part of a line flung, not yet scrolled
+    float fling_x_ = 0.0F;     ///< where a flick's wheel events go
+    float fling_y_ = 0.0F;
+    bool alternate_ = false;  ///< the snapshot's screen was the alternate one
     bool drawer_open_ = false;
     bool edge_press_ = false;                 ///< down by the left edge: may swipe the drawer in
     bool drawer_press_ = false;               ///< down while it is open

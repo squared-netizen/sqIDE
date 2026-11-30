@@ -7,9 +7,18 @@
 // is in the atlas, uploads what the atlas drew, and paints: the backgrounds
 // first, then the glyphs, then underlines, so the painter's batch changes
 // texture twice a frame, not twice a cell. What is typed goes to the Shell
-// as the bytes a program reads (sq::term::key_bytes); a vertical drag
-// scrolls back into the scrollback. Once the shell has ended
-// (term.completed), Enter closes sqterm and nothing else is sent.
+// as the bytes a program reads (sq::term::key_bytes). Once the shell has
+// ended (term.completed), Enter closes sqterm and nothing else is sent.
+//
+// Touch scrolling, as the screen's program wants it (its modes, in each
+// snapshot): a program that takes the mouse (nvim with `mouse=a`, htop) gets
+// its wheel at the finger's cell, up and down and, a drag across, left and
+// right, and a tap is its click; on the alternate screen otherwise (less,
+// man, nvim without the mouse) a drag is cursor keys, Up or Down a line at a
+// time (xterm's alternate scroll, `CSI ? 1007`); on the main screen it is
+// the scrollback. The scrollback is never moved under a full-screen program,
+// and goes back to the bottom when one starts or ends, so its screen is
+// there. A flick keeps scrolling, slowing, in whichever of these it is.
 //
 // Selecting (12.4), as Termux does: a long press selects the word under the
 // finger (a long press on blank space shows Paste alone), and a drag that
@@ -81,6 +90,13 @@ void keep_font(sq::files::FileSystem& files, int percent) noexcept {
 constexpr double long_press_seconds = 0.45;
 /// How far a finger may move and still be a tap or a long press, in units.
 constexpr float slop_units = 10.0F;
+/// A sideways drag sends one wheel step this many cells across.
+constexpr float cells_per_side_step = 3.0F;
+/// A flick: lifted moving at least this many lines a second, within this
+/// long of the last move; it slows by this much a second (e-folding).
+constexpr double fling_least_lines = 8.0;
+constexpr double fling_window_seconds = 0.08;
+constexpr double fling_slowing = 4.0;
 /// The handles: a square this big below each end; a finger this near takes it.
 constexpr float handle_units = 22.0F;
 constexpr float handle_reach_units = 40.0F;
@@ -298,6 +314,29 @@ void TerminalView::act(double delta_seconds) {
         if (shot->sequence != sequence_ || !view_) {
             view_ = sq::term::ScreenView::read(shot->bytes);
             sequence_ = shot->sequence;
+        }
+    }
+    // A full-screen program started or ended: its screen, or the shell's, at
+    // the bottom, not the scrollback where a drag left it.
+    if (view_ && view_->modes().alternate_screen != alternate_) {
+        alternate_ = view_->modes().alternate_screen;
+        fling_ = 0.0;
+        if (scrolled_ != 0) {
+            scrolled_ = 0;
+            static_cast<void>(stage_.telegraph().do_(addresses::scroll, scrolled_));
+        }
+    }
+    // A flick, still scrolling: slower each frame, whole lines at a time.
+    if (fling_ != 0.0 && !dragging_) {
+        fling_rest_ += fling_ * delta_seconds;
+        const auto lines = static_cast<std::int64_t>(fling_rest_);
+        if (lines != 0) {
+            fling_rest_ -= static_cast<double>(lines);
+            scroll_by(lines, fling_x_, fling_y_);
+        }
+        fling_ *= std::exp(-fling_slowing * delta_seconds);
+        if (std::abs(fling_) < 1.0) {
+            fling_ = 0.0;
         }
     }
     // A selection's text the Shell made: the clipboard's now.
@@ -643,7 +682,13 @@ bool TerminalView::pointer_event(const sq::gui::PointerEvent& event) {
             press_x_ = event.x;
             press_y_ = event.y;
             drag_y_ = event.y;
+            drag_x_ = event.x;
             drag_rest_ = 0.0F;
+            drag_x_rest_ = 0.0F;
+            drag_axis_ = Axis::none;
+            velocity_ = 0.0;
+            fling_ = 0.0;  // a finger down stops a flick
+            last_move_ = std::chrono::steady_clock::now();
             dragging_ = false;
             moved_ = false;
             held_ = 0.0;
@@ -691,26 +736,48 @@ bool TerminalView::pointer_event(const sq::gui::PointerEvent& event) {
                 moved_ = true;
                 pressing_ = false;
             }
-            if (cell_h_ <= 0.0F || !view_) {
+            if (cell_h_ <= 0.0F || cell_w_ <= 0.0F || !view_) {
                 return true;
             }
-            drag_rest_ += event.y - drag_y_;
+            const float dy = event.y - drag_y_;
+            drag_rest_ += dy;
+            drag_x_rest_ += event.x - drag_x_;
             drag_y_ = event.y;
-            if (!dragging_ && std::abs(drag_rest_) < cell_h_ * 0.5F) {
-                return true;
+            drag_x_ = event.x;
+            // How fast, in lines a second: for a flick when the finger lifts.
+            const auto now = std::chrono::steady_clock::now();
+            const double dt = std::chrono::duration<double>(now - last_move_).count();
+            last_move_ = now;
+            if (dt > 0.0) {
+                velocity_ = (0.6 * (static_cast<double>(dy / cell_h_) / dt)) + (0.4 * velocity_);
+            }
+            if (drag_axis_ == Axis::none) {
+                const bool across = std::abs(drag_x_rest_) > std::abs(drag_rest_);
+                if (std::max(std::abs(drag_rest_), std::abs(drag_x_rest_)) < cell_h_ * 0.5F) {
+                    return true;
+                }
+                // Sideways only where the program takes the mouse (its wheel's
+                // left and right); elsewhere a drag is up and down.
+                drag_axis_ = across && view_->modes().mouse != sq::term::MouseTracking::none
+                                 ? Axis::horizontal
+                                 : Axis::vertical;
             }
             dragging_ = true;
             moved_ = true;
             pressing_ = false;
+            if (drag_axis_ == Axis::horizontal) {
+                const float step = cell_w_ * cells_per_side_step;
+                const auto steps = static_cast<std::int64_t>(drag_x_rest_ / step);
+                if (steps != 0) {
+                    drag_x_rest_ -= static_cast<float>(steps) * step;
+                    scroll_across(steps, event.x, event.y);
+                }
+                return true;
+            }
             const auto lines = static_cast<std::int64_t>(drag_rest_ / cell_h_);
             if (lines != 0) {
                 drag_rest_ -= static_cast<float>(lines) * cell_h_;
-                const auto most = static_cast<std::int64_t>(view_->history_size());
-                const std::int64_t back = std::clamp<std::int64_t>(scrolled_ + lines, 0, most);
-                if (back != scrolled_) {
-                    scrolled_ = back;
-                    static_cast<void>(stage_.telegraph().do_(addresses::scroll, scrolled_));
-                }
+                scroll_by(lines, event.x, event.y);
             }
             return true;
         }
@@ -718,8 +785,20 @@ bool TerminalView::pointer_event(const sq::gui::PointerEvent& event) {
         case PointerAction::cancel: {
             const bool up = event.action == PointerAction::up;
             const bool tapped = pressing_ && !moved_;
+            // Lifted while moving fast, up or down: a flick keeps scrolling.
+            const double since =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - last_move_)
+                    .count();
+            if (up && dragging_ && drag_axis_ == Axis::vertical && since < fling_window_seconds &&
+                std::abs(velocity_) >= fling_least_lines) {
+                fling_ = velocity_;
+                fling_rest_ = 0.0;
+                fling_x_ = event.x;
+                fling_y_ = event.y;
+            }
             pressing_ = false;
             dragging_ = false;
+            drag_axis_ = Axis::none;
             if (pressed_ != Button::none) {
                 const Button which = pressed_;
                 pressed_ = Button::none;
@@ -743,6 +822,9 @@ bool TerminalView::pointer_event(const sq::gui::PointerEvent& event) {
             }
             if (up && tapped && (selecting_ || bar_shown_)) {
                 clear_selection();  // a tap anywhere else puts it away
+            } else if (up && tapped) {
+                static_cast<void>(
+                    click(event.x, event.y));  // the program's click, if it takes the mouse
             }
             return true;
         }
@@ -1035,6 +1117,92 @@ void TerminalView::input_event(sq::gui::InputEvent& event) {
         return;
     }
     sq::gui::Widget::input_event(event);
+}
+
+std::pair<std::uint16_t, std::uint16_t> TerminalView::cell_at(float x, float y) const noexcept {
+    if (!view_ || cell_w_ <= 0.0F || cell_h_ <= 0.0F) {
+        return {0, 0};
+    }
+    const auto last_column = static_cast<float>(std::max<std::uint16_t>(view_->columns(), 1) - 1);
+    const auto last_row = static_cast<float>(std::max<std::uint16_t>(view_->rows(), 1) - 1);
+    return {static_cast<std::uint16_t>(std::clamp(std::floor(x / cell_w_), 0.0F, last_column)),
+            static_cast<std::uint16_t>(std::clamp(std::floor(y / cell_h_), 0.0F, last_row))};
+}
+
+void TerminalView::to_program(std::string_view bytes) noexcept {
+    if (bytes.empty() || stage_.telegraph().value(addresses::completed).value_or(false)) {
+        return;
+    }
+    static_cast<void>(stage_.telegraph().do_(addresses::input, bytes));
+}
+
+void TerminalView::scroll_by(std::int64_t lines, float x, float y) noexcept {
+    if (!view_ || lines == 0) {
+        return;
+    }
+    const sq::term::TerminalModes modes = view_->modes();
+    const std::int64_t count = std::abs(lines);
+    if (modes.mouse != sq::term::MouseTracking::none) {
+        // The program's wheel, at the finger: a finger moving down shows
+        // what is above, as the wheel turned up does.
+        const auto [column, row] = cell_at(x, y);
+        const sq::term::MouseBytes wheel = sq::term::mouse_bytes(
+            sq::term::MouseChange::press,
+            lines > 0 ? sq::term::MouseButton::wheel_up : sq::term::MouseButton::wheel_down, column,
+            row, {}, modes);
+        for (std::int64_t i = 0; i < count; ++i) {
+            to_program(wheel.view());
+        }
+        return;
+    }
+    if (modes.alternate_screen) {
+        // A full-screen program's lines (a pager's, an editor's), never the
+        // scrollback, which is the shell's under it.
+        if (modes.alternate_scroll) {
+            const sq::term::KeyBytes key =
+                sq::term::key_bytes(lines > 0 ? sq::app::Key::up : sq::app::Key::down, {}, modes);
+            for (std::int64_t i = 0; i < count; ++i) {
+                to_program(key.view());
+            }
+        }
+        return;
+    }
+    const auto most = static_cast<std::int64_t>(view_->history_size());
+    const std::int64_t back = std::clamp<std::int64_t>(scrolled_ + lines, 0, most);
+    if (back != scrolled_) {
+        scrolled_ = back;
+        static_cast<void>(stage_.telegraph().do_(addresses::scroll, scrolled_));
+    }
+}
+
+void TerminalView::scroll_across(std::int64_t steps, float x, float y) noexcept {
+    if (!view_ || steps == 0) {
+        return;
+    }
+    // A finger moving right shows what is to the left, as the wheel turned left does.
+    const auto [column, row] = cell_at(x, y);
+    const sq::term::MouseBytes wheel = sq::term::mouse_bytes(
+        sq::term::MouseChange::press,
+        steps > 0 ? sq::term::MouseButton::wheel_left : sq::term::MouseButton::wheel_right, column,
+        row, {}, view_->modes());
+    for (std::int64_t i = 0; i < std::abs(steps); ++i) {
+        to_program(wheel.view());
+    }
+}
+
+bool TerminalView::click(float x, float y) noexcept {
+    if (!view_ || view_->modes().mouse == sq::term::MouseTracking::none) {
+        return false;
+    }
+    const auto [column, row] = cell_at(x, y);
+    const sq::term::TerminalModes modes = view_->modes();
+    to_program(sq::term::mouse_bytes(sq::term::MouseChange::press, sq::term::MouseButton::left,
+                                     column, row, {}, modes)
+                   .view());
+    to_program(sq::term::mouse_bytes(sq::term::MouseChange::release, sq::term::MouseButton::left,
+                                     column, row, {}, modes)
+                   .view());
+    return true;
 }
 
 void TerminalView::send(std::string_view bytes) noexcept {
