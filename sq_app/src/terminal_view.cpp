@@ -8,7 +8,10 @@
 // first, then the glyphs, then underlines, so the painter's batch changes
 // texture twice a frame, not twice a cell. What is typed goes to the Shell
 // as the bytes a program reads (sq::term::key_bytes); a vertical drag
-// scrolls back into the scrollback. Once the shell has ended
+// scrolls back into the scrollback. While a full-screen program runs (the
+// alternate screen), or a program takes the mouse, a touch is the program
+// pane's (program_pane.cpp: its wheel, its keys, its click), and the
+// scrollback goes back to the bottom when one starts or ends. Once the shell has ended
 // (term.completed), Enter closes sqterm and nothing else is sent.
 //
 // Selecting (12.4), as Termux does: a long press selects the word under the
@@ -299,6 +302,26 @@ void TerminalView::act(double delta_seconds) {
             view_ = sq::term::ScreenView::read(shot->bytes);
             sequence_ = shot->sequence;
         }
+    }
+    // A full-screen program started or ended: its screen, or the shell's, at
+    // the bottom, not the scrollback where a drag left it.
+    if (view_ && view_->modes().alternate_screen != alternate_) {
+        alternate_ = view_->modes().alternate_screen;
+        program_.stop();
+        if (scrolled_ != 0) {
+            scrolled_ = 0;
+            static_cast<void>(stage_.telegraph().do_(addresses::scroll, scrolled_));
+        }
+    }
+    if (view_) {
+        std::string out;
+        program_.act(delta_seconds, view_->modes(),
+                     {.cell_w = cell_w_,
+                      .cell_h = cell_h_,
+                      .columns = view_->columns(),
+                      .rows = view_->rows()},
+                     out);
+        to_program(out);
     }
     // A selection's text the Shell made: the clipboard's now.
     if (const auto copied = stage_.telegraph().snapshot(addresses::copied);
@@ -636,6 +659,26 @@ void TerminalView::paint_selection(sq::gui::Painter& painter, float x0, float y0
 bool TerminalView::pointer_event(const sq::gui::PointerEvent& event) {
     using sq::gui::PointerAction;
     if (drawer_pointer(event)) {
+        return true;
+    }
+    // A full-screen program's touch is the program pane's, from the press to
+    // the lift (a program that starts or ends under the finger does not split
+    // a touch between them).
+    if (event.action == PointerAction::down) {
+        program_touch_ = view_ && ProgramPane::wanted(view_->modes()) && !selecting_ && !bar_shown_;
+    }
+    if (program_touch_ && view_) {
+        std::string out;
+        program_.pointer(event, view_->modes(),
+                         {.cell_w = cell_w_,
+                          .cell_h = cell_h_,
+                          .columns = view_->columns(),
+                          .rows = view_->rows()},
+                         out);
+        to_program(out);
+        if (event.action == PointerAction::up || event.action == PointerAction::cancel) {
+            program_touch_ = false;
+        }
         return true;
     }
     switch (event.action) {
@@ -1035,6 +1078,13 @@ void TerminalView::input_event(sq::gui::InputEvent& event) {
         return;
     }
     sq::gui::Widget::input_event(event);
+}
+
+void TerminalView::to_program(std::string_view bytes) noexcept {
+    if (bytes.empty() || stage_.telegraph().value(addresses::completed).value_or(false)) {
+        return;
+    }
+    static_cast<void>(stage_.telegraph().do_(addresses::input, bytes));
 }
 
 void TerminalView::send(std::string_view bytes) noexcept {
