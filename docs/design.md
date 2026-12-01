@@ -278,9 +278,16 @@ and Undo. Each is one sqgui command (`insert`, `move`, `remove`, `set`,
 `ed.edited`): checked as the build checks, the file's other bytes kept,
 undo kept by sqgui. An edit the build would stop for is not saved, and the
 bar under the preview says why in the build's words; one that is saved
-reads the file again and selects what it moved or put in. Next: the
-properties pane (text, style, bind, tap, with names.json's addresses), and
-the tree.
+reads the file again and selects what it moved or put in.
+
+**Properties** (the Edit tool): a sheet at the top (the keyboard takes the
+bottom) with the fields the widget's type has (text, bind, style; a
+button's tap; an image's drawable, a custom node's name), typed into with
+the keyboard. Under the field being typed, what it might be: names.json's
+addresses for a bind; back, quit, push or open each layout, and do each
+address that takes do, for a tap. Save sends what changed as sqgui `set`
+(a string, always) or `unset` (emptied), in turn, stopping at the first the
+build would stop for. Next: the tree.
 
 One finger at a time on the pads for now: the Stage makes any second finger
 a pinch. Both at once needs a widget that keeps its fingers from the pinch

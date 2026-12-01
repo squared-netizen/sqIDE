@@ -84,6 +84,13 @@ public:
     /// What is wrong, in the build's words (`file: where: what`).
     [[nodiscard]] const sq::gui::FileProblems& problems() const noexcept { return problems_; }
 
+    /// names.json, read: what a bind and a tap may name.
+    [[nodiscard]] const sq::gui::NameSchema& schema() const noexcept { return schema_; }
+    /// Every layout read, with its kind: what a tap may push or open.
+    [[nodiscard]] const std::vector<sq::gui::LayoutTarget>& targets() const noexcept {
+        return targets_;
+    }
+
 private:
     struct File {
         std::string name;  ///< the file's stem: the layout's name
@@ -117,8 +124,35 @@ public:
                float stage_y) const override;
     bool pointer_event(const sq::gui::PointerEvent& event) override;
     bool pinch(const sq::gui::PinchEvent& event) override;
+    /// The properties' fields take what is typed; the keyboard comes with a
+    /// tap on one, never with focus.
+    bool text_input(std::string_view text) override;
+    bool key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) override;
+    [[nodiscard]] bool focusable() const noexcept override { return true; }
+    [[nodiscard]] bool wants_text_input() const noexcept override { return true; }
+    [[nodiscard]] bool keyboard_on_focus() const noexcept override { return false; }
 
 private:
+    /// One of the properties: its key in the file, what it was, what it is now.
+    struct Field {
+        std::string key;
+        std::string value;
+        std::string was;
+    };
+    /// The properties sheet, over the preview: the selected widget's fields.
+    void open_properties();
+    void close_properties();
+    void save_properties();
+    /// What the active field might be: names.json's addresses, the layouts.
+    [[nodiscard]] std::vector<std::string> suggestions() const;
+    [[nodiscard]] sq::gui::Rectangle sheet() const noexcept;
+    [[nodiscard]] sq::gui::Rectangle field_box(std::size_t i) const noexcept;
+    [[nodiscard]] sq::gui::Rectangle suggestion_box(std::size_t i) const noexcept;
+    [[nodiscard]] sq::gui::Rectangle sheet_button(
+        std::size_t i) const noexcept;  ///< 0 Cancel, 1 Save
+    bool sheet_pointer(const sq::gui::PointerEvent& event);
+    void paint_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const;
+
     /// Open file `i` (wrapping round): compiled, and shown at the next layout.
     void open(std::size_t i);
     void read_again();
@@ -133,7 +167,7 @@ private:
         std::string_view json;
     };
     /// A tool: what it says, and what a tap does.
-    enum class Tool : std::uint8_t { remove, left, right, up, down, grow, fill, undo };
+    enum class Tool : std::uint8_t { edit, remove, left, right, up, down, grow, fill, undo };
 
     /// Ask the model for one edit of the open file: sqgui's arguments after
     /// the layout's name; `then` is the path to select once it is read again.
@@ -174,6 +208,12 @@ private:
     std::string reselect_;  ///< the path to select when the file is shown again
     std::uint64_t edited_sequence_ = 0;
     bool have_edited_ = false;
+
+    bool sheet_open_ = false;
+    std::vector<Field> fields_;
+    std::optional<std::size_t> active_field_;
+    std::string sheet_path_;                 ///< the widget the sheet is for
+    std::optional<std::size_t> sheet_held_;  ///< a field, a suggestion (100+) or a button (200+)
 
     /// Which part each finger went down on, until it is lifted.
     std::vector<std::pair<std::int64_t, sq::gui::Widget*>> held_;

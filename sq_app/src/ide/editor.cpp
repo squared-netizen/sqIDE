@@ -45,8 +45,8 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kinds{{
     {"Table", R"({"type": "table", "rows": [[{"type": "label", "text": "Cell"}]]})"},
 }};
 /// The tools, in their row.
-constexpr std::array<std::string_view, 8> tool_labels{"Delete", "<",    ">",    "Up",
-                                                      "Down",   "Grow", "Fill", "Undo"};
+constexpr std::array<std::string_view, 9> tool_labels{"Edit", "Delete", "<",    ">",   "Up",
+                                                      "Down", "Grow",   "Fill", "Undo"};
 constexpr std::size_t tool_base = 100;  ///< a tool's place in button_held_
 
 /// "rows[1][0].nodes[2]" as "rows[1][0].nodes" and 2: the list it is in,
@@ -176,29 +176,50 @@ void Editor::receive(sq::messaging::Telegraph& t, const sq::messaging::Received&
         return;
     }
     // As the terminal's commands run: its environment (PATH, HOME), as words.
-    std::string command;
+    std::string prefix;
     for (const std::string& e : environment(places_)) {
         const std::size_t eq = e.find('=');
-        command += e.substr(0, eq + 1) + shell_quoted(e.substr(eq + 1)) + " ";
+        prefix += e.substr(0, eq + 1) + shell_quoted(e.substr(eq + 1)) + " ";
     }
-    command += shell_quoted(places_.prefix + "/bin/sqgui") + " --json --app " +
-               shell_quoted(text_of(parsed.value.find("app")));
-    for (const auto& arg : *args->array_if()) {
-        command += " " + shell_quoted(text_of(&arg));
-    }
-    command += " 2>&1";
-    std::string out;
-    int status = -1;
-    if (FILE* pipe = ::popen(command.c_str(), "r")) {
-        std::array<char, 4096> buffer{};
-        while (const std::size_t n = std::fread(buffer.data(), 1, buffer.size(), pipe)) {
-            out.append(buffer.data(), n);
+    prefix += shell_quoted(places_.prefix + "/bin/sqgui") + " --json --app " +
+              shell_quoted(text_of(parsed.value.find("app")));
+    // One edit (["set", ...]) or several in turn ([["set", ...], ["unset", ...]]),
+    // stopping at the first refused: the properties' fields, saved together.
+    std::vector<const sq::data::JsonValue::Array*> edits;
+    const auto& list = *args->array_if();
+    if (!list.empty() && list.front().array_if() != nullptr) {
+        for (const auto& one : list) {
+            if (one.array_if() != nullptr) {
+                edits.push_back(one.array_if());
+            }
         }
-        const int raw = ::pclose(pipe);
-        status = WIFEXITED(raw) ? WEXITSTATUS(raw) : -1;
+    } else {
+        edits.push_back(&list);
     }
-    if (status == 127) {
-        out = "sqgui is not installed: pkg install sqgui";
+    std::string out;
+    int status = 0;
+    for (const auto* edit : edits) {
+        std::string command = prefix;
+        for (const auto& arg : *edit) {
+            command += " " + shell_quoted(text_of(&arg));
+        }
+        command += " 2>&1";
+        out.clear();
+        status = -1;
+        if (FILE* pipe = ::popen(command.c_str(), "r")) {
+            std::array<char, 4096> buffer{};
+            while (const std::size_t n = std::fread(buffer.data(), 1, buffer.size(), pipe)) {
+                out.append(buffer.data(), n);
+            }
+            const int raw = ::pclose(pipe);
+            status = WIFEXITED(raw) ? WEXITSTATUS(raw) : -1;
+        }
+        if (status == 127) {
+            out = "sqgui is not installed: pkg install sqgui";
+        }
+        if (status != 0) {
+            break;
+        }
     }
     publish_text(
         t, addresses::edited,
@@ -581,6 +602,7 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     painter.draw_text("pointer", stage_x + pad_->x() + 6.0F, stage_y + pad_->y() + 4.0F,
                       colour::dim);
 
+    paint_sheet(painter, stage_x, stage_y);
     drawers_.paint(painter, stage_x, stage_y, width(), height());
 }
 
@@ -617,6 +639,318 @@ void EditorView::request(std::vector<std::string> args, std::string then) {
     static_cast<void>(stage_.telegraph().do_(addresses::edit, std::string_view(request)));
 }
 
+// ---- the properties sheet -----------------------------------------------------------------------
+
+namespace {
+
+constexpr float field_height = 44.0F;
+constexpr std::size_t suggestion_count = 4;
+
+}  // namespace
+
+void EditorView::open_properties() {
+    const std::size_t node = view_->selected();
+    if (!layout_ || node == sq::gui::LayoutView::none || path_.empty()) {
+        message_ = "select a widget first";
+        message_bad_ = true;
+        return;
+    }
+    const LayoutNode& n = layout_->nodes()[node];
+    fields_.clear();
+    const auto add = [&](std::string key, std::string_view value) {
+        fields_.push_back({std::move(key), std::string(value), std::string(value)});
+    };
+    switch (n.type) {
+        case NodeType::label:
+        case NodeType::check_box:
+        case NodeType::text_field:
+            add("text", layout_->text(n.text));
+            add("bind", layout_->text(n.bind_text));
+            add("style", layout_->text(n.style));
+            break;
+        case NodeType::button:
+            add("text", layout_->text(n.text));
+            add("tap", layout_->text(n.tap));
+            add("style", layout_->text(n.style));
+            break;
+        case NodeType::slider:
+        case NodeType::progress_bar:
+            add("bind", layout_->text(n.bind_text));
+            add("style", layout_->text(n.style));
+            break;
+        case NodeType::image:
+            add("text", layout_->text(n.text));
+            break;
+        case NodeType::custom:
+            add("name", layout_->text(n.text));
+            break;
+        default:
+            message_ = "a " + std::string(sq::gui::node_type_name(n.type)) +
+                       " has no words to edit: its cell is Grow and Fill";
+            message_bad_ = true;
+            return;
+    }
+    sheet_open_ = true;
+    sheet_path_ = path_;
+    active_field_ = 0;
+    stage_.show_keyboard(true);
+}
+
+void EditorView::close_properties() {
+    sheet_open_ = false;
+    active_field_.reset();
+    sheet_held_.reset();
+    stage_.show_keyboard(false);
+}
+
+void EditorView::save_properties() {
+    std::vector<std::vector<std::string>> edits;
+    for (const Field& f : fields_) {
+        if (f.value == f.was) {
+            continue;
+        }
+        const std::string at = sheet_path_ + "." + f.key;
+        if (f.value.empty()) {
+            edits.push_back({"unset", at});
+        } else {
+            // As a JSON string, always: sqgui reads "true" or "3" as JSON.
+            edits.push_back({"set", at, json_string(f.value)});
+        }
+    }
+    const std::string path = sheet_path_;
+    close_properties();
+    if (edits.empty()) {
+        message_ = "no change";
+        message_bad_ = false;
+        return;
+    }
+    if (book_.size() == 0 || workspace_.empty()) {
+        return;
+    }
+    std::string list = "[";
+    for (auto& e : edits) {
+        e.insert(e.begin() + 1, book_.name(file_));
+        std::string one = "[";
+        for (const std::string& a : e) {
+            one += (one.size() > 1 ? ", " : "") + json_string(a);
+        }
+        list += (list.size() > 1 ? ", " : "") + one + "]";
+    }
+    list += "]";
+    const std::string app = (fs::path(workspace_) / "sq_app").string();
+    const std::string request = "{\"app\": " + json_string(app) + ", \"args\": " + list + "}";
+    reselect_ = path;
+    message_ = "...";
+    message_bad_ = false;
+    static_cast<void>(stage_.telegraph().do_(addresses::edit, std::string_view(request)));
+}
+
+std::vector<std::string> EditorView::suggestions() const {
+    std::vector<std::string> found;
+    if (!active_field_ || *active_field_ >= fields_.size()) {
+        return found;
+    }
+    const Field& f = fields_[*active_field_];
+    const auto offer = [&](std::string s) {
+        if (found.size() < suggestion_count && s.starts_with(f.value) && s != f.value) {
+            found.push_back(std::move(s));
+        }
+    };
+    if (f.key == "bind") {
+        for (const sq::gui::NameEntry& e : book_.schema().names) {
+            offer(e.name);
+        }
+    } else if (f.key == "tap") {
+        offer("back");
+        for (const sq::gui::LayoutTarget& t : book_.targets()) {
+            offer((t.kind == sq::gui::LayoutKind::pane ? "open " : "push ") + t.name);
+        }
+        for (const sq::gui::NameEntry& e : book_.schema().names) {
+            if (e.verbs.has(sq::messaging::Verb::do_)) {
+                offer("do " + e.name);
+            }
+        }
+        offer("quit");
+    }
+    return found;
+}
+
+sq::gui::Rectangle EditorView::sheet() const noexcept {
+    // At the top, over the palette and the preview: the keyboard covers the bottom.
+    const float rows = static_cast<float>(fields_.size());
+    const float h = (margin * 2.0F) + line + (rows * (line + field_height + gap)) +
+                    (button_height + gap) * 2.0F;
+    return {margin, top_bar, width() - (margin * 2.0F), h};
+}
+
+sq::gui::Rectangle EditorView::field_box(std::size_t i) const noexcept {
+    const sq::gui::Rectangle s = sheet();
+    const float y =
+        s.y + margin + line + (static_cast<float>(i) * (line + field_height + gap)) + line;
+    return {s.x + margin, y, s.width - (margin * 2.0F), field_height};
+}
+
+sq::gui::Rectangle EditorView::suggestion_box(std::size_t i) const noexcept {
+    const sq::gui::Rectangle s = sheet();
+    const float n = static_cast<float>(suggestion_count);
+    const float w = (s.width - (margin * 2.0F) - (gap * (n - 1.0F))) / n;
+    const float y = s.y + s.height - margin - (button_height * 2.0F) - gap;
+    return {s.x + margin + (static_cast<float>(i) * (w + gap)), y, w, button_height};
+}
+
+sq::gui::Rectangle EditorView::sheet_button(std::size_t i) const noexcept {
+    const sq::gui::Rectangle s = sheet();
+    const float w = (s.width - (margin * 2.0F) - gap) * 0.5F;
+    return {s.x + margin + (static_cast<float>(i) * (w + gap)),
+            s.y + s.height - margin - button_height, w, button_height};
+}
+
+void EditorView::paint_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const {
+    if (!sheet_open_) {
+        return;
+    }
+    painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::shade);
+    const sq::gui::Rectangle s = sheet();
+    painter.fill_rectangle({stage_x + s.x, stage_y + s.y, s.width, s.height}, colour::background);
+    const float text_width = s.width - (margin * 2.0F);
+    painter.draw_text(fit(painter, "Properties  ·  " + sheet_path_, text_width),
+                      stage_x + s.x + margin, stage_y + s.y + margin, colour::cyan);
+    for (std::size_t i = 0; i < fields_.size(); ++i) {
+        const sq::gui::Rectangle b = field_box(i);
+        const bool active = active_field_ == i;
+        const Field& f = fields_[i];
+        painter.draw_text(f.key + (f.value != f.was ? "  (changed)" : ""), stage_x + b.x,
+                          stage_y + b.y - line, colour::dim);
+        painter.fill_rectangle({stage_x + b.x, stage_y + b.y, b.width, b.height},
+                               active ? colour::pressed : colour::card);
+        const std::string shown = f.value + (active ? "_" : "");
+        painter.draw_text(fit(painter, shown, b.width - 16.0F), stage_x + b.x + 8.0F,
+                          stage_y + b.y + ((b.height - line) * 0.5F),
+                          f.value.empty() && !active ? colour::dim : colour::text);
+    }
+    const std::vector<std::string> offered = suggestions();
+    for (std::size_t i = 0; i < offered.size(); ++i) {
+        const sq::gui::Rectangle b = suggestion_box(i);
+        painter.fill_rectangle({stage_x + b.x, stage_y + b.y, b.width, b.height},
+                               sheet_held_ == 100 + i ? colour::pressed : colour::card);
+        painter.draw_text(fit(painter, offered[i], b.width - 8.0F), stage_x + b.x + 4.0F,
+                          stage_y + b.y + ((b.height - line) * 0.5F), colour::cyan);
+    }
+    const std::array<std::string_view, 2> labels{"Cancel", "Save"};
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+        const sq::gui::Rectangle b = sheet_button(i);
+        painter.fill_rectangle({stage_x + b.x, stage_y + b.y, b.width, b.height},
+                               sheet_held_ == 200 + i ? colour::pressed : colour::card);
+        const sq::gui::Size size = painter.measure_text(labels[i]);
+        painter.draw_text(labels[i], stage_x + b.x + ((b.width - size.width) * 0.5F),
+                          stage_y + b.y + ((b.height - size.height) * 0.5F),
+                          i == 1 ? colour::cyan : colour::text);
+    }
+}
+
+bool EditorView::sheet_pointer(const sq::gui::PointerEvent& event) {
+    using sq::gui::PointerAction;
+    const auto at = [&](float x, float y) -> std::optional<std::size_t> {
+        for (std::size_t i = 0; i < fields_.size(); ++i) {
+            if (inside(field_box(i), x, y)) {
+                return i;
+            }
+        }
+        const std::size_t offered = suggestions().size();
+        for (std::size_t i = 0; i < offered; ++i) {
+            if (inside(suggestion_box(i), x, y)) {
+                return 100 + i;
+            }
+        }
+        for (std::size_t i = 0; i < 2; ++i) {
+            if (inside(sheet_button(i), x, y)) {
+                return 200 + i;
+            }
+        }
+        return std::nullopt;
+    };
+    switch (event.action) {
+        case PointerAction::down:
+            sheet_held_ = at(event.x, event.y);
+            break;
+        case PointerAction::move:
+            if (sheet_held_ && at(event.x, event.y) != sheet_held_) {
+                sheet_held_.reset();
+            }
+            break;
+        case PointerAction::up: {
+            const auto held = sheet_held_;
+            sheet_held_.reset();
+            if (!held || at(event.x, event.y) != held) {
+                if (!inside(sheet(), event.x, event.y) && !held) {
+                    close_properties();  // a tap beside it: as Cancel
+                }
+                break;
+            }
+            if (*held < 100) {
+                active_field_ = *held;
+                stage_.show_keyboard(true);
+            } else if (*held < 200) {
+                const std::vector<std::string> offered = suggestions();
+                if (active_field_ && *held - 100 < offered.size()) {
+                    fields_[*active_field_].value = offered[*held - 100];
+                }
+            } else if (*held == 200) {
+                close_properties();
+            } else {
+                save_properties();
+            }
+            break;
+        }
+        case PointerAction::cancel:
+            sheet_held_.reset();
+            break;
+    }
+    return true;
+}
+
+bool EditorView::text_input(std::string_view text) {
+    if (!sheet_open_ || !active_field_ || text.empty()) {
+        return false;
+    }
+    for (const char c : text) {
+        if (c == '\n' || c == '\r') {
+            active_field_ = (*active_field_ + 1) % fields_.size();  // Enter: the next field
+            return true;
+        }
+    }
+    fields_[*active_field_].value += text;
+    return true;
+}
+
+bool EditorView::key_down(sq::app::Key key, sq::app::KeyModifiers /*modifiers*/) {
+    if (!sheet_open_ || !active_field_) {
+        return false;
+    }
+    using sq::app::Key;
+    std::string& value = fields_[*active_field_].value;
+    switch (key) {
+        case Key::backspace:
+            // A whole UTF-8 character: its continuation bytes, then its first.
+            while (!value.empty() && (static_cast<unsigned char>(value.back()) & 0xC0U) == 0x80U) {
+                value.pop_back();
+            }
+            if (!value.empty()) {
+                value.pop_back();
+            }
+            return true;
+        case Key::enter:
+        case Key::tab:
+            active_field_ = (*active_field_ + 1) % fields_.size();
+            return true;
+        case Key::escape:
+            close_properties();
+            return true;
+        default:
+            return false;
+    }
+}
+
 void EditorView::insert(const Kind& kind) {
     if (!layout_) {
         return;
@@ -646,6 +980,10 @@ void EditorView::insert(const Kind& kind) {
 }
 
 void EditorView::use(Tool tool) {
+    if (tool == Tool::edit) {
+        open_properties();
+        return;
+    }
     if (tool == Tool::undo) {
         request({"undo"}, path_);
         return;
@@ -689,6 +1027,7 @@ void EditorView::use(Tool tool) {
         case Tool::down:
             break;
         case Tool::undo:
+        case Tool::edit:
             return;
     }
     // Up and down: to the row above (at its end) or below (at its start), in
@@ -830,6 +1169,9 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
         }
         std::erase_if(held_, [&](const auto& h) { return h.first == event.pointer_id; });
         return true;
+    }
+    if (sheet_open_) {
+        return sheet_pointer(event);
     }
     // The palette's and the tools' buttons: a tap, down and up on the same one.
     const auto button_at = [&](float x, float y) -> std::optional<std::size_t> {
