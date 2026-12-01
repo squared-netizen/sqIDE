@@ -20,12 +20,19 @@
 ---     } },
 ---   }
 ---
---- sqIDE's drawer shows the same tree (stage A's next step), so a button, a
---- command and a key map run the same thing.
+--- sqIDE's drawer shows the same tree, so a button, a command and a key map
+--- run the same thing.
+---
+--- A build (an action with `problems = true`) fills the quickfix list with
+--- what the compiler reported, when it ends: Build/problems lists them, a
+--- tap on one opens its file at its line. C and C++ have clangd (llvm-tools'),
+--- from the compile_commands.json every sqmake build writes: Code/ has its
+--- definition, references, rename and what is under the cursor. Options:
+--- tabs, tabline, mouse, lsp (each true at first).
 
 local M = {}
 
-M.options = { tabs = true, tabline = true, mouse = true }
+M.options = { tabs = true, tabline = true, mouse = true, lsp = true }
 
 local function user_actions_path()
   local config = vim.env.XDG_CONFIG_HOME or (vim.env.HOME .. "/.config")
@@ -96,7 +103,31 @@ function M.paths()
   return paths
 end
 
---- Run an action: a command in a terminal tab of its own, or a function.
+--- What a compiler's and a linker's messages look like (clang's, lld's):
+--- 'errorformat' lines, for the quickfix list.
+M.errorformat = table.concat({
+  "%f:%l:%c: %trror: %m",
+  "%f:%l:%c: %tarning: %m",
+  "%f:%l:%c: %tote: %m",
+  "%f:%l: %trror: %m",
+  "%f:%l: %tarning: %m",
+}, ",")
+
+--- A build's output, as it came (no colours, no line wrapped at the
+--- terminal's width), into the quickfix list: its problems, each a file,
+--- a line and what is wrong. Returns how many.
+function M.problems_from(lines, title)
+  local found = vim.fn.getqflist({ lines = lines, efm = M.errorformat }).items or {}
+  local problems = vim.tbl_filter(function(item)
+    return item.valid == 1
+  end, found)
+  vim.fn.setqflist({}, "r", { title = title, items = problems })
+  return #problems
+end
+
+--- Run an action: a command in a terminal tab of its own, or a function. A
+--- command whose action says `problems = true` (a build) fills the quickfix
+--- list with what it reported, when it ends: Build/problems shows them.
 function M.run(action)
   if type(action.run) == "function" then
     local ok, err = pcall(action.run)
@@ -104,10 +135,55 @@ function M.run(action)
       vim.notify("sqide: " .. action.name .. ": " .. tostring(err), vim.log.levels.ERROR)
     end
   elseif type(action.run) == "string" then
+    vim.cmd("silent! wall") -- what is built is what is on screen
     vim.cmd.tabnew()
-    vim.fn.termopen(action.run)
+    local output, partial = {}, ""
+    local function heard(_, data)
+      -- Chunks, not lines: the last of each may be a line's start.
+      data[1] = partial .. data[1]
+      partial = table.remove(data)
+      for _, line in ipairs(data) do
+        line = line:gsub("\27%[[%d;]*[A-Za-z]", ""):gsub("\r$", "")
+        table.insert(output, line)
+      end
+    end
+    vim.fn.termopen(action.run, {
+      on_stdout = action.problems and heard or nil,
+      on_exit = function(_, status)
+        if not action.problems then
+          return
+        end
+        if partial ~= "" then
+          table.insert(output, partial)
+        end
+        local count = M.problems_from(output, action.run)
+        local said = status == 0 and "done" or ("failed (" .. status .. ")")
+        local level = count > 0 and vim.log.levels.WARN or vim.log.levels.INFO
+        vim.schedule(function()
+          vim.notify(string.format("sqide: %s %s, %d problem%s%s", action.run, said, count,
+            count == 1 and "" or "s", count > 0 and ": Build/problems" or ""), level)
+        end)
+      end,
+    })
     vim.cmd.startinsert()
   end
+end
+
+--- clangd for C and C++, from sqmake's build/compile_commands.json (every
+--- build writes it), with C++ modules (import std): on when llvm-tools'
+--- clangd is installed and this neovim has vim.lsp.config (0.11 and later).
+function M.clangd()
+  if vim.fn.executable("clangd") ~= 1 or not vim.lsp or type(vim.lsp.config) ~= "table" then
+    return false
+  end
+  vim.lsp.config("clangd", {
+    cmd = { "clangd", "--compile-commands-dir=build", "--experimental-modules-support",
+      "--background-index" },
+    filetypes = { "c", "cpp" },
+    root_markers = { "build.lua", "compile_commands.json", ".git" },
+  })
+  vim.lsp.enable("clangd")
+  return true
 end
 
 --- :SqActions: a group, then one of its actions.
@@ -160,6 +236,9 @@ function M.setup(options)
   end
   if M.options.mouse then
     vim.o.mouse = "a"
+  end
+  if M.options.lsp ~= false then
+    M.clangd()
   end
   if M.options.tabs then
     local group = vim.api.nvim_create_augroup("sqide_tabs", { clear = true })
