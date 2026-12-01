@@ -293,11 +293,14 @@ function M.toggle(name)
   end
 end
 
---- :SqPlugins: the list, in a buffer of its own.
+--- :SqPlugins: the list, in a tab of its own: q closes it, and what was
+--- shown before is there again (an empty neovim's own buffer too).
 function M.open()
-  local buffer = vim.api.nvim_create_buf(false, true)
+  vim.cmd.tabnew()
+  local buffer = vim.api.nvim_get_current_buf()
+  vim.bo[buffer].buftype = "nofile"
   vim.bo[buffer].bufhidden = "wipe"
-  vim.api.nvim_set_current_buf(buffer)
+  vim.bo[buffer].swapfile = false
   local at = {}
   local function draw()
     local lines
@@ -317,7 +320,14 @@ function M.open()
   vim.bo[buffer].filetype = "sqplugins"
   vim.keymap.set("n", "<CR>", toggle, { buffer = buffer, desc = "sq: on and off" })
   vim.keymap.set("n", "x", toggle, { buffer = buffer, desc = "sq: on and off" })
-  vim.keymap.set("n", "q", "<Cmd>bwipeout<CR>", { buffer = buffer, desc = "sq: close" })
+  vim.keymap.set("n", "q", function()
+    -- The tab, if there is another to go back to; else the buffer.
+    if #vim.api.nvim_list_tabpages() > 1 then
+      vim.cmd("tabclose")
+    else
+      vim.cmd("bwipeout")
+    end
+  end, { buffer = buffer, desc = "sq: close" })
 end
 
 return M

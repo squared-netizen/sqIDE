@@ -239,6 +239,19 @@ void Shell::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& 
                                        received.data.size());
         spawn(t, add(), command);
         publish_list(t);
+    } else if (to == addresses::rename_session.name()) {
+        const std::string_view text(reinterpret_cast<const char*>(received.data.data()),
+                                    received.data.size());
+        const std::size_t tab = text.find('\t');
+        std::size_t which = 0;
+        if (tab != std::string_view::npos &&
+            std::from_chars(text.data(), text.data() + tab, which).ec == std::errc() &&
+            which < sessions_.size()) {
+            std::string given(text.substr(tab + 1));
+            std::erase_if(given, [](char c) { return c == '\n' || c == '\r' || c == '\t'; });
+            sessions_[which]->given = std::move(given);
+            publish_list(t);
+        }
     } else if (to == addresses::open_session.name()) {
         open(t, {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
     } else if (to == addresses::session.name()) {
@@ -435,8 +448,12 @@ void Shell::publish_list(sq::messaging::Telegraph& t) {
         text += '\t';
         // One line each: a title or command with a line break in it is cut there.
         // A named one is the app's: its own label, whatever its program calls itself.
-        const std::string_view label =
-            title.empty() || !session->name.empty() ? std::string_view(session->label) : title;
+        // The person's name for it first; then a named one's (the app's)
+        // label; then its program's title, or what it runs.
+        const std::string_view label = !session->given.empty() ? std::string_view(session->given)
+                                       : title.empty() || !session->name.empty()
+                                           ? std::string_view(session->label)
+                                           : title;
         text += label.substr(0, label.find_first_of("\r\n"));
         text += '\n';
     }

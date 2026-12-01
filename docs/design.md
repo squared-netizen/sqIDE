@@ -295,9 +295,9 @@ by depth, with its words and bind; a list's row's nodes greyed (they have
 no widget of their own); dragged to scroll, tapped to select what is hard
 to touch in the preview.
 
-One finger at a time on the pads for now: the Stage makes any second finger
-a pinch. Both at once needs a widget that keeps its fingers from the pinch
-(squared).
+Both pads at once: a finger on either keeps the next from making a pinch
+(squared 1.5.0's Widget::keeps_fingers), so the camera moves while the
+pointer does; two fingers on the preview still zoom.
 
 - **Drag from the palette** into the preview: the gaps between cells and
   rows light up as targets; the drop is `insert`. **Drag a widget**: `move`.

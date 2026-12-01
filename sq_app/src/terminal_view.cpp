@@ -290,6 +290,22 @@ void TerminalView::fit() noexcept {
 void TerminalView::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
     fit();
+    // A session held in the drawer: its menu (name it, Ctrl-C, Ctrl-D, close).
+    const std::size_t apps = the_drawer().buttons.size();
+    if (drawer_open_ && drawer_press_ && drawer_held_ && *drawer_held_ >= 2 + apps &&
+        *drawer_held_ - 2 - apps < sessions_.size()) {
+        drawer_hold_ += delta_seconds;
+        if (drawer_hold_ >= long_press_seconds) {
+            menu_ = *drawer_held_ - 2 - apps;
+            renaming_ = false;
+            drawer_open_ = false;
+            drawer_press_ = false;
+            drawer_held_.reset();
+            drawer_hold_ = 0.0;
+        }
+    } else {
+        drawer_hold_ = 0.0;
+    }
     // The Shell read theme.json again (term.theme): this end reads its part too.
     if (const std::int64_t generation =
             stage_.telegraph().value(addresses::theme_generation).value_or(0);
@@ -373,6 +389,12 @@ void TerminalView::act(double delta_seconds) {
     if (pressing_ && !moved_) {
         held_ += delta_seconds;
         if (held_ >= long_press_seconds) {
+            if (program_touch_) {
+                // A full-screen program's touch, held: the terminal's selection
+                // takes the rest of it (the program was sent nothing yet).
+                program_.stop();
+                program_touch_ = false;
+            }
             long_press();
         }
     }
@@ -536,6 +558,7 @@ void TerminalView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*
     paint_selection(painter, x0, y0);
     paint_drawer(painter, x0, y0);
     paint_actions(painter, x0, y0);
+    paint_menu(painter, x0, y0);
 }
 
 sq::gui::Rectangle TerminalView::drawer() const noexcept {
@@ -693,6 +716,155 @@ bool TerminalView::drawer_pointer(const sq::gui::PointerEvent& event) noexcept {
             return false;
     }
     return false;
+}
+
+// ---- a session's menu: a long press on it in the drawer -------------------
+
+namespace {
+
+/// The menu's buttons; renaming, Save and Cancel under the field.
+constexpr std::array<std::string_view, 5> menu_labels{"Rename", "Ctrl-C", "Ctrl-D", "Close",
+                                                      "Cancel"};
+constexpr std::array<std::string_view, 2> rename_labels{"Save", "Cancel"};
+
+}  // namespace
+
+std::size_t TerminalView::menu_count() const noexcept {
+    return renaming_ ? rename_labels.size() : menu_labels.size();
+}
+
+sq::gui::Rectangle TerminalView::menu_pane() const noexcept {
+    const float w = std::min(width() * 0.85F, 360.0F);
+    const float rows = static_cast<float>(menu_count() + (renaming_ ? 1 : 0));
+    const float h =
+        (drawer_margin_units * 3.0F) + 24.0F + (rows * (button_height_units + drawer_margin_units));
+    // Renaming: high up, where the keyboard leaves it.
+    const float y = renaming_ ? drawer_margin_units * 2.0F : (height() - h) * 0.5F;
+    return {(width() - w) * 0.5F, std::max(0.0F, y), w, h};
+}
+
+sq::gui::Rectangle TerminalView::menu_button(std::size_t i) const noexcept {
+    const sq::gui::Rectangle pane = menu_pane();
+    const float step = button_height_units + drawer_margin_units;
+    const float first = pane.y + (drawer_margin_units * 2.0F) + 24.0F + (renaming_ ? step : 0.0F);
+    return {pane.x + drawer_margin_units, first + (static_cast<float>(i) * step),
+            pane.width - (drawer_margin_units * 2.0F), button_height_units};
+}
+
+void TerminalView::paint_menu(sq::gui::Painter& painter, float x0, float y0) const {
+    if (!menu_) {
+        return;
+    }
+    painter.fill_rectangle({x0, y0, width(), height()}, drawer_shade_color);
+    const sq::gui::Rectangle pane = menu_pane();
+    painter.fill_rectangle({x0 + pane.x, y0 + pane.y, pane.width, pane.height}, bar_color);
+    const std::string title = std::to_string(*menu_ + 1) + "  " +
+                              (*menu_ < sessions_.size() ? sessions_[*menu_].label : std::string());
+    painter.draw_text(title, x0 + pane.x + drawer_margin_units, y0 + pane.y + drawer_margin_units,
+                      bar_text_color);
+    if (renaming_) {
+        const sq::gui::Rectangle field = menu_button(0);
+        const float step = button_height_units + drawer_margin_units;
+        const sq::gui::Rectangle at{x0 + field.x, y0 + field.y - step, field.width, field.height};
+        painter.fill_rectangle(at, bar_pressed_color);
+        const std::string shown = rename_text_ + "_";
+        const sq::gui::Size size = painter.measure_text(shown);
+        painter.draw_text(shown, at.x + 12.0F, at.y + ((at.height - size.height) * 0.5F),
+                          bar_text_color);
+    }
+    for (std::size_t i = 0; i < menu_count(); ++i) {
+        const sq::gui::Rectangle b = menu_button(i);
+        const sq::gui::Rectangle at{x0 + b.x, y0 + b.y, b.width, b.height};
+        painter.fill_rectangle(at, menu_held_ == i ? bar_pressed_color : drawer_button_color);
+        const std::string_view label = renaming_ ? rename_labels[i] : menu_labels[i];
+        const sq::gui::Size size = painter.measure_text(label);
+        painter.draw_text(label, at.x + ((at.width - size.width) * 0.5F),
+                          at.y + ((at.height - size.height) * 0.5F), bar_text_color);
+    }
+}
+
+bool TerminalView::menu_pointer(const sq::gui::PointerEvent& event) noexcept {
+    using sq::gui::PointerAction;
+    const auto at = [&](float x, float y) -> std::optional<std::size_t> {
+        for (std::size_t i = 0; i < menu_count(); ++i) {
+            if (inside(menu_button(i), x, y)) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    };
+    switch (event.action) {
+        case PointerAction::down:
+            // Only a press that starts here counts: the long press that
+            // opened the menu lifts after it, and is no tap on it.
+            menu_held_ = at(event.x, event.y);
+            if (!menu_held_ && !inside(menu_pane(), event.x, event.y)) {
+                close_menu();  // a tap beside it: as Cancel
+            }
+            break;
+        case PointerAction::move:
+            if (menu_held_ && at(event.x, event.y) != menu_held_) {
+                menu_held_.reset();
+            }
+            break;
+        case PointerAction::up:
+            if (menu_held_ && at(event.x, event.y) == menu_held_) {
+                const std::size_t button = *menu_held_;
+                menu_held_.reset();
+                menu_tap(button);
+            }
+            menu_held_.reset();
+            break;
+        case PointerAction::cancel:
+            menu_held_.reset();
+            break;
+    }
+    return true;
+}
+
+void TerminalView::menu_tap(std::size_t button) noexcept {
+    if (!menu_) {
+        return;
+    }
+    const auto which = static_cast<std::int64_t>(*menu_);
+    auto& telegraph = stage_.telegraph();
+    if (renaming_) {
+        if (button == 0) {
+            const std::string request = std::to_string(which) + "\t" + rename_text_;
+            static_cast<void>(telegraph.do_(addresses::rename_session, std::string_view(request)));
+        }
+        close_menu();
+        return;
+    }
+    switch (button) {
+        case 0:  // Rename: a field, the keyboard up
+            renaming_ = true;
+            rename_text_ = *menu_ < sessions_.size() ? sessions_[*menu_].label : std::string();
+            stage_.show_keyboard(true);
+            return;
+        case 1:  // Ctrl-C, to it: shown, then the byte
+        case 2:  // Ctrl-D
+            static_cast<void>(telegraph.do_(addresses::session, which));
+            static_cast<void>(
+                telegraph.do_(addresses::input, std::string_view(button == 1 ? "\x03" : "\x04")));
+            break;
+        case 3:
+            static_cast<void>(telegraph.do_(addresses::close_session, which));
+            break;
+        default:
+            break;
+    }
+    close_menu();
+}
+
+void TerminalView::close_menu() noexcept {
+    if (renaming_) {
+        stage_.show_keyboard(false);
+    }
+    menu_.reset();
+    menu_held_.reset();
+    renaming_ = false;
+    rename_text_.clear();
 }
 
 // ---- the right drawer: an app's session's actions ----------------------------
@@ -870,6 +1042,9 @@ void TerminalView::paint_selection(sq::gui::Painter& painter, float x0, float y0
 
 bool TerminalView::pointer_event(const sq::gui::PointerEvent& event) {
     using sq::gui::PointerAction;
+    if (menu_) {
+        return menu_pointer(event);
+    }
     if (actions_pointer(event) || drawer_pointer(event)) {
         return true;
     }
@@ -878,8 +1053,23 @@ bool TerminalView::pointer_event(const sq::gui::PointerEvent& event) {
     // a touch between them).
     if (event.action == PointerAction::down) {
         program_touch_ = view_ && ProgramPane::wanted(view_->modes()) && !selecting_ && !bar_shown_;
+        if (program_touch_) {
+            // Held still, it may yet be a long press: the terminal's selection,
+            // as in Termux (the pane sends nothing until the finger moves or lifts).
+            press_x_ = event.x;
+            press_y_ = event.y;
+            held_ = 0.0;
+            moved_ = false;
+            pressing_ = true;
+        }
     }
     if (program_touch_ && view_) {
+        if (event.action == PointerAction::move &&
+            std::hypot(event.x - press_x_, event.y - press_y_) > slop_units) {
+            moved_ = true;
+        } else if (event.action != PointerAction::move) {
+            pressing_ = false;
+        }
         std::string out;
         program_.pointer(event, view_->modes(),
                          {.cell_w = cell_w_,
@@ -1255,6 +1445,23 @@ void TerminalView::send_paste() noexcept {
 }
 
 bool TerminalView::key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) {
+    if (renaming_) {
+        using sq::app::Key;
+        if (key == Key::backspace) {
+            while (!rename_text_.empty() &&
+                   (static_cast<unsigned char>(rename_text_.back()) & 0xC0U) == 0x80U) {
+                rename_text_.pop_back();
+            }
+            if (!rename_text_.empty()) {
+                rename_text_.pop_back();
+            }
+        } else if (key == Key::enter) {
+            menu_tap(0);  // Save
+        } else if (key == Key::escape) {
+            close_menu();
+        }
+        return true;
+    }
     const sq::term::TerminalModes modes = view_ ? view_->modes() : sq::term::TerminalModes{};
     const sq::term::KeyBytes bytes = sq::term::key_bytes(key, modifiers, modes);
     if (bytes.empty()) {
@@ -1268,11 +1475,24 @@ bool TerminalView::text_input(std::string_view text) {
     if (text.empty()) {
         return false;
     }
+    if (renaming_) {
+        for (const char c : text) {
+            if (c == '\n' || c == '\r') {
+                menu_tap(0);  // Enter: Save
+                return true;
+            }
+        }
+        rename_text_ += text;
+        return true;
+    }
     send(text);
     return true;
 }
 
 bool TerminalView::key_text(std::string_view text, sq::app::KeyModifiers modifiers) {
+    if (renaming_) {
+        return text_input(text);
+    }
     const sq::term::KeyBytes bytes = sq::term::key_text_bytes(text, modifiers);
     if (bytes.empty()) {
         return false;
