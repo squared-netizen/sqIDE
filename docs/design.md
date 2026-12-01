@@ -267,8 +267,20 @@ for the pad); a double tap on the pad, the one holding it. The selected
 widget's path is the build's (`rows[1][0].nodes[2]`), and below the preview,
 what it is: its type and words, its bind and tap, its cell. The right
 drawer: the next and the previous file, Fit, Portrait or landscape, Read
-again. Nothing is written yet: the Editor part (sqgui's edits, undo) comes
-with editing, and the palette and the tools with it.
+again.
+
+**Editing, first round** (2026-12-01): the palette (Label, Button, Check,
+Field, Slider, Line, Table) puts a widget in after the selected one, or at
+the end of the last row; the tools are Delete, < and > (along its list), Up
+and Down (to the row above, at its end, or below, at its start), Grow, Fill
+and Undo. Each is one sqgui command (`insert`, `move`, `remove`, `set`,
+`unset`, `undo`), run by the model's Editor part (`ed.edit`, its answer
+`ed.edited`): checked as the build checks, the file's other bytes kept,
+undo kept by sqgui. An edit the build would stop for is not saved, and the
+bar under the preview says why in the build's words; one that is saved
+reads the file again and selects what it moved or put in. Next: the
+properties pane (text, style, bind, tap, with names.json's addresses), and
+the tree.
 
 One finger at a time on the pads for now: the Stage makes any second finger
 a pinch. Both at once needs a widget that keeps its fingers from the pinch

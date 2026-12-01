@@ -27,6 +27,30 @@ import :ui;
 
 export namespace sqide {
 
+namespace addresses {
+/// One edit, by sqgui (its command line: checked as the build checks, the
+/// file's other bytes kept, a step kept for undo): {"app": DIR, "args":
+/// ["move", LAYOUT, FROM, TO]}, DIR the workspace's sq_app.
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> edit{"ed.edit"};
+/// What became of the last: {"status": N, "output": sqgui's JSON, or why not}.
+inline constexpr sq::messaging::SnapshotKey edited{"ed.edited"};
+}  // namespace addresses
+
+/// The model's part that edits layout files: it runs sqgui, the prefix's,
+/// as Workspaces runs square (the model's thread, never the UI's).
+class Editor final {
+public:
+    static constexpr std::array takes{addresses::edit.name()};
+
+    explicit Editor(sqterm::Places places) : places_(std::move(places)) {}
+
+    void start(sq::messaging::Telegraph& /*t*/) {}
+    void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
+
+private:
+    sqterm::Places places_;
+};
+
 /// The workspace the editor opens (Home's path). UI thread.
 void set_editor_workspace(std::string path);
 /// Show the GUI editor on the open workspace, over Home.
@@ -103,6 +127,24 @@ private:
     /// What the selected node is, a line each.
     [[nodiscard]] std::vector<std::string> describe() const;
 
+    /// A palette entry: what it says, and the widget it puts in (JSON).
+    struct Kind {
+        std::string_view label;
+        std::string_view json;
+    };
+    /// A tool: what it says, and what a tap does.
+    enum class Tool : std::uint8_t { remove, left, right, up, down, grow, fill, undo };
+
+    /// Ask the model for one edit of the open file: sqgui's arguments after
+    /// the layout's name; `then` is the path to select once it is read again.
+    void request(std::vector<std::string> args, std::string then);
+    void insert(const Kind& kind);
+    void use(Tool tool);
+    /// The answer to the last edit, read: the file again, the selection.
+    void edited(std::string_view json);
+    [[nodiscard]] sq::gui::Rectangle palette_button(std::size_t i) const noexcept;
+    [[nodiscard]] sq::gui::Rectangle tool_button(std::size_t i) const noexcept;
+
     static void selected(void* context, std::size_t node) noexcept;
     static void held(void* context, float x, float y, double seconds) noexcept;
     static void moved(void* context, float dx, float dy) noexcept;
@@ -122,6 +164,16 @@ private:
     std::unique_ptr<sq::gui::Joystick> camera_;
     std::unique_ptr<sq::gui::TrackPad> pad_;
     sq::gui::Rectangle details_{};  ///< the selected node's lines
+
+    float palette_y_ = 0.0F;  ///< the palette's row
+    float tools_y_ = 0.0F;    ///< the tools' row
+    /// A palette entry (0..) or a tool (100 + i) held down, by its finger.
+    std::optional<std::pair<std::int64_t, std::size_t>> button_held_;
+    std::string message_;  ///< what the last edit did, or why it was not saved
+    bool message_bad_ = false;
+    std::string reselect_;  ///< the path to select when the file is shown again
+    std::uint64_t edited_sequence_ = 0;
+    bool have_edited_ = false;
 
     /// Which part each finger went down on, until it is lifted.
     std::vector<std::pair<std::int64_t, sq::gui::Widget*>> held_;

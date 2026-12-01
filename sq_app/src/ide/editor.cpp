@@ -4,6 +4,9 @@
 
 module;
 
+#include <stdio.h>  // popen, pclose
+#include <sys/wait.h>
+
 #include "../sqterm.hpp"
 
 module sqide;
@@ -26,7 +29,56 @@ constexpr std::size_t detail_lines = 3;
 /// How fast the camera's joystick pans, pushed all the way: view units a second.
 constexpr float pan_speed = 700.0F;
 /// The pads' side, at most.
-constexpr float pad_most = 190.0F;
+constexpr float pad_most = 150.0F;
+/// The palette's and the tools' buttons: their height, and the gap between.
+constexpr float button_height = 40.0F;
+constexpr float gap = 6.0F;
+
+/// What the palette puts in: a widget each, as its JSON.
+constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kinds{{
+    {"Label", R"({"type": "label", "text": "Label"})"},
+    {"Button", R"({"type": "button", "text": "Button"})"},
+    {"Check", R"({"type": "check_box", "text": "Check"})"},
+    {"Field", R"({"type": "text_field"})"},
+    {"Slider", R"({"type": "slider"})"},
+    {"Line", R"({"type": "separator"})"},
+    {"Table", R"({"type": "table", "rows": [[{"type": "label", "text": "Cell"}]]})"},
+}};
+/// The tools, in their row.
+constexpr std::array<std::string_view, 8> tool_labels{"Delete", "<",    ">",    "Up",
+                                                      "Down",   "Grow", "Fill", "Undo"};
+constexpr std::size_t tool_base = 100;  ///< a tool's place in button_held_
+
+/// "rows[1][0].nodes[2]" as "rows[1][0].nodes" and 2: the list it is in,
+/// and where; nothing when it is not in a list (a scroll's node, a list's row).
+std::optional<std::pair<std::string, std::size_t>> split_index(std::string_view path) {
+    if (path.empty() || path.back() != ']') {
+        return std::nullopt;
+    }
+    const std::size_t open = path.rfind('[');
+    std::size_t index = 0;
+    const auto [end, error] =
+        std::from_chars(path.data() + open + 1, path.data() + path.size() - 1, index);
+    if (open == std::string_view::npos || error != std::errc() ||
+        end != path.data() + path.size() - 1) {
+        return std::nullopt;
+    }
+    return std::pair{std::string(path.substr(0, open)), index};
+}
+
+std::string indexed(std::string_view list, std::size_t index) {
+    return std::string(list) + "[" + std::to_string(index) + "]";
+}
+
+void publish_text(sq::messaging::Telegraph& t, const sq::messaging::SnapshotKey& key,
+                  std::string_view text) {
+    const std::span<std::byte> room = t.snapshot(key, text.size());
+    if (room.size() < text.size()) {
+        return;
+    }
+    std::memcpy(room.data(), text.data(), text.size());
+    static_cast<void>(t.publish(key, text.size()));
+}
 
 /// The screen a layout is laid out on: a phone's, in logical units.
 constexpr sq::gui::Size portrait{360.0F, 760.0F};
@@ -108,6 +160,49 @@ void go_editor(sq::Stage& stage) {
 bool has_layouts(const std::string& workspace) {
     std::error_code error;
     return !workspace.empty() && fs::is_directory(fs::path(workspace) / "sq_app/layouts", error);
+}
+
+// ---- the model's part: sqgui's edits ------------------------------------------------------------
+
+void Editor::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received) {
+    if (received.telegram.address().name != addresses::edit.name()) {
+        return;
+    }
+    const auto parsed = sq::data::parse_json(
+        {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
+    const sq::data::JsonValue* args = parsed ? parsed.value.find("args") : nullptr;
+    if (!parsed || args == nullptr || args->array_if() == nullptr) {
+        publish_text(t, addresses::edited, R"({"status": 2, "output": "not an edit"})");
+        return;
+    }
+    // As the terminal's commands run: its environment (PATH, HOME), as words.
+    std::string command;
+    for (const std::string& e : environment(places_)) {
+        const std::size_t eq = e.find('=');
+        command += e.substr(0, eq + 1) + shell_quoted(e.substr(eq + 1)) + " ";
+    }
+    command += shell_quoted(places_.prefix + "/bin/sqgui") + " --json --app " +
+               shell_quoted(text_of(parsed.value.find("app")));
+    for (const auto& arg : *args->array_if()) {
+        command += " " + shell_quoted(text_of(&arg));
+    }
+    command += " 2>&1";
+    std::string out;
+    int status = -1;
+    if (FILE* pipe = ::popen(command.c_str(), "r")) {
+        std::array<char, 4096> buffer{};
+        while (const std::size_t n = std::fread(buffer.data(), 1, buffer.size(), pipe)) {
+            out.append(buffer.data(), n);
+        }
+        const int raw = ::pclose(pipe);
+        status = WIFEXITED(raw) ? WEXITSTATUS(raw) : -1;
+    }
+    if (status == 127) {
+        out = "sqgui is not installed: pkg install sqgui";
+    }
+    publish_text(
+        t, addresses::edited,
+        "{\"status\": " + std::to_string(status) + ", \"output\": " + json_string(out) + "}");
 }
 
 // ---- paths in a layout ------------------------------------------------------------------------
@@ -315,15 +410,30 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
             view_->clear_layout();
         }
         view_->set_pointer_shown(true);
+        // After an edit: what it moved or put in, selected again.
+        if (layout_ && !reselect_.empty()) {
+            for (std::size_t i = 0; i < layout_->nodes().size(); ++i) {
+                if (path_of(*layout_, i) == reselect_) {
+                    view_->select(i);
+                    path_ = reselect_;
+                    break;
+                }
+            }
+        }
+        reselect_.clear();
     }
-    // The pads along the bottom, as large as fit; what is selected above them.
+    // Top to bottom: the file and path, the palette, the preview, what is
+    // selected, the tools, and the pads along the bottom.
+    palette_y_ = top_bar;
     const float side = std::min(pad_most, (width() - (margin * 3.0F)) * 0.5F);
     const float pads_top = height() - margin - side;
     camera_->set_bounds(margin, pads_top, side, side);
     pad_->set_bounds(width() - margin - side, pads_top, side, side);
-    const float details_height = static_cast<float>(detail_lines) * line;
-    details_ = {0.0F, pads_top - margin - details_height, width(), details_height};
-    view_->set_bounds(0.0F, top_bar, width(), std::max(0.0F, details_.y - top_bar));
+    tools_y_ = pads_top - margin - button_height;
+    const float details_height = static_cast<float>(detail_lines + 1) * line;
+    details_ = {0.0F, tools_y_ - gap - details_height, width(), details_height};
+    const float view_top = palette_y_ + button_height + gap;
+    view_->set_bounds(0.0F, view_top, width(), std::max(0.0F, details_.y - view_top));
     for (sq::gui::Widget* part :
          {static_cast<sq::gui::Widget*>(view_.get()), static_cast<sq::gui::Widget*>(camera_.get()),
           static_cast<sq::gui::Widget*>(pad_.get())}) {
@@ -334,6 +444,15 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
 
 void EditorView::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
+    if (const auto shot = stage_.telegraph().snapshot(addresses::edited);
+        shot && (!have_edited_ || shot->sequence != edited_sequence_)) {
+        const bool first = !have_edited_;
+        edited_sequence_ = shot->sequence;
+        have_edited_ = true;
+        if (!first) {  // an answer from before this screen is no one's
+            edited({reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
+        }
+    }
     view_->act(delta_seconds);
     camera_->act(delta_seconds);
     pad_->act(delta_seconds);
@@ -408,6 +527,23 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     painter.draw_text(fit(painter, where, text_width), x, stage_y + (margin * 0.5F) + line,
                       colour::dim);
 
+    // The palette: a tap puts that widget in, after the selected one.
+    const auto button = [&](sq::gui::Rectangle r, std::string_view label, bool held) {
+        painter.fill_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
+                               held ? colour::pressed : colour::card);
+        const std::string fitted = fit(painter, std::string(label), r.width - 4.0F);
+        const sq::gui::Size size = painter.measure_text(fitted);
+        painter.draw_text(fitted, stage_x + r.x + ((r.width - size.width) * 0.5F),
+                          stage_y + r.y + ((r.height - size.height) * 0.5F), colour::text);
+    };
+    for (std::size_t i = 0; i < kinds.size(); ++i) {
+        button(palette_button(i), kinds[i].first, button_held_ && button_held_->second == i);
+    }
+    for (std::size_t i = 0; i < tool_labels.size(); ++i) {
+        button(tool_button(i), tool_labels[i],
+               button_held_ && button_held_->second == tool_base + i);
+    }
+
     // The preview; or, when the file did not read, why, in the build's words.
     sq::gui::paint_tree(*view_, painter, skin, stage_x, stage_y);
     if (!layout_) {
@@ -431,6 +567,11 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
         painter.draw_text(fit(painter, l, text_width), x, y, colour::text);
         y += line;
     }
+    if (!message_.empty()) {
+        painter.draw_text(fit(painter, message_, text_width), x,
+                          stage_y + details_.y + 2.0F + (static_cast<float>(detail_lines) * line),
+                          message_bad_ ? colour::magenta : colour::cyan);
+    }
 
     // The pads, each named.
     sq::gui::paint_tree(*camera_, painter, skin, stage_x, stage_y);
@@ -441,6 +582,188 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
                       colour::dim);
 
     drawers_.paint(painter, stage_x, stage_y, width(), height());
+}
+
+// ---- editing
+// --------------------------------------------------------------------------------------
+
+sq::gui::Rectangle EditorView::palette_button(std::size_t i) const noexcept {
+    const float n = static_cast<float>(kinds.size());
+    const float w = (width() - (margin * 2.0F) - (gap * (n - 1.0F))) / n;
+    return {margin + (static_cast<float>(i) * (w + gap)), palette_y_, w, button_height};
+}
+
+sq::gui::Rectangle EditorView::tool_button(std::size_t i) const noexcept {
+    const float n = static_cast<float>(tool_labels.size());
+    const float w = (width() - (margin * 2.0F) - (gap * (n - 1.0F))) / n;
+    return {margin + (static_cast<float>(i) * (w + gap)), tools_y_, w, button_height};
+}
+
+void EditorView::request(std::vector<std::string> args, std::string then) {
+    if (book_.size() == 0 || workspace_.empty()) {
+        return;
+    }
+    args.insert(args.begin() + 1, book_.name(file_));  // sqgui VERB LAYOUT ...
+    std::string list = "[";
+    for (const std::string& a : args) {
+        list += (list.size() > 1 ? ", " : "") + json_string(a);
+    }
+    list += "]";
+    const std::string app = (fs::path(workspace_) / "sq_app").string();
+    const std::string request = "{\"app\": " + json_string(app) + ", \"args\": " + list + "}";
+    reselect_ = std::move(then);
+    message_ = "...";
+    message_bad_ = false;
+    static_cast<void>(stage_.telegraph().do_(addresses::edit, std::string_view(request)));
+}
+
+void EditorView::insert(const Kind& kind) {
+    if (!layout_) {
+        return;
+    }
+    const Layout::Nodes nodes = layout_->nodes();
+    // After the one selected, in its list; with none, at the end of the last row.
+    if (const auto at = split_index(path_)) {
+        const std::string to = indexed(at->first, at->second + 1);
+        request({"insert", to, std::string(kind.json)}, to);
+        return;
+    }
+    if (nodes.empty()) {
+        request({"insert", "rows[0]", "[" + std::string(kind.json) + "]"}, "rows[0][0]");
+        return;
+    }
+    std::size_t row = 0;
+    std::size_t cells = 0;
+    for (std::size_t at = 0; at < nodes.size(); at = at + 1 + nodes[at].inside) {
+        if (nodes[at].new_row && at != 0) {
+            ++row;
+            cells = 0;
+        }
+        ++cells;
+    }
+    const std::string to = indexed(indexed("rows", row), cells);
+    request({"insert", to, std::string(kind.json)}, to);
+}
+
+void EditorView::use(Tool tool) {
+    if (tool == Tool::undo) {
+        request({"undo"}, path_);
+        return;
+    }
+    const std::size_t node = view_->selected();
+    const auto at = split_index(path_);
+    if (!layout_ || node == sq::gui::LayoutView::none || !at) {
+        message_ = "select a widget first";
+        message_bad_ = true;
+        return;
+    }
+    const LayoutNode& n = layout_->nodes()[node];
+    const auto& [list, index] = *at;
+    switch (tool) {
+        case Tool::remove:
+            request({"remove", path_}, "");
+            return;
+        case Tool::left:
+            if (index > 0) {
+                request({"move", path_, indexed(list, index - 1)}, indexed(list, index - 1));
+            }
+            return;
+        case Tool::right:
+            request({"move", path_, indexed(list, index + 1)}, indexed(list, index + 1));
+            return;
+        case Tool::grow:
+            if (n.grow_x || n.grow_y) {
+                request({"unset", path_ + ".grow"}, path_);
+            } else {
+                request({"set", path_ + ".grow", "true"}, path_);
+            }
+            return;
+        case Tool::fill:
+            if (n.fill_x || n.fill_y) {
+                request({"unset", path_ + ".fill"}, path_);
+            } else {
+                request({"set", path_ + ".fill", "true"}, path_);
+            }
+            return;
+        case Tool::up:
+        case Tool::down:
+            break;
+        case Tool::undo:
+            return;
+    }
+    // Up and down: to the row above (at its end) or below (at its start), in
+    // a table's rows: the list's own path ends with the row, rows[r].
+    const auto row = split_index(list);
+    if (!row || !row->first.ends_with("rows")) {
+        message_ = "only a table's cells go up and down";
+        message_bad_ = true;
+        return;
+    }
+    const auto& [rows, r] = *row;
+    // How many cells each row of this table holds, from the nodes.
+    const Layout::Nodes nodes = layout_->nodes();
+    const std::optional<std::size_t> holder = parent_of(*layout_, node);
+    const std::size_t first = holder ? *holder + 1 : 0;
+    const std::size_t end = holder ? *holder + 1 + nodes[*holder].inside : nodes.size();
+    std::vector<std::size_t> cells{0};
+    for (std::size_t i = first; i < end; i = i + 1 + nodes[i].inside) {
+        if (nodes[i].new_row && i != first) {
+            cells.push_back(0);
+        }
+        ++cells.back();
+    }
+    if (tool == Tool::up) {
+        if (r == 0) {
+            return;
+        }
+        const std::string to = indexed(indexed(rows, r - 1), cells[r - 1]);
+        request({"move", path_, to}, to);
+    } else {
+        if (r + 1 >= cells.size()) {
+            message_ = "no row below";
+            message_bad_ = true;
+            return;
+        }
+        const std::string to = indexed(indexed(rows, r + 1), 0);
+        request({"move", path_, to}, to);
+    }
+}
+
+void EditorView::edited(std::string_view json) {
+    const auto parsed = sq::data::parse_json(json);
+    if (!parsed) {
+        return;
+    }
+    std::int64_t status = -1;
+    if (const sq::data::JsonValue* s = parsed.value.find("status")) {
+        if (const std::int64_t* n = s->signed_integer_if()) {
+            status = *n;
+        } else if (const std::uint64_t* u = s->unsigned_integer_if()) {
+            status = static_cast<std::int64_t>(*u);
+        }
+    }
+    const std::string output = text_of(parsed.value.find("output"));
+    if (status != 0) {
+        // sqgui's words: the last line says why (the build's problem first).
+        std::string said = output;
+        while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) {
+            said.pop_back();
+        }
+        const std::size_t first_line = said.find('\n');
+        message_ = first_line == std::string::npos ? said : said.substr(0, first_line);
+        message_bad_ = true;
+        reselect_.clear();
+        return;
+    }
+    const auto result = sq::data::parse_json(output);
+    message_ = result ? text_of(result.value.find("did")) : std::string();
+    if (message_.empty()) {
+        message_ = "no change";
+    }
+    message_bad_ = false;
+    const std::string keep = reselect_;
+    read_again();
+    reselect_ = keep;
 }
 
 // ---- the pads and the preview
@@ -508,7 +831,43 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
         std::erase_if(held_, [&](const auto& h) { return h.first == event.pointer_id; });
         return true;
     }
+    // The palette's and the tools' buttons: a tap, down and up on the same one.
+    const auto button_at = [&](float x, float y) -> std::optional<std::size_t> {
+        for (std::size_t i = 0; i < kinds.size(); ++i) {
+            if (inside(palette_button(i), x, y)) {
+                return i;
+            }
+        }
+        for (std::size_t i = 0; i < tool_labels.size(); ++i) {
+            if (inside(tool_button(i), x, y)) {
+                return tool_base + i;
+            }
+        }
+        return std::nullopt;
+    };
+    if (button_held_ && button_held_->first == event.pointer_id) {
+        const std::size_t held = button_held_->second;
+        if (event.action == PointerAction::move) {
+            if (button_at(event.x, event.y) != held) {
+                button_held_.reset();
+            }
+            return true;
+        }
+        button_held_.reset();
+        if (event.action == PointerAction::up && button_at(event.x, event.y) == held) {
+            if (held >= tool_base) {
+                use(static_cast<Tool>(held - tool_base));
+            } else {
+                insert({kinds[held].first, kinds[held].second});
+            }
+        }
+        return true;
+    }
     if (event.action == PointerAction::down) {
+        if (const auto b = button_at(event.x, event.y)) {
+            button_held_ = std::pair{event.pointer_id, *b};
+            return true;
+        }
         if (sq::gui::Widget* part = part_at(event.x, event.y)) {
             held_.emplace_back(event.pointer_id, part);
             static_cast<void>(part->pointer_event(inside_of(*part, event)));
