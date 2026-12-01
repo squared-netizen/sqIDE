@@ -577,7 +577,8 @@ void Stage::attach( app::Runtime &runtime )
     static_assert( max_lists <= 4, "Binding::list is two bits" );
     constexpr std::size_t tables = sizeof( Drawing::Scratch ) + max_bindings * 32 + max_lists * 160;
     // 1.10.0: 1912, the Ui's popups (64) and the skin's choice styles (40).
-    static_assert( sizeof( Drawing ) == 1912 + tables );
+    // 1.11.0: 1968, the Ui's text input host (16) and the skin's number field styles (40).
+    static_assert( sizeof( Drawing ) == 1968 + tables );
     // The skin is compiled in: the app's own files are not read for it.
     files::FileSystem &skin = skin_files_ != nullptr ? *skin_files_ : default_skin_files();
     std::string why;
@@ -2009,6 +2010,9 @@ Stage::Binding *Stage::bind( std::uint8_t owner, const gui::Layout &layout,
             case gui::NodeType::choice:
                 static_cast<gui::Choice &>( widget ).set_on_change( &Stage::chosen, this );
                 break;
+            case gui::NodeType::number_field:
+                static_cast<gui::NumberField &>( widget ).set_on_change( &Stage::numbered, this );
+                break;
             default:
                 break;
         }
@@ -2074,6 +2078,10 @@ bool Stage::held( const Binding &binding ) noexcept
             return static_cast<const gui::Slider *>( binding.widget )->dragging();
         case gui::NodeType::choice: // its list open: the user's still
             return static_cast<const gui::Choice *>( binding.widget )->is_open();
+        case gui::NodeType::number_field: { // dragged, or typed
+            const auto *field = static_cast<const gui::NumberField *>( binding.widget );
+            return field->dragging() || field->editing();
+        }
         case gui::NodeType::text_field: {
             // An edit put back is the user's still, focused or not.
             const auto *field = static_cast<const gui::TextField *>( binding.widget );
@@ -2112,6 +2120,9 @@ void Stage::show( Binding &binding, const messaging::Telegram &telegram,
             break;
         case gui::NodeType::progress_bar:
             static_cast<gui::ProgressBar *>( binding.widget )->set_value( number_of( telegram ) );
+            break;
+        case gui::NodeType::number_field:
+            static_cast<gui::NumberField *>( binding.widget )->set_value( number_of( telegram ) );
             break;
         case gui::NodeType::text_field:
             static_cast<gui::TextField *>( binding.widget )->set_text( text );
@@ -2155,6 +2166,9 @@ void Stage::blank( Binding &binding ) noexcept
             break;
         case gui::NodeType::progress_bar:
             static_cast<gui::ProgressBar *>( binding.widget )->set_value( lowest );
+            break;
+        case gui::NodeType::number_field:
+            static_cast<gui::NumberField *>( binding.widget )->set_value( lowest );
             break;
         case gui::NodeType::text_field:
             static_cast<gui::TextField *>( binding.widget )->set_text( {} );
@@ -2257,6 +2271,12 @@ void Stage::chosen( void *context, gui::Choice &choice, std::size_t index ) noex
     } else {
         stage.send_text( *binding, choice.items()[index] );
     }
+}
+
+void Stage::numbered( void *context, gui::NumberField &field, double value ) noexcept
+{
+    // As a slider's: the frame sends the last of a drag.
+    static_cast<Stage *>( context )->edited( field, static_cast<float>( value ) );
 }
 
 void Stage::send_text( Binding &binding, std::string_view text ) noexcept
