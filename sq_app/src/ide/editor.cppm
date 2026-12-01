@@ -192,6 +192,16 @@ private:
     /// Put a widget in after the node at `after` (a path), in its list; with
     /// none, at the end of the last row.
     void insert(const Kind& kind, std::string_view after);
+    /// Where a palette entry dropped at (x, y) goes: onto an empty cell (a
+    /// space, which it takes the place of), before or after a widget (the
+    /// half it is dropped on), or at the end (dropped on nothing).
+    struct Drop {
+        enum class Where : std::uint8_t { end, onto, before, after };
+        Where where = Where::end;
+        std::size_t node = sq::gui::LayoutView::none;
+    };
+    [[nodiscard]] Drop drop_at(float x, float y) const;
+    void drop(const Kind& kind, Drop at);
     void use(Tool tool);
     /// The answer to the last edit, read: the file again, the selection.
     void edited(std::string_view json);

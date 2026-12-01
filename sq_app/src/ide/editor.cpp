@@ -35,7 +35,7 @@ constexpr float button_height = 40.0F;
 constexpr float gap = 6.0F;
 
 /// What the palette puts in: a widget each, as its JSON.
-constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kinds{{
+constexpr std::array<std::pair<std::string_view, std::string_view>, 8> kinds{{
     {"Label", R"({"type": "label", "text": "Label"})"},
     {"Button", R"({"type": "button", "text": "Button"})"},
     {"Check", R"({"type": "check_box", "text": "Check"})"},
@@ -43,7 +43,54 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kinds{{
     {"Slider", R"({"type": "slider"})"},
     {"Line", R"({"type": "separator"})"},
     {"Table", R"({"type": "table", "rows": [[{"type": "label", "text": "Cell"}]]})"},
+    {"Space", R"({"type": "space"})"},
 }};
+
+/// An alignment as a layout file says it.
+std::string_view align_name(sq::gui::Alignment a) {
+    return a == sq::gui::Alignment::start ? "start"
+           : a == sq::gui::Alignment::end ? "end"
+                                          : "center";
+}
+
+/// A widget's JSON with the cell keys of the space it takes the place of
+/// (pad, span, grow, fill, align): the cell stays as it was laid out.
+std::string with_cell(std::string_view json, const sq::gui::LayoutNode& space) {
+    std::string keys;
+    const auto key = [&](std::string_view k, std::string_view v) {
+        keys += ", \"" + std::string(k) + "\": " + std::string(v);
+    };
+    if (space.grow_x && space.grow_y) {
+        key("grow", "true");
+    } else if (space.grow_x) {
+        key("grow_x", "true");
+    } else if (space.grow_y) {
+        key("grow_y", "true");
+    }
+    if (space.fill_x && space.fill_y) {
+        key("fill", "true");
+    } else if (space.fill_x) {
+        key("fill_x", "true");
+    } else if (space.fill_y) {
+        key("fill_y", "true");
+    }
+    if (space.pad >= 0.0F) {
+        key("pad", std::format("{}", space.pad));
+    }
+    if (space.span > 1) {
+        key("span", std::to_string(space.span));
+    }
+    if (space.align_x != sq::gui::Alignment::center ||
+        space.align_y != sq::gui::Alignment::center) {
+        key("align", "[\"" + std::string(align_name(space.align_x)) + "\", \"" +
+                         std::string(align_name(space.align_y)) + "\"]");
+    }
+    const std::size_t close = json.rfind('}');
+    if (keys.empty() || close == std::string_view::npos) {
+        return std::string(json);
+    }
+    return std::string(json.substr(0, close)) + keys + std::string(json.substr(close));
+}
 /// The tools, in their row.
 constexpr std::array<std::string_view, 9> tool_labels{"Edit", "Delete", "<",    ">",   "Up",
                                                       "Down", "Grow",   "Fill", "Undo"};
@@ -655,6 +702,21 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
                       colour::dim);
 
     if (dragged_) {
+        // Where it would go: the space it would take, or a bar on the side of
+        // the widget it would go beside.
+        if (const Drop at = drop_at(drag_x_, drag_y_); at.node != sq::gui::LayoutView::none) {
+            const sq::gui::Rectangle r = view_->bounds_of(at.node);
+            const float ox = stage_x + view_->x();
+            const float oy = stage_y + view_->y();
+            if (at.where == Drop::Where::onto) {
+                painter.stroke_rectangle({ox + r.x, oy + r.y, r.width, r.height}, colour::cyan,
+                                         3.0F);
+            } else {
+                const float bar_x = at.where == Drop::Where::before ? r.x - 2.0F
+                                                                    : r.x + r.width - 2.0F;
+                painter.fill_rectangle({ox + bar_x, oy + r.y, 4.0F, r.height}, colour::cyan);
+            }
+        }
         // What is dragged, under the finger: above it, so the finger hides none.
         const sq::gui::Rectangle chip = palette_button(*dragged_);
         const sq::gui::Rectangle at{drag_x_ - (chip.width * 0.5F),
@@ -1143,6 +1205,48 @@ void EditorView::insert(const Kind& kind, std::string_view after) {
     request({"insert", to, std::string(kind.json)}, to);
 }
 
+EditorView::Drop EditorView::drop_at(float x, float y) const {
+    Drop at;
+    const sq::gui::Rectangle preview{view_->x(), view_->y(), view_->width(), view_->height()};
+    if (!layout_ || !inside(preview, x, y)) {
+        return at;
+    }
+    const float local_x = x - view_->x();
+    const std::size_t node = view_->node_at(local_x, y - view_->y());
+    if (node == sq::gui::LayoutView::none || node >= layout_->nodes().size()) {
+        return at;
+    }
+    at.node = node;
+    if (layout_->nodes()[node].type == NodeType::space) {
+        at.where = Drop::Where::onto;
+        return at;
+    }
+    const sq::gui::Rectangle r = view_->bounds_of(node);
+    at.where = local_x < r.x + (r.width * 0.5F) ? Drop::Where::before : Drop::Where::after;
+    return at;
+}
+
+void EditorView::drop(const Kind& kind, Drop at) {
+    if (!layout_) {
+        return;
+    }
+    const std::string path =
+        at.node == sq::gui::LayoutView::none ? std::string() : path_of(*layout_, at.node);
+    const auto split = split_index(path);
+    if (at.where == Drop::Where::end || !split) {
+        insert(kind, {});
+        return;
+    }
+    if (at.where == Drop::Where::onto) {
+        // In the space's place, in one edit (one undo), with its cell's keys.
+        request({"set", path, with_cell(kind.json, layout_->nodes()[at.node])}, path);
+        return;
+    }
+    const std::string to = indexed(split->first, split->second +
+                                                     (at.where == Drop::Where::after ? 1 : 0));
+    request({"insert", to, std::string(kind.json)}, to);
+}
+
 void EditorView::use(Tool tool) {
     if (tool == Tool::edit) {
         open_properties();
@@ -1391,10 +1495,7 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
         dragged_.reset();
         const sq::gui::Rectangle preview{view_->x(), view_->y(), view_->width(), view_->height()};
         if (event.action == PointerAction::up && layout_ && inside(preview, event.x, event.y)) {
-            const std::size_t node = view_->node_at(event.x - view_->x(), event.y - view_->y());
-            const std::string after =
-                node == sq::gui::LayoutView::none ? std::string() : path_of(*layout_, node);
-            insert({kinds[kind].first, kinds[kind].second}, after);
+            drop({kinds[kind].first, kinds[kind].second}, drop_at(event.x, event.y));
         }
         return true;
     }
