@@ -185,9 +185,23 @@ void Workspaces::open(sq::messaging::Telegraph& t, std::string path) {
             actions += "]";
         }
     }
+    // An Android app's APK is signed with apkpack's key, sqmake's default
+    // (~/.android/apkpack.pem): this app's home, not sqterm's (each app has
+    // its own). Home offers to import one, or make one, while there is none.
+    std::string key;
+    if (const auto info = sq::data::parse_json(out); info) {
+        const sq::data::JsonValue* made = info.value.find("made_from");
+        if (text_of(made != nullptr ? made->find("template") : nullptr)
+                .starts_with("template.android")) {
+            const std::string at = places_.home + "/.android/apkpack.pem";
+            std::error_code error;
+            key = ", \"key\": {\"path\": " + json_string(at) +
+                  ", \"present\": " + (std::filesystem::exists(at, error) ? "true" : "false") + "}";
+        }
+    }
     publish(t, addresses::home,
             "{\"path\": " + json_string(path) + ", \"info\": " + out + ", \"verbs\": " + verbs +
-                ", \"actions\": " + actions + ", \"ran\": " + ran + "}");
+                ", \"actions\": " + actions + key + ", \"ran\": " + ran + "}");
     find(t);  // the cards: a .sq exploded is a folder now too
 }
 

@@ -8,6 +8,8 @@ module;
 
 module sqide;
 
+import sq.dialogs;
+
 namespace sqide {
 
 namespace {
@@ -128,6 +130,7 @@ void HomeView::read_home(std::string_view json) {
     buttons_.clear();
     ran_.clear();
     message_.clear();
+    key_path_.clear();
     const auto parsed = sq::data::parse_json(json);
     if (!parsed) {
         message_ = "square's answer is not JSON";
@@ -186,8 +189,86 @@ void HomeView::read_home(std::string_view json) {
             buttons_.push_back({.label = name, .argv = {"sqmake", name}});
         }
     }
+    if (const sq::data::JsonValue* key = home.find("key"); key != nullptr) {
+        key_path_ = text_of(key->find("path"));
+    }
+    key_buttons();
     if (buttons_.empty()) {
         message_ = "Its build says nothing it can do (sqmake plan): see Terminal here";
+    }
+}
+
+void HomeView::key_buttons() {
+    std::erase_if(buttons_, [](const Button& b) {
+        return b.does == Button::Does::import_key || b.does == Button::Does::new_key;
+    });
+    std::error_code error;
+    if (key_path_.empty() || std::filesystem::exists(key_path_, error)) {
+        if (message_.starts_with("No signing key")) {
+            message_ = key_said_;
+        }
+        return;
+    }
+    message_ = "No signing key (" + key_path_ +
+               "): Import key (yours, from shared storage) or New key (a new one)";
+    buttons_.push_back({.label = "Import key", .argv = {}, .does = Button::Does::import_key});
+    buttons_.push_back({.label = "New key",
+                        .argv = {"apkpack", "keygen", key_path_},
+                        .does = Button::Does::new_key});
+}
+
+void HomeView::import_key() {
+    sq::FileDialogOptions options;
+    options.title = "Import signing key (apkpack.pem)";
+    options.folder = sq::FileDialog::shared_folder(stage_);
+    options.chosen = &HomeView::key_chosen;
+    options.context = this;
+    static_cast<void>(sq::FileDialog::show(stage_, std::move(options)));
+}
+
+void HomeView::key_chosen(void* context, std::string_view path) noexcept {
+    auto* self = static_cast<HomeView*>(context);
+    if (path.empty()) {
+        return;  // cancelled
+    }
+    try {
+        std::error_code error;
+        const std::filesystem::path to(self->key_path_);
+        if (std::filesystem::exists(to, error)) {
+            self->key_said_ = "A key is there already: it is never replaced";
+        } else {
+            std::ifstream in{std::string(path), std::ios::binary};
+            const std::string text((std::istreambuf_iterator<char>(in)), {});
+            // apkpack's key: the private key and its certificate, as keygen writes them.
+            if (!in.good() && !in.eof()) {
+                self->key_said_ = "Could not read " + std::string(path);
+            } else if (text.find("PRIVATE KEY-----") == std::string::npos ||
+                       text.find("BEGIN CERTIFICATE-----") == std::string::npos) {
+                self->key_said_ =
+                    std::string(path) + " is not apkpack's key (a PRIVATE KEY and its CERTIFICATE)";
+            } else {
+                std::filesystem::create_directories(to.parent_path(), error);
+                std::filesystem::permissions(to.parent_path(), std::filesystem::perms::owner_all,
+                                             error);
+                {
+                    std::ofstream out(to, std::ios::binary | std::ios::trunc);
+                    out << text;
+                }
+                std::filesystem::permissions(
+                    to, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                    error);
+                self->key_said_ = std::filesystem::exists(to, error)
+                                      ? "Signing key imported: " + self->key_path_
+                                      : "Could not write " + self->key_path_;
+            }
+        }
+    } catch (...) {
+        self->key_said_ = "Could not import the key";
+    }
+    self->message_ = self->key_said_;
+    self->key_buttons();
+    if (self->message_.starts_with("No signing key")) {
+        self->message_ = self->key_said_;  // why it is still missing
     }
 }
 
@@ -209,6 +290,9 @@ void HomeView::read_output(std::string_view json) {
     }
     output_ = text_of(o.find("output"));
     ++output_change_;
+    if (run_state_ != "running" && !key_path_.empty()) {
+        key_buttons();
+    }
 }
 
 void HomeView::open_code(std::string_view file, std::int64_t line) {
@@ -252,6 +336,17 @@ void HomeView::run(const Button& b) {
         set_editor_workspace(path_);
         go_editor(stage_);
         return;
+    }
+    if (b.does == Button::Does::import_key) {
+        import_key();
+        return;
+    }
+    if (b.does == Button::Does::new_key) {
+        // apkpack writes the key; its folder is made here, private.
+        std::error_code error;
+        const std::filesystem::path folder = std::filesystem::path(key_path_).parent_path();
+        std::filesystem::create_directories(folder, error);
+        std::filesystem::permissions(folder, std::filesystem::perms::owner_all, error);
     }
     if (path_.empty() || run_state_ == "running") {
         return;
@@ -354,7 +449,8 @@ void HomeView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, f
         const sq::gui::Rectangle r = button(i);
         const bool held = pressed_ == i;
         // While one runs, the other runs wait; Code and the GUI editor do not.
-        const bool off = running && buttons_[i].does == Button::Does::run;
+        const bool off = running && (buttons_[i].does == Button::Does::run ||
+                                     buttons_[i].does == Button::Does::new_key);
         painter.fill_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
                                held ? colour::pressed : colour::card);
         painter.fill_rectangle({stage_x + r.x, stage_y + r.y + r.height - 3.0F, r.width, 3.0F},
@@ -424,7 +520,8 @@ bool HomeView::pointer_event(const sq::gui::PointerEvent& event) {
         case PointerAction::down:
             pressed_ = button_at(event.x, event.y);
             if (pressed_ && run_state_ == "running" &&
-                buttons_[*pressed_].does == Button::Does::run) {
+                (buttons_[*pressed_].does == Button::Does::run ||
+                 buttons_[*pressed_].does == Button::Does::new_key)) {
                 pressed_.reset();  // one run at a time; Code and the GUI editor run nothing
             }
             in_panel_ = event.y >= panel_top();

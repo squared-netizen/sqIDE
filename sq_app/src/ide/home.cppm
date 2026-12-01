@@ -45,7 +45,7 @@ public:
 private:
     struct Button {
         /// What a tap does: runs argv (through the Runner), or shows a screen.
-        enum class Does : std::uint8_t { run, code, editor };
+        enum class Does : std::uint8_t { run, code, editor, import_key, new_key };
         std::string label;
         std::vector<std::string> argv;  ///< what it runs
         Does does = Does::run;
@@ -63,6 +63,12 @@ private:
     };
 
     void read_home(std::string_view json);
+    /// The signing key's buttons and line, while an Android app has none
+    /// (~/.android/apkpack.pem, this app's home): Import key (a file from
+    /// shared storage, copied in, never over one) and New key (apkpack keygen).
+    void key_buttons();
+    void import_key();
+    static void key_chosen(void* context, std::string_view path) noexcept;
     void read_output(std::string_view json);
     void run(const Button& button);
     [[nodiscard]] sq::gui::Rectangle button(std::size_t i) const noexcept;
@@ -84,6 +90,8 @@ private:
     std::vector<Button> buttons_;
     std::vector<std::string> ran_;  ///< "ran: square ..." lines, from opening it
     std::string message_;           ///< opening, or square's error
+    std::string key_path_;          ///< where an Android app's signing key goes; empty: none needed
+    std::string key_said_;          ///< what became of an import
 
     std::string run_title_;
     std::string run_command_;
