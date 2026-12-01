@@ -124,6 +124,8 @@ public:
                float stage_y) const override;
     bool pointer_event(const sq::gui::PointerEvent& event) override;
     bool pinch(const sq::gui::PinchEvent& event) override;
+    /// A finger on a pad keeps the next from pinching: both pads held at once.
+    [[nodiscard]] bool keeps_fingers(float local_x, float local_y) const override;
     /// The properties' fields take what is typed; the keyboard comes with a
     /// tap on one, never with focus.
     bool text_input(std::string_view text) override;

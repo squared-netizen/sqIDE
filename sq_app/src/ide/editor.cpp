@@ -1374,6 +1374,18 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
     return true;
 }
 
+bool EditorView::keeps_fingers(float local_x, float local_y) const {
+    // On the camera's joystick or the pointer's pad, a second finger is the
+    // other pad's; on the preview, two fingers still zoom.
+    for (const sq::gui::Widget* pad : {static_cast<const sq::gui::Widget*>(camera_.get()),
+                                       static_cast<const sq::gui::Widget*>(pad_.get())}) {
+        if (inside({pad->x(), pad->y(), pad->width(), pad->height()}, local_x, local_y)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool EditorView::pinch(const sq::gui::PinchEvent& event) {
     // On the preview, it zooms; anywhere else, two fingers tapped bring the
     // keyboard, as on every screen. Taken either way: the screen never zooms.
