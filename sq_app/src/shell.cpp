@@ -431,6 +431,8 @@ void Shell::publish_list(sq::messaging::Telegraph& t) {
     for (const auto& session : sessions_) {
         const std::string_view title = session->terminal.title();
         text += session->completed ? "1\t" : "0\t";
+        text += session->name;
+        text += '\t';
         // One line each: a title or command with a line break in it is cut there.
         // A named one is the app's: its own label, whatever its program calls itself.
         const std::string_view label =

@@ -63,7 +63,8 @@ inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::do_> session{"t
 inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::do_> close_session{
     "term.close_session"};
 /// The sessions, UTF-8 text: the shown one's place on the first line, then a
-/// line each, "ENDED\tLABEL" (ENDED 0 or 1; LABEL its title, or what it runs).
+/// line each, "ENDED\tNAME\tLABEL" (ENDED 0 or 1; NAME the app's for it,
+/// term.open_session's, or empty; LABEL its title, or what it runs).
 inline constexpr sq::messaging::SnapshotKey sessions{"term.sessions"};
 /// A selection's text, asked for: "from_line from_column to_line to_column"
 /// (sq::term::TextPoint's, decimal), either way round.
@@ -101,12 +102,24 @@ struct DrawerButton {
     std::string label;
     void (*tap)(sq::Stage& stage) = nullptr;
 };
+/// A button in the right drawer of an app's sessions: what it says, and
+/// what a tap types into the session (sqIDE's Code: nvim's `:SqAction`).
+struct SessionAction {
+    std::string label;
+    std::string input;
+};
 /// What the drawer shows: its title, and the app's buttons after Keyboard.
 /// sqterm's: "sqterm", and Settings. Set in squared_main, before the widget
 /// is made.
+///
+/// A right drawer too, swiped in from the right edge, while the session
+/// shown is one the app named (term.open_session) with a name starting
+/// `actions_for` ("code:"): its `actions`, each typed into it when tapped.
 struct Drawer {
     std::string title = "sqterm";
     std::vector<DrawerButton> buttons;
+    std::string actions_for;
+    std::vector<SessionAction> actions;
 };
 void set_drawer(Drawer drawer);
 
@@ -446,11 +459,25 @@ private:
     bool edge_press_ = false;                 ///< down by the left edge: may swipe the drawer in
     bool drawer_press_ = false;               ///< down while it is open
     std::optional<std::size_t> drawer_held_;  ///< the button held down
-    /// The sessions (term.sessions): each one's label, and whether it ended.
+    /// The sessions (term.sessions): each one's label, the app's name for
+    /// it, and whether it ended.
     struct SessionRow {
         std::string label;
+        std::string name;
         bool ended = false;
     };
+    /// The right drawer (Drawer::actions): whether the session shown has one.
+    [[nodiscard]] bool has_actions() const noexcept;
+    [[nodiscard]] sq::gui::Rectangle actions_pane() const noexcept;
+    [[nodiscard]] sq::gui::Rectangle action_button(std::size_t i) const noexcept;
+    [[nodiscard]] std::optional<std::size_t> action_at(float x, float y) const noexcept;
+    void paint_actions(sq::gui::Painter& painter, float x0, float y0) const;
+    /// A touch the right drawer takes (open, or swiped in now): true when it did.
+    bool actions_pointer(const sq::gui::PointerEvent& event) noexcept;
+    bool actions_open_ = false;
+    bool right_edge_press_ = false;           ///< down by the right edge: may swipe it in
+    bool actions_press_ = false;              ///< down while it is open
+    std::optional<std::size_t> action_held_;  ///< the action held down
     std::vector<SessionRow> sessions_;
     std::size_t shown_session_ = 0;        ///< the one shown
     std::uint64_t sessions_sequence_ = 0;  ///< the list read
