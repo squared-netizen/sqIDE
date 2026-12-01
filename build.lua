@@ -23,7 +23,7 @@ app = {
   -- links), the one copy the app has.
   flags = {"-Isquared/third_party/zstd"},
   -- The model's snapshots: the Shell's 3 (sessions), Workspaces' 4, the Runner's 1
-  -- and the Editor's 1
+  -- and the Editor's 2 (edited, described)
   -- (sq_app/src/ide); squared's default is 4, and past it one is not published.
   shared = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=12"},
   -- The Settings screen (sq_app/src/settings.cpp, sqterm's).

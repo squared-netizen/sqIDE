@@ -38,6 +38,12 @@ inline constexpr sq::messaging::SnapshotKey edited{"ed.edited"};
 /// socket: {"workspace": DIR, "file": PATH, "line": N}. Nothing when that
 /// neovim is not running (Home starts it at the line instead).
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> go_to{"ed.goto"};
+/// What clangd knows of a model's address, asked of the workspace's own
+/// neovim (nvim-sqide's describe): {"workspace", "file", "line", "address",
+/// "element"?}.
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> describe{"ed.describe"};
+/// Its answer: {"address", "answer": describe's JSON, or "error"}.
+inline constexpr sq::messaging::SnapshotKey described{"ed.described"};
 
 }  // namespace addresses
 
@@ -50,7 +56,8 @@ inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> go_to{
 /// as Workspaces runs square (the model's thread, never the UI's).
 class Editor final {
 public:
-    static constexpr std::array takes{addresses::edit.name(), addresses::go_to.name()};
+    static constexpr std::array takes{addresses::edit.name(), addresses::go_to.name(),
+                                      addresses::describe.name()};
 
     explicit Editor(sqterm::Places places) : places_(std::move(places)) {}
 
@@ -59,6 +66,7 @@ public:
 
 private:
     void go_to(std::string_view request);
+    void describe(sq::messaging::Telegraph& t, std::string_view request);
     sqterm::Places places_;
 };
 
@@ -294,6 +302,17 @@ private:
     /// The C++ under sq_app/src that names `address` ("settings.sound"),
     /// opened in Code at that line; false when none does.
     bool open_address_code(std::string_view address);
+    /// Where the C++ under sq_app/src names `address`: the file (from the
+    /// workspace) and line; nothing when none does.
+    [[nodiscard]] std::optional<std::pair<std::string, std::int64_t>> address_code(
+        std::string_view address) const;
+    /// Ask clangd (through Code's neovim) what the address's types are.
+    void ask_types(const sq::gui::NameEntry& entry);
+    void described(std::string_view json);
+    std::vector<std::string> types_;  ///< the card's: what clangd said, a line each
+    std::string types_for_;           ///< the address they are of
+    std::uint64_t described_sequence_ = 0;
+    bool have_described_ = false;
     /// Code (the workspace's nvim), at a file's line: through its socket
     /// when it runs, else started there.
     void open_code(std::string_view file, std::int64_t line);
