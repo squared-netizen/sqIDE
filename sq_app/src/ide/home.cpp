@@ -152,6 +152,9 @@ void HomeView::read_home(std::string_view json) {
         return;
     }
     path_ = text_of(home.find("path"));
+    // A terminal opened now starts here, in the workspace (term.start_in).
+    static_cast<void>(
+        stage_.telegraph().do_(sqterm::addresses::start_in, std::string_view(path_)));
     if (const sq::data::JsonValue* info = home.find("info")) {
         title_ = text_of(info->find("title"));
         const std::string id = text_of(info->find("id"));

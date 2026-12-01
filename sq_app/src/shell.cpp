@@ -164,11 +164,16 @@ void Shell::spawn(sq::messaging::Telegraph& t, Session& session, std::string_vie
         arguments[count++] = "-c";
         arguments[count++] = command;
     }
+    // In the app's open project (term.start_in) while it is there; else home.
+    std::error_code missing;
+    const std::string& folder =
+        !start_in_.empty() && std::filesystem::is_directory(start_in_, missing) ? start_in_
+                                                                               : places_.home;
     const sq::term::PtyConfig config{
         .program = program_,
         .arguments = std::span<const std::string_view>(arguments.data(), count),
         .environment = std::span(environment_.data(), environment_count_),
-        .directory = places_.home,
+        .directory = folder,
         .columns = session.terminal.columns(),
         .rows = session.terminal.rows(),
     };
@@ -252,6 +257,8 @@ void Shell::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& 
             sessions_[which]->given = std::move(given);
             publish_list(t);
         }
+    } else if (to == addresses::start_in.name()) {
+        start_in_.assign(reinterpret_cast<const char*>(received.data.data()), received.data.size());
     } else if (to == addresses::open_session.name()) {
         open(t, {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
     } else if (to == addresses::session.name()) {
