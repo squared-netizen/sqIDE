@@ -74,6 +74,12 @@ private:
 void set_editor_workspace(std::string path);
 /// Show the GUI editor on the open workspace, over Home.
 void go_editor(sq::Stage& stage);
+/// Show the GUI editor on `workspace`, at the first widget (of any layout)
+/// that binds or taps `address`. UI thread.
+void show_in_editor(sq::Stage& stage, std::string workspace, std::string address);
+/// What a program in a session sent the app (sqterm's Drawer::message): a
+/// Code session's neovim (`code:PATH`) saying `show ADDRESS` (:SqShow).
+void app_message(sq::Stage& stage, std::string_view session, std::string_view text);
 
 /// Whether a workspace has layouts for the editor (sq_app/layouts/).
 [[nodiscard]] bool has_layouts(const std::string& workspace);
@@ -190,6 +196,8 @@ private:
 
     /// Open file `i` (wrapping round): compiled, and shown at the next layout.
     void open(std::size_t i);
+    /// show_in_editor's address, asked for: its widget found and selected.
+    void show_address(const std::string& address);
     void read_again();
     /// The part at (x, y), or nullptr.
     [[nodiscard]] sq::gui::Widget* part_at(float x, float y) const noexcept;

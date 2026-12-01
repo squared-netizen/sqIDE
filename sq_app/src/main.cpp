@@ -93,7 +93,9 @@ void squared_main(sq::App& app) {
     sqterm::set_drawer({.title = std::string(sqterm::app_name),
                         .buttons = sqide::screens(),
                         .actions_for = "code:",
-                        .actions = sqide::code_actions()});
+                        .actions = sqide::code_actions(),
+                        // neovim's :SqShow: the GUI editor, at that address.
+                        .message = &sqide::app_message});
     // By their names: so Android can keep them.
     app.stage.add<sqide::WorkspacesScreen>();
     app.stage.add<sqide::HomeScreen>();

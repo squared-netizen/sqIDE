@@ -192,6 +192,8 @@ constexpr sq::gui::Size portrait{360.0F, 760.0F};
 constexpr sq::gui::Size landscape{760.0F, 360.0F};
 
 std::string editor_workspace;
+/// An address to show when the editor next acts (show_in_editor).
+std::string editor_show;
 
 std::optional<std::string> read_file(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -262,6 +264,27 @@ void go_editor(sq::Stage& stage) {
     } else {
         static_cast<void>(stage.push<EditorScreen>());
     }
+}
+
+void show_in_editor(sq::Stage& stage, std::string workspace, std::string address) {
+    const bool other = workspace != editor_workspace;
+    editor_workspace = std::move(workspace);
+    editor_show = std::move(address);
+    if (other && stage.showing<EditorScreen>()) {
+        stage.replace<EditorScreen>();  // made again, on that workspace
+        return;
+    }
+    go_editor(stage);
+}
+
+void app_message(sq::Stage& stage, std::string_view session, std::string_view text) {
+    constexpr std::string_view code = "code:";
+    constexpr std::string_view show = "show ";
+    if (!session.starts_with(code) || !text.starts_with(show)) {
+        return;
+    }
+    show_in_editor(stage, std::string(session.substr(code.size())),
+                   std::string(text.substr(show.size())));
 }
 
 bool has_layouts(const std::string& workspace) {
@@ -658,6 +681,31 @@ void EditorView::open(std::size_t i) {
     invalidate_layout();
 }
 
+void EditorView::show_address(const std::string& address) {
+    // The open file first, then the others in turn.
+    const std::size_t was = file_;
+    for (std::size_t k = 0; k < book_.size(); ++k) {
+        const std::size_t i = (file_ + k) % book_.size();
+        if (i != file_ || !layout_) {
+            open(i);
+        }
+        if (const std::vector<std::size_t> users = users_of(address); !users.empty()) {
+            reselect_ = path_of(*layout_, users.front());
+            message_ = address + ": " + std::to_string(users.size()) + " widget" +
+                       (users.size() == 1 ? "" : "s") + " in " + book_.name(file_);
+            message_bad_ = false;
+            show_pending_ = true;
+            invalidate_layout();
+            return;
+        }
+    }
+    if (file_ != was) {
+        open(was);  // none binds it: back where it was
+    }
+    message_ = "no widget binds " + address + " (Model lists the addresses)";
+    message_bad_ = true;
+}
+
 sq::gui::Size EditorView::preferred_size(sq::gui::Painter& /*painter*/,
                                          const sq::gui::Skin& /*skin*/) const {
     return {320.0F, 480.0F};  // it grows to fill the screen
@@ -724,6 +772,9 @@ void EditorView::act(double delta_seconds) {
         if (!first) {
             described({reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
         }
+    }
+    if (!editor_show.empty()) {
+        show_address(std::exchange(editor_show, {}));
     }
     view_->act(delta_seconds);
     camera_->act(delta_seconds);
