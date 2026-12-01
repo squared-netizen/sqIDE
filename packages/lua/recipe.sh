@@ -21,12 +21,18 @@ top=
 depends=
 keep="bin/lua bin/lua5.4 lib/liblua5.4.a include/lua5.4 share/lua lib/lua share/licenses/lua"
 
-recipe_patch() {
+recipe_build() {
+  # A git source is read in place, never changed: the tag's files, as git
+  # has them (whatever the clone's working tree holds), into a folder of
+  # this build's own, and the change made there.
+  local work=${dest%/dest}/work
+  rm -rf "$work"
+  mkdir -p "$work"
+  git -C "$src" archive HEAD | tar -x -C "$work"
+  cd "$work"
   # require() looks in the prefix, not /usr/local.
   "$SQEDIT" sub -F --in-place --expect 1 '"/usr/local/"' "\"$SQ_PREFIX/\"" luaconf.h
-}
 
-recipe_build() {
   local core="lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
               lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ldblib liolib
               lmathlib loslib ltablib lstrlib lutf8lib loadlib lcorolib linit"
