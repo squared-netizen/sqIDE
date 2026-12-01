@@ -21,6 +21,8 @@ sqdrive
 apkpack
 sqedit
 neovim
+nvim-sq
+nvim-tree
 sqmake
 sqgui
 sqgen
