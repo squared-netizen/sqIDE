@@ -31,6 +31,7 @@ namespace fs = std::filesystem;
         entry("check_box", "Check", "md-checkbox_marked", R"({"type": "check_box", "text": "Check"})"),
         entry("text_field", "Field", "md-form_textbox", R"({"type": "text_field"})"),
         entry("slider", "Slider", "md-tune_variant", R"({"type": "slider"})"),
+        entry("choice", "Choice", "md-form_dropdown", R"({"type": "choice", "items": ["One", "Two"]})"),
         entry("separator", "Line", "md-minus", R"({"type": "separator"})"),
         entry("table", "Table", "md-table", R"({"type": "table", "rows": [[{"type": "label", "text": "Cell"}]]})"),
         entry("space", "Space", "md-select", R"({"type": "space"})"),
