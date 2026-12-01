@@ -80,6 +80,22 @@ std::vector<sqterm::DrawerButton> screens() {
             {.label = "Settings", .tap = &sqterm::show_settings}};
 }
 
+std::vector<sqterm::SessionAction> code_actions() {
+    // Ctrl-\ Ctrl-N first: normal mode from wherever nvim is (insert mode, a
+    // terminal tab), so the command line is there to type into.
+    const auto action = [](std::string label, std::string_view path) {
+        return sqterm::SessionAction{.label = std::move(label),
+                                     .input = "\x1c\x0e:SqAction " + std::string(path) + "\r"};
+    };
+    return {action("Build", "Build/build"),
+            action("Run", "Build/run"),
+            action("Test", "Build/test"),
+            action("Save all", "Files/save all"),
+            action("File tree", "Files/tree"),
+            action("Git status", "Git/status"),
+            {.label = "All actions...", .input = "\x1c\x0e:SqActions\r"}};
+}
+
 std::vector<Item> screen_items(sq::Stage& stage) {
     // Home is there always; with no workspace open it shows the cards.
     return {{"Workspaces", [&stage] { go_workspaces(stage); }},

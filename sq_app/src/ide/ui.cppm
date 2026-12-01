@@ -55,6 +55,9 @@ void go_terminal(sq::Stage& stage);    ///< the terminal, over Home (or the root
 
 /// The left drawer's screens, for sqterm's drawer too (set_drawer).
 [[nodiscard]] std::vector<sqterm::DrawerButton> screens();
+/// The Code session's right drawer (set_drawer's actions, for sessions named
+/// "code:..."): nvim-sqide's actions, each typed as `:SqAction Group/name`.
+[[nodiscard]] std::vector<sqterm::SessionAction> code_actions();
 
 // ---- the drawers --------------------------------------------------------------------------------
 

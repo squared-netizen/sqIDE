@@ -136,8 +136,13 @@ In two stages:
 nvim in a session of its own (sqterm's `term.open_session`, named
 `code:PATH`): shown again on the next tap while it runs, run again if it was
 quit, listed in the left drawer as "Code · NAME". Touches scroll the file,
-not the shell (sqterm's ProgramPane). `sqide.nvim`, `actions.lua` and the
-right drawer are next.
+not the shell (sqterm's ProgramPane). Its right drawer (swiped in from the
+right edge) has the actions: Build, Run, Test, Save all, File tree, Git
+status, All actions; each types nvim-sqide's `:SqAction Group/name`, so a
+button and the command are one thing. nvim-sqide (`pkg install
+nvim-sqide`, a plugin package nvim-sq loads; the plugin this design called
+`sqide.nvim`) makes every window a tab and holds the actions, sqide's and
+`~/.config/sqide/actions.lua`'s (the design's `actions.lua`).
 
 **What nvim knows of the workspace, from square:**
 
