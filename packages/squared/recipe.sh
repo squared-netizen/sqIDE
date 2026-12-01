@@ -12,7 +12,7 @@
 # The version is package.squared-core's (its SQ-INF/manifest.json), and
 # SQUARED_REV says which commit, in share/squared/VERSION/REV.
 
-version=1.6.0
+version=1.7.0
 license=MIT
 file=
 top=
