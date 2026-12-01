@@ -37,3 +37,6 @@ squared-pg: sqmake squared sqgui
 square: squared-pg
 # sqgen is the old name for sqgui-gen: a link to it.
 sqgen: sqgui
+nvim-sq: neovim
+nvim-tree: nvim-sq
+nvim-sqide: nvim-sq

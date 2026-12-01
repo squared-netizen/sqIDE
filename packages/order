@@ -9,6 +9,7 @@ make
 mbedtls
 curl
 zlib
+lua
 git
 llvm
 sysroot
@@ -21,6 +22,9 @@ sqdrive
 apkpack
 sqedit
 neovim
+nvim-sq
+nvim-tree
+nvim-sqide
 sqmake
 sqgui
 sqgen
