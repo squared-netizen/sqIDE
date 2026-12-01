@@ -184,11 +184,39 @@ private:
         std::string_view json;
     };
     /// A tool: what it says, and what a tap does.
-    enum class Tool : std::uint8_t { edit, remove, left, right, up, down, grow, fill, undo };
+    enum class Tool : std::uint8_t {
+        edit,
+        remove,
+        left,
+        right,
+        up,
+        down,
+        grow,
+        fill,
+        undo,
+        // The grid's: the selected cell's table.
+        add_row,
+        add_column,
+        remove_row,
+        remove_column,
+    };
 
     /// Ask the model for one edit of the open file: sqgui's arguments after
     /// the layout's name; `then` is the path to select once it is read again.
     void request(std::vector<std::string> args, std::string then);
+    /// Several edits as one (sqgui batch: checked once, one Undo).
+    void request_all(std::vector<std::vector<std::string>> edits, std::string then);
+    /// The table the selected node is a cell of: its rows' path (`rows`,
+    /// `rows[3][0].rows`), the cell's row and column, and each row's cells
+    /// (node indexes). Nothing when nothing is selected.
+    struct Grid {
+        std::string rows;
+        std::size_t row = 0;
+        std::size_t column = 0;
+        std::vector<std::vector<std::size_t>> cells;
+    };
+    [[nodiscard]] std::optional<Grid> grid() const;
+    void use_grid(Tool tool);
     /// Put a widget in after the node at `after` (a path), in its list; with
     /// none, at the end of the last row.
     void insert(const Kind& kind, std::string_view after);
@@ -230,6 +258,7 @@ private:
 
     float palette_y_ = 0.0F;  ///< the palette's row
     float tools_y_ = 0.0F;    ///< the tools' row
+    float grid_y_ = 0.0F;     ///< the grid tools' row, above it
     /// A palette entry (0..) or a tool (100 + i) held down, by its finger.
     std::optional<std::pair<std::int64_t, std::size_t>> button_held_;
     /// A palette entry dragged into the preview: which, by which finger, where.
