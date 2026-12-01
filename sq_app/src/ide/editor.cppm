@@ -34,13 +34,23 @@ namespace addresses {
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> edit{"ed.edit"};
 /// What became of the last: {"status": N, "output": sqgui's JSON, or why not}.
 inline constexpr sq::messaging::SnapshotKey edited{"ed.edited"};
+/// Open a file at a line in the workspace's own neovim (Code), through its
+/// socket: {"workspace": DIR, "file": PATH, "line": N}. Nothing when that
+/// neovim is not running (Home starts it at the line instead).
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> go_to{"ed.goto"};
+
 }  // namespace addresses
+
+/// Where the workspace's neovim listens (Code starts it with --listen).
+[[nodiscard]] inline std::string nvim_socket(std::string_view workspace) {
+    return std::string(workspace) + "/build/.nvim.sock";
+}
 
 /// The model's part that edits layout files: it runs sqgui, the prefix's,
 /// as Workspaces runs square (the model's thread, never the UI's).
 class Editor final {
 public:
-    static constexpr std::array takes{addresses::edit.name()};
+    static constexpr std::array takes{addresses::edit.name(), addresses::go_to.name()};
 
     explicit Editor(sqterm::Places places) : places_(std::move(places)) {}
 
@@ -48,6 +58,7 @@ public:
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
 
 private:
+    void go_to(std::string_view request);
     sqterm::Places places_;
 };
 

@@ -51,8 +51,16 @@ private:
         Does does = Does::run;
     };
 
-    /// The workspace's own nvim session (term.open_session), shown.
-    void open_code();
+    /// The workspace's own nvim session (term.open_session), shown; with a
+    /// file, at that line (a problem tapped): through nvim's socket when it
+    /// runs (ed.goto), else started there.
+    void open_code(std::string_view file = {}, std::int64_t line = 0);
+
+    /// A compiler's or linker's problem in the output: its file and line.
+    struct Problem {
+        std::string file;
+        std::int64_t line = 0;
+    };
 
     void read_home(std::string_view json);
     void read_output(std::string_view json);
@@ -90,6 +98,14 @@ private:
     float last_y_ = 0.0F;
 
     mutable std::vector<std::string> lines_;
+    /// Each wrapped line's problem (an index into problems_), or -1.
+    mutable std::vector<int> line_problem_;
+    mutable std::vector<Problem> problems_;
+    /// The lines the panel shows: the first, and where it starts (local y).
+    mutable std::size_t shown_first_ = 0;
+    mutable float shown_top_ = 0.0F;
+    bool panel_moved_ = false;
+    float press_y_ = 0.0F;
     mutable std::uint64_t lines_change_ = ~std::uint64_t{0};
     mutable float lines_width_ = 0.0F;
 };

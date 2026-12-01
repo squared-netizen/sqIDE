@@ -54,6 +54,33 @@ std::string fit(sq::gui::Painter& painter, std::string text, float width) {
 
 }  // namespace
 
+namespace {
+
+/// "src/main.cpp:12:5: error: ..." (clang's, lld's): the file and line.
+std::optional<std::pair<std::string, std::int64_t>> problem_in(std::string_view l) {
+    std::size_t at = std::string_view::npos;
+    for (const std::string_view kind : {": error:", ": warning:", ": fatal error:"}) {
+        at = std::min(at, l.find(kind));
+    }
+    if (at == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const std::string_view where = l.substr(0, at);  // FILE:LINE[:COL]
+    const std::size_t first = where.find(':');
+    if (first == std::string_view::npos || first == 0) {
+        return std::nullopt;
+    }
+    std::int64_t line = 0;
+    const std::string_view number = where.substr(first + 1);
+    const auto [end, problem] = std::from_chars(number.data(), number.data() + number.size(), line);
+    if (problem != std::errc() || end == number.data() || line < 1) {
+        return std::nullopt;
+    }
+    return std::pair{std::string(where.substr(0, first)), line};
+}
+
+}  // namespace
+
 HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     drawers_.set(screen_items(stage_),
                  {{"Stop", [this] { static_cast<void>(stage_.telegraph().do_(addresses::stop)); }},
@@ -184,17 +211,33 @@ void HomeView::read_output(std::string_view json) {
     ++output_change_;
 }
 
-void HomeView::open_code() {
+void HomeView::open_code(std::string_view file, std::int64_t line) {
     if (path_.empty()) {
         return;
     }
+    // A file at a line, nvim running: there, through its socket.
+    std::error_code error;
+    const bool running = std::filesystem::exists(nvim_socket(path_), error);
+    if (!file.empty() && running) {
+        const std::string go = "{\"workspace\": " + json_string(path_) +
+                               ", \"file\": " + json_string(file) +
+                               ", \"line\": " + std::to_string(line) + "}";
+        static_cast<void>(stage_.telegraph().do_(addresses::go_to, std::string_view(go)));
+    }
     // One nvim a workspace, found again by its name: shown if it runs, run
-    // again if it was quit. Its touches scroll the file (sqterm's ProgramPane).
+    // again if it was quit (at the file, when there is one). It listens on
+    // build/.nvim.sock, for what Home opens in it later. Its touches scroll
+    // the file (sqterm's ProgramPane).
+    std::string nvim =
+        "cd " + shell_quoted(path_) + " && mkdir -p build && exec nvim --listen build/.nvim.sock";
+    if (!file.empty() && !running) {
+        nvim += " +" + std::to_string(std::max<std::int64_t>(1, line)) + " " +
+                shell_quoted(std::string(file));
+    }
     const std::string folder = path_.substr(path_.find_last_of('/') + 1);
-    const std::string request =
-        "{\"name\": " + json_string("code:" + path_) +
-        ", \"label\": " + json_string("Code · " + (title_.empty() ? folder : title_)) +
-        ", \"command\": " + json_string("cd " + shell_quoted(path_) + " && exec nvim") + "}";
+    const std::string request = "{\"name\": " + json_string("code:" + path_) + ", \"label\": " +
+                                json_string("Code · " + (title_.empty() ? folder : title_)) +
+                                ", \"command\": " + json_string(nvim) + "}";
     static_cast<void>(
         stage_.telegraph().do_(sqterm::addresses::open_session, std::string_view(request)));
     go_terminal(stage_);
@@ -255,6 +298,8 @@ const std::vector<std::string>& HomeView::wrapped(sq::gui::Painter& painter, flo
         return lines_;
     }
     lines_.clear();
+    line_problem_.clear();
+    problems_.clear();
     lines_change_ = output_change_;
     lines_width_ = width;
     // The panel's font is the app's (monospaced): a character's width, once.
@@ -267,6 +312,11 @@ const std::vector<std::string>& HomeView::wrapped(sq::gui::Painter& painter, flo
             end = output_.size();
         }
         std::string_view rest(output_.data() + start, end - start);
+        int problem = -1;
+        if (auto found = problem_in(rest)) {
+            problem = static_cast<int>(problems_.size());
+            problems_.push_back({std::move(found->first), found->second});
+        }
         do {
             std::size_t cut = std::min(most, rest.size());
             while (cut < rest.size() && cut > 0 &&
@@ -274,12 +324,14 @@ const std::vector<std::string>& HomeView::wrapped(sq::gui::Painter& painter, flo
                 --cut;  // not inside a UTF-8 character
             }
             lines_.emplace_back(rest.substr(0, cut));
+            line_problem_.push_back(problem);
             rest.remove_prefix(cut);
         } while (!rest.empty());
         start = end + 1;
     }
     while (!lines_.empty() && lines_.back().empty()) {
         lines_.pop_back();
+        line_problem_.pop_back();
     }
     return lines_;
 }
@@ -347,8 +399,12 @@ void HomeView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, f
         const auto back = static_cast<std::size_t>(back_ / line);
         const std::size_t last = lines.size() > back ? lines.size() - back : 0;
         const std::size_t first = last > fits ? last - fits : 0;
+        shown_first_ = first;
+        shown_top_ = y - stage_y;
         for (std::size_t i = first; i < last; ++i) {
-            painter.draw_text(lines[i], x, y, colour::text);
+            // A problem's lines: a tap opens its file at its line (Code).
+            const bool problem = i < line_problem_.size() && line_problem_[i] >= 0;
+            painter.draw_text(lines[i], x, y, problem ? colour::magenta : colour::text);
             y += line;
         }
     }
@@ -373,10 +429,15 @@ bool HomeView::pointer_event(const sq::gui::PointerEvent& event) {
             }
             in_panel_ = event.y >= panel_top();
             last_y_ = event.y;
+            press_y_ = event.y;
+            panel_moved_ = false;
             return true;
         case PointerAction::move:
             if (pressed_ && std::abs(event.y - last_y_) > drag_slop) {
                 pressed_.reset();
+            }
+            if (in_panel_ && std::abs(event.y - press_y_) > drag_slop) {
+                panel_moved_ = true;
             }
             if (in_panel_) {
                 // Dragged down: back through what it wrote; up: to its end.
@@ -388,6 +449,14 @@ bool HomeView::pointer_event(const sq::gui::PointerEvent& event) {
         case PointerAction::up:
             if (pressed_ && button_at(event.x, event.y) == pressed_) {
                 run(buttons_[*pressed_]);
+            } else if (in_panel_ && !panel_moved_ && event.y >= shown_top_) {
+                // A problem's line tapped: its file, at its line, in Code.
+                const auto i =
+                    shown_first_ + static_cast<std::size_t>((event.y - shown_top_) / line);
+                if (i < line_problem_.size() && line_problem_[i] >= 0) {
+                    const Problem& p = problems_[static_cast<std::size_t>(line_problem_[i])];
+                    open_code(p.file, p.line);
+                }
             }
             pressed_.reset();
             in_panel_ = false;

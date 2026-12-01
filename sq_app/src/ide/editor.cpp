@@ -164,7 +164,55 @@ bool has_layouts(const std::string& workspace) {
 
 // ---- the model's part: sqgui's edits ------------------------------------------------------------
 
+void Editor::go_to(std::string_view request) {
+    const auto parsed = sq::data::parse_json(request);
+    if (!parsed) {
+        return;
+    }
+    const std::string workspace = text_of(parsed.value.find("workspace"));
+    const std::string file = text_of(parsed.value.find("file"));
+    std::int64_t line = 1;
+    if (const sq::data::JsonValue* n = parsed.value.find("line")) {
+        if (const std::int64_t* v = n->signed_integer_if()) {
+            line = *v;
+        } else if (const std::uint64_t* u = n->unsigned_integer_if()) {
+            line = static_cast<std::int64_t>(*u);
+        }
+    }
+    const std::string socket = nvim_socket(workspace);
+    std::error_code error;
+    if (workspace.empty() || file.empty() || !fs::exists(socket, error)) {
+        return;
+    }
+    // Normal mode from wherever it is, then :edit at the line; a space in the
+    // name escaped for the command line.
+    std::string escaped;
+    for (const char c : file) {
+        if (c == ' ' || c == '\\' || c == '|' || c == '"') {
+            escaped += '\\';
+        }
+        escaped += c;
+    }
+    const std::string keys = "<C-\\><C-N>:edit +" +
+                             std::to_string(std::max<std::int64_t>(1, line)) + " " + escaped +
+                             "<CR>";
+    std::string command;
+    for (const std::string& e : environment(places_)) {
+        const std::size_t eq = e.find('=');
+        command += e.substr(0, eq + 1) + shell_quoted(e.substr(eq + 1)) + " ";
+    }
+    command += shell_quoted(places_.prefix + "/bin/nvim") + " --server " + shell_quoted(socket) +
+               " --remote-send " + shell_quoted(keys) + " >/dev/null 2>&1";
+    if (FILE* pipe = ::popen(command.c_str(), "r")) {
+        static_cast<void>(::pclose(pipe));
+    }
+}
+
 void Editor::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received) {
+    if (received.telegram.address().name == addresses::go_to.name()) {
+        go_to({reinterpret_cast<const char*>(received.data.data()), received.data.size()});
+        return;
+    }
     if (received.telegram.address().name != addresses::edit.name()) {
         return;
     }
