@@ -35,7 +35,7 @@ constexpr float button_height = 40.0F;
 constexpr float gap = 6.0F;
 
 /// What the palette puts in: a widget each, as its JSON.
-constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kinds{{
+constexpr std::array<std::pair<std::string_view, std::string_view>, 8> kinds{{
     {"Label", R"({"type": "label", "text": "Label"})"},
     {"Button", R"({"type": "button", "text": "Button"})"},
     {"Check", R"({"type": "check_box", "text": "Check"})"},
@@ -43,10 +43,59 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kinds{{
     {"Slider", R"({"type": "slider"})"},
     {"Line", R"({"type": "separator"})"},
     {"Table", R"({"type": "table", "rows": [[{"type": "label", "text": "Cell"}]]})"},
+    {"Space", R"({"type": "space"})"},
 }};
-/// The tools, in their row.
-constexpr std::array<std::string_view, 9> tool_labels{"Edit", "Delete", "<",    ">",   "Up",
-                                                      "Down", "Grow",   "Fill", "Undo"};
+
+/// An alignment as a layout file says it.
+std::string_view align_name(sq::gui::Alignment a) {
+    return a == sq::gui::Alignment::start ? "start"
+           : a == sq::gui::Alignment::end ? "end"
+                                          : "center";
+}
+
+/// A widget's JSON with the cell keys of the space it takes the place of
+/// (pad, span, grow, fill, align): the cell stays as it was laid out.
+std::string with_cell(std::string_view json, const sq::gui::LayoutNode& space) {
+    std::string keys;
+    const auto key = [&](std::string_view k, std::string_view v) {
+        keys += ", \"" + std::string(k) + "\": " + std::string(v);
+    };
+    if (space.grow_x && space.grow_y) {
+        key("grow", "true");
+    } else if (space.grow_x) {
+        key("grow_x", "true");
+    } else if (space.grow_y) {
+        key("grow_y", "true");
+    }
+    if (space.fill_x && space.fill_y) {
+        key("fill", "true");
+    } else if (space.fill_x) {
+        key("fill_x", "true");
+    } else if (space.fill_y) {
+        key("fill_y", "true");
+    }
+    if (space.pad >= 0.0F) {
+        key("pad", std::format("{}", space.pad));
+    }
+    if (space.span > 1) {
+        key("span", std::to_string(space.span));
+    }
+    if (space.align_x != sq::gui::Alignment::center ||
+        space.align_y != sq::gui::Alignment::center) {
+        key("align", "[\"" + std::string(align_name(space.align_x)) + "\", \"" +
+                         std::string(align_name(space.align_y)) + "\"]");
+    }
+    const std::size_t close = json.rfind('}');
+    if (keys.empty() || close == std::string_view::npos) {
+        return std::string(json);
+    }
+    return std::string(json.substr(0, close)) + keys + std::string(json.substr(close));
+}
+/// The tools: the first nine in their row, the grid's four in the row above.
+constexpr std::array<std::string_view, 13> tool_labels{
+    "Edit", "Delete", "<",    ">",    "Up",   "Down", "Grow",
+    "Fill", "Undo",   "+Row", "+Col", "-Row", "-Col"};
+constexpr std::size_t first_row_tools = 9;
 constexpr std::size_t tool_base = 100;  ///< a tool's place in button_held_
 
 /// "rows[1][0].nodes[2]" as "rows[1][0].nodes" and 2: the list it is in,
@@ -246,12 +295,7 @@ void Editor::receive(sq::messaging::Telegraph& t, const sq::messaging::Received&
     }
     std::string out;
     int status = 0;
-    for (const auto* edit : edits) {
-        std::string command = prefix;
-        for (const auto& arg : *edit) {
-            command += " " + shell_quoted(text_of(&arg));
-        }
-        command += " 2>&1";
+    const auto run = [&](const std::string& command) {
         out.clear();
         status = -1;
         if (FILE* pipe = ::popen(command.c_str(), "r")) {
@@ -262,6 +306,43 @@ void Editor::receive(sq::messaging::Telegraph& t, const sq::messaging::Received&
             const int raw = ::pclose(pipe);
             status = WIFEXITED(raw) ? WEXITSTATUS(raw) : -1;
         }
+    };
+    // Several: one sqgui batch (checked once, one step for Undo), each edit
+    // its words without the layout; an older sqgui has none, and they run
+    // in turn.
+    if (edits.size() > 1 && edits.front()->size() > 1) {
+        const std::string layout = text_of(&(*edits.front())[1]);
+        std::string words = "[";
+        bool one_layout = true;
+        for (const auto* edit : edits) {
+            one_layout = one_layout && edit->size() > 1 && text_of(&(*edit)[1]) == layout;
+            std::string one = "[" + json_string(text_of(&(*edit)[0]));
+            for (std::size_t i = 2; i < edit->size(); ++i) {
+                one += ", " + json_string(text_of(&(*edit)[i]));
+            }
+            words += (words.size() > 1 ? ", " : "") + one + "]";
+        }
+        words += "]";
+        if (one_layout) {
+            run(prefix + " batch " + shell_quoted(layout) + " " + shell_quoted(words) + " 2>&1");
+            if (status != 2 || out.find("no command batch") == std::string::npos) {
+                if (status == 127) {
+                    out = "sqgui is not installed: pkg install sqgui";
+                }
+                publish_text(t, addresses::edited,
+                             "{\"status\": " + std::to_string(status) +
+                                 ", \"output\": " + json_string(out) + "}");
+                return;
+            }
+        }
+    }
+    for (const auto* edit : edits) {
+        std::string command = prefix;
+        for (const auto& arg : *edit) {
+            command += " " + shell_quoted(text_of(&arg));
+        }
+        command += " 2>&1";
+        run(command);
         if (status == 127) {
             out = "sqgui is not installed: pkg install sqgui";
         }
@@ -503,8 +584,9 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     camera_->set_bounds(margin, pads_top, side, side);
     pad_->set_bounds(width() - margin - side, pads_top, side, side);
     tools_y_ = pads_top - margin - button_height;
+    grid_y_ = tools_y_ - gap - button_height;
     const float details_height = static_cast<float>(detail_lines + 1) * line;
-    details_ = {0.0F, tools_y_ - gap - details_height, width(), details_height};
+    details_ = {0.0F, grid_y_ - gap - details_height, width(), details_height};
     const float view_top = palette_y_ + button_height + gap;
     view_->set_bounds(0.0F, view_top, width(), std::max(0.0F, details_.y - view_top));
     for (sq::gui::Widget* part :
@@ -655,6 +737,21 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
                       colour::dim);
 
     if (dragged_) {
+        // Where it would go: the space it would take, or a bar on the side of
+        // the widget it would go beside.
+        if (const Drop at = drop_at(drag_x_, drag_y_); at.node != sq::gui::LayoutView::none) {
+            const sq::gui::Rectangle r = view_->bounds_of(at.node);
+            const float ox = stage_x + view_->x();
+            const float oy = stage_y + view_->y();
+            if (at.where == Drop::Where::onto) {
+                painter.stroke_rectangle({ox + r.x, oy + r.y, r.width, r.height}, colour::cyan,
+                                         3.0F);
+            } else {
+                const float bar_x = at.where == Drop::Where::before ? r.x - 2.0F
+                                                                    : r.x + r.width - 2.0F;
+                painter.fill_rectangle({ox + bar_x, oy + r.y, 4.0F, r.height}, colour::cyan);
+            }
+        }
         // What is dragged, under the finger: above it, so the finger hides none.
         const sq::gui::Rectangle chip = palette_button(*dragged_);
         const sq::gui::Rectangle at{drag_x_ - (chip.width * 0.5F),
@@ -682,9 +779,12 @@ sq::gui::Rectangle EditorView::palette_button(std::size_t i) const noexcept {
 }
 
 sq::gui::Rectangle EditorView::tool_button(std::size_t i) const noexcept {
-    const float n = static_cast<float>(tool_labels.size());
+    const bool grid_row = i >= first_row_tools;
+    const float n = static_cast<float>(grid_row ? tool_labels.size() - first_row_tools
+                                                : first_row_tools);
+    const float at = static_cast<float>(grid_row ? i - first_row_tools : i);
     const float w = (width() - (margin * 2.0F) - (gap * (n - 1.0F))) / n;
-    return {margin + (static_cast<float>(i) * (w + gap)), tools_y_, w, button_height};
+    return {margin + (at * (w + gap)), grid_row ? grid_y_ : tools_y_, w, button_height};
 }
 
 void EditorView::request(std::vector<std::string> args, std::string then) {
@@ -751,11 +851,29 @@ void EditorView::open_properties() {
             add("name", layout_->text(n.text));
             break;
         default:
-            message_ = "a " + std::string(sq::gui::node_type_name(n.type)) +
-                       " has no words to edit: its cell is Grow and Fill";
-            message_bad_ = true;
-            return;
+            break;  // no words: its cell's options only
     }
+    // Its cell: pad, span, grow, fill, align, as words.
+    const auto cell = [&](std::string key, std::string value) {
+        fields_.push_back({std::move(key), value, value, true});
+    };
+    const auto both = [](bool x, bool y) -> std::string {
+        return x && y ? "both" : x ? "x" : y ? "y" : "";
+    };
+    cell("pad", n.pad >= 0.0F ? std::format("{}", n.pad) : "");
+    cell("span", n.span > 1 ? std::to_string(n.span) : "");
+    cell("grow", both(n.grow_x, n.grow_y));
+    cell("fill", both(n.fill_x, n.fill_y));
+    const auto name = [](sq::gui::Alignment a) -> std::string {
+        return a == sq::gui::Alignment::start ? "start"
+               : a == sq::gui::Alignment::end ? "end"
+                                              : "center";
+    };
+    cell("align", n.align_x == sq::gui::Alignment::center && n.align_y == sq::gui::Alignment::center
+                      ? ""
+                  : n.align_y == sq::gui::Alignment::center
+                      ? name(n.align_x)
+                      : name(n.align_x) + " " + name(n.align_y));
     sheet_open_ = true;
     sheet_path_ = path_;
     active_field_ = 0;
@@ -775,6 +893,18 @@ void EditorView::save_properties() {
         if (f.value == f.was) {
             continue;
         }
+        if (f.cell) {
+            auto made = cell_edits(f);
+            if (!made) {
+                message_ = f.key + ": " + made.error();
+                message_bad_ = true;
+                return;  // the sheet stays open, to be put right
+            }
+            for (auto& e : *made) {
+                edits.push_back(std::move(e));
+            }
+            continue;
+        }
         const std::string at = sheet_path_ + "." + f.key;
         if (f.value.empty()) {
             edits.push_back({"unset", at});
@@ -790,7 +920,11 @@ void EditorView::save_properties() {
         message_bad_ = false;
         return;
     }
-    if (book_.size() == 0 || workspace_.empty()) {
+    request_all(std::move(edits), path);
+}
+
+void EditorView::request_all(std::vector<std::vector<std::string>> edits, std::string then) {
+    if (book_.size() == 0 || workspace_.empty() || edits.empty()) {
         return;
     }
     std::string list = "[";
@@ -805,10 +939,104 @@ void EditorView::save_properties() {
     list += "]";
     const std::string app = (fs::path(workspace_) / "sq_app").string();
     const std::string request = "{\"app\": " + json_string(app) + ", \"args\": " + list + "}";
-    reselect_ = path;
+    reselect_ = std::move(then);
     message_ = "...";
     message_bad_ = false;
     static_cast<void>(stage_.telegraph().do_(addresses::edit, std::string_view(request)));
+}
+
+std::optional<EditorView::Grid> EditorView::grid() const {
+    const std::size_t node = view_->selected();
+    if (!layout_ || node == sq::gui::LayoutView::none || node >= layout_->nodes().size()) {
+        return std::nullopt;
+    }
+    // A cell's path is ROWS[r][c]: the table's rows, its row, its column.
+    const auto cell = split_index(path_);
+    const auto row = cell ? split_index(cell->first) : std::nullopt;
+    if (!row || !row->first.ends_with("rows")) {
+        return std::nullopt;
+    }
+    Grid g{row->first, row->second, cell->second, {{}}};
+    const Layout::Nodes nodes = layout_->nodes();
+    const std::optional<std::size_t> holder = parent_of(*layout_, node);
+    const std::size_t first = holder ? *holder + 1 : 0;
+    const std::size_t end = holder ? *holder + 1 + nodes[*holder].inside : nodes.size();
+    for (std::size_t i = first; i < end; i = i + 1 + nodes[i].inside) {
+        if (nodes[i].new_row && i != first) {
+            g.cells.emplace_back();
+        }
+        g.cells.back().push_back(i);
+    }
+    if (g.row >= g.cells.size()) {
+        return std::nullopt;
+    }
+    return g;
+}
+
+void EditorView::use_grid(Tool tool) {
+    const auto g = grid();
+    if (!g) {
+        message_ = "select a cell of a table first";
+        message_bad_ = true;
+        return;
+    }
+    const Layout::Nodes nodes = layout_->nodes();
+    constexpr std::string_view space = R"({"type": "space"})";
+    const auto is_space = [&](std::size_t n) { return nodes[n].type == NodeType::space; };
+    const auto cell = [&](std::size_t r, std::size_t c) {
+        return indexed(indexed(g->rows, r), c);
+    };
+    switch (tool) {
+        case Tool::add_row: {
+            // Below this one, as many empty cells as it has.
+            std::string row = "[";
+            for (std::size_t c = 0; c < g->cells[g->row].size(); ++c) {
+                row += (c > 0 ? ", " : "") + std::string(space);
+            }
+            row += "]";
+            request({"insert", indexed(g->rows, g->row + 1), row}, cell(g->row + 1, 0));
+            return;
+        }
+        case Tool::add_column: {
+            // An empty cell after this column, in every row (at the end of a
+            // shorter one).
+            std::vector<std::vector<std::string>> edits;
+            for (std::size_t r = 0; r < g->cells.size(); ++r) {
+                const std::size_t at = std::min(g->column + 1, g->cells[r].size());
+                edits.push_back({"insert", cell(r, at), std::string(space)});
+            }
+            request_all(std::move(edits), cell(g->row, g->column + 1));
+            return;
+        }
+        case Tool::remove_row: {
+            if (!std::ranges::all_of(g->cells[g->row], is_space)) {
+                message_ = "only an empty row goes: every cell a Space";
+                message_bad_ = true;
+                return;
+            }
+            request({"remove", indexed(g->rows, g->row)}, "");
+            return;
+        }
+        case Tool::remove_column: {
+            std::vector<std::vector<std::string>> edits;
+            for (std::size_t r = 0; r < g->cells.size(); ++r) {
+                if (g->column >= g->cells[r].size()) {
+                    continue;  // a shorter row: nothing there
+                }
+                if (!is_space(g->cells[r][g->column])) {
+                    message_ = "only an empty column goes: " + cell(r, g->column) +
+                               " is not a Space";
+                    message_bad_ = true;
+                    return;
+                }
+                edits.push_back({"remove", cell(r, g->column)});
+            }
+            request_all(std::move(edits), "");
+            return;
+        }
+        default:
+            return;
+    }
 }
 
 std::vector<std::string> EditorView::suggestions() const {
@@ -822,6 +1050,23 @@ std::vector<std::string> EditorView::suggestions() const {
             found.push_back(std::move(s));
         }
     };
+    if (f.cell) {
+        const std::array<std::string_view, 4> none{};
+        const auto& words = f.key == "pad"    ? std::array<std::string_view, 4>{"4", "8", "16", "24"}
+                            : f.key == "span" ? std::array<std::string_view, 4>{"2", "3", "4", ""}
+                            : f.key == "align"
+                                ? std::array<std::string_view, 4>{"start", "center", "end",
+                                                                  "start start"}
+                            : f.key == "grow" || f.key == "fill"
+                                ? std::array<std::string_view, 4>{"both", "x", "y", ""}
+                                : none;
+        for (const std::string_view w : words) {
+            if (!w.empty()) {
+                offer(std::string(w));
+            }
+        }
+        return found;
+    }
     if (f.key == "bind") {
         for (const sq::gui::NameEntry& e : book_.schema().names) {
             offer(e.name);
@@ -841,9 +1086,130 @@ std::vector<std::string> EditorView::suggestions() const {
     return found;
 }
 
+const sq::data::JsonValue* EditorView::node_json(std::string_view path) const {
+    if (book_.size() == 0) {
+        return nullptr;
+    }
+    // rows[1][0].rows[0][2]: keys and indexes, in turn.
+    const sq::data::JsonValue* at = &book_.root(file_);
+    std::size_t i = 0;
+    while (i < path.size() && at != nullptr) {
+        if (path[i] == '.') {
+            ++i;
+        } else if (path[i] == '[') {
+            const std::size_t close = path.find(']', i);
+            std::size_t n = 0;
+            if (close == std::string_view::npos ||
+                std::from_chars(path.data() + i + 1, path.data() + close, n).ec != std::errc()) {
+                return nullptr;
+            }
+            const auto* list = at->array_if();
+            at = list != nullptr && n < list->size() ? &(*list)[n] : nullptr;
+            i = close + 1;
+        } else {
+            std::size_t end = path.find_first_of(".[", i);
+            end = end == std::string_view::npos ? path.size() : end;
+            at = at->find(path.substr(i, end - i));
+            i = end;
+        }
+    }
+    return at != nullptr && at->object_if() != nullptr ? at : nullptr;
+}
+
+std::expected<std::vector<std::vector<std::string>>, std::string> EditorView::cell_edits(
+    const Field& f) const {
+    const sq::data::JsonValue* node = node_json(sheet_path_);
+    if (node == nullptr) {
+        return std::unexpected("not found in its file: read it again");
+    }
+    const std::string at = sheet_path_ + ".";
+    std::vector<std::vector<std::string>> edits;
+    const auto unset = [&](std::string_view key) {
+        if (node->find(key) != nullptr) {
+            edits.push_back({"unset", at + std::string(key)});
+        }
+    };
+    const std::string& v = f.value;
+    if (f.key == "pad") {
+        if (v.empty()) {
+            unset("pad");
+            return edits;
+        }
+        float pad = -1.0F;
+        if (std::from_chars(v.data(), v.data() + v.size(), pad).ec != std::errc() || pad < 0.0F) {
+            return std::unexpected("a number, 0 or more (8)");
+        }
+        edits.push_back({"set", at + "pad", std::format("{}", pad)});
+        return edits;
+    }
+    if (f.key == "span") {
+        unsigned span = 1;
+        if (!v.empty() &&
+            (std::from_chars(v.data(), v.data() + v.size(), span).ec != std::errc() || span < 1 ||
+             span > 255)) {
+            return std::unexpected("the columns it takes, 1 to 255");
+        }
+        if (span <= 1) {
+            unset("span");
+        } else {
+            edits.push_back({"set", at + "span", std::to_string(span)});
+        }
+        return edits;
+    }
+    if (f.key == "grow" || f.key == "fill") {
+        if (!v.empty() && v != "both" && v != "x" && v != "y") {
+            return std::unexpected("both, x, y, or nothing");
+        }
+        // One key says it: grow, grow_x or grow_y; the others go.
+        const std::string key = v.empty() ? "" : v == "both" ? f.key : f.key + "_" + v;
+        for (const std::string& k : {f.key, f.key + "_x", f.key + "_y"}) {
+            if (k != key) {
+                unset(k);
+            }
+        }
+        if (!key.empty() && node->find(key) == nullptr) {
+            edits.push_back({"set", at + key, "true"});
+        }
+        return edits;
+    }
+    if (f.key == "align") {
+        // One word (across) or two (across, then down).
+        std::vector<std::string> words;
+        for (std::size_t i = 0; i < v.size();) {
+            const std::size_t end = std::min(v.find(' ', i), v.size());
+            if (end > i) {
+                words.emplace_back(v.substr(i, end - i));
+            }
+            i = end + 1;
+        }
+        for (const std::string& w : words) {
+            if (w != "start" && w != "center" && w != "end") {
+                return std::unexpected("start, center or end; or two: across, then down");
+            }
+        }
+        if (words.empty()) {
+            unset("align");
+        } else if (words.size() == 1) {
+            edits.push_back({"set", at + "align", json_string(words[0])});
+        } else if (words.size() == 2) {
+            edits.push_back({"set", at + "align",
+                             "[" + json_string(words[0]) + ", " + json_string(words[1]) + "]"});
+        } else {
+            return std::unexpected("one word or two");
+        }
+        return edits;
+    }
+    return std::unexpected("not a cell's option");
+}
+
 sq::gui::Rectangle EditorView::sheet() const noexcept {
     // At the top, over the palette and the preview: the keyboard covers the bottom.
-    const float rows = static_cast<float>(fields_.size());
+    std::size_t words = 0;
+    std::size_t cells = 0;
+    for (const Field& f : fields_) {
+        ++(f.cell ? cells : words);
+    }
+    const float rows = static_cast<float>(words + ((cells + 1) / 2));
     const float h = (margin * 2.0F) + line + (rows * (line + field_height + gap)) +
                     (button_height + gap) * 2.0F;
     return {margin, top_bar, width() - (margin * 2.0F), h};
@@ -851,9 +1217,22 @@ sq::gui::Rectangle EditorView::sheet() const noexcept {
 
 sq::gui::Rectangle EditorView::field_box(std::size_t i) const noexcept {
     const sq::gui::Rectangle s = sheet();
+    // The words a row each; then the cell's, two to a row.
+    std::size_t words = 0;
+    while (words < fields_.size() && !fields_[words].cell) {
+        ++words;
+    }
+    const bool cell = i >= words;
+    const std::size_t row = cell ? words + ((i - words) / 2) : i;
     const float y =
-        s.y + margin + line + (static_cast<float>(i) * (line + field_height + gap)) + line;
-    return {s.x + margin, y, s.width - (margin * 2.0F), field_height};
+        s.y + margin + line + (static_cast<float>(row) * (line + field_height + gap)) + line;
+    const float full = s.width - (margin * 2.0F);
+    if (!cell) {
+        return {s.x + margin, y, full, field_height};
+    }
+    const float half = (full - gap) * 0.5F;
+    const float x = s.x + margin + (((i - words) % 2 == 1) ? half + gap : 0.0F);
+    return {x, y, half, field_height};
 }
 
 sq::gui::Rectangle EditorView::suggestion_box(std::size_t i) const noexcept {
@@ -1143,7 +1522,53 @@ void EditorView::insert(const Kind& kind, std::string_view after) {
     request({"insert", to, std::string(kind.json)}, to);
 }
 
+EditorView::Drop EditorView::drop_at(float x, float y) const {
+    Drop at;
+    const sq::gui::Rectangle preview{view_->x(), view_->y(), view_->width(), view_->height()};
+    if (!layout_ || !inside(preview, x, y)) {
+        return at;
+    }
+    const float local_x = x - view_->x();
+    const std::size_t node = view_->node_at(local_x, y - view_->y());
+    if (node == sq::gui::LayoutView::none || node >= layout_->nodes().size()) {
+        return at;
+    }
+    at.node = node;
+    if (layout_->nodes()[node].type == NodeType::space) {
+        at.where = Drop::Where::onto;
+        return at;
+    }
+    const sq::gui::Rectangle r = view_->bounds_of(node);
+    at.where = local_x < r.x + (r.width * 0.5F) ? Drop::Where::before : Drop::Where::after;
+    return at;
+}
+
+void EditorView::drop(const Kind& kind, Drop at) {
+    if (!layout_) {
+        return;
+    }
+    const std::string path =
+        at.node == sq::gui::LayoutView::none ? std::string() : path_of(*layout_, at.node);
+    const auto split = split_index(path);
+    if (at.where == Drop::Where::end || !split) {
+        insert(kind, {});
+        return;
+    }
+    if (at.where == Drop::Where::onto) {
+        // In the space's place, in one edit (one undo), with its cell's keys.
+        request({"set", path, with_cell(kind.json, layout_->nodes()[at.node])}, path);
+        return;
+    }
+    const std::string to = indexed(split->first, split->second +
+                                                     (at.where == Drop::Where::after ? 1 : 0));
+    request({"insert", to, std::string(kind.json)}, to);
+}
+
 void EditorView::use(Tool tool) {
+    if (tool >= Tool::add_row) {
+        use_grid(tool);
+        return;
+    }
     if (tool == Tool::edit) {
         open_properties();
         return;
@@ -1192,6 +1617,10 @@ void EditorView::use(Tool tool) {
             break;
         case Tool::undo:
         case Tool::edit:
+        case Tool::add_row:
+        case Tool::add_column:
+        case Tool::remove_row:
+        case Tool::remove_column:
             return;
     }
     // Up and down: to the row above (at its end) or below (at its start), in
@@ -1391,10 +1820,7 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
         dragged_.reset();
         const sq::gui::Rectangle preview{view_->x(), view_->y(), view_->width(), view_->height()};
         if (event.action == PointerAction::up && layout_ && inside(preview, event.x, event.y)) {
-            const std::size_t node = view_->node_at(event.x - view_->x(), event.y - view_->y());
-            const std::string after =
-                node == sq::gui::LayoutView::none ? std::string() : path_of(*layout_, node);
-            insert({kinds[kind].first, kinds[kind].second}, after);
+            drop({kinds[kind].first, kinds[kind].second}, drop_at(event.x, event.y));
         }
         return true;
     }

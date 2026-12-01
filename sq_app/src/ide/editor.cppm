@@ -97,6 +97,8 @@ public:
 
     /// names.json, read: what a bind and a tap may name.
     [[nodiscard]] const sq::gui::NameSchema& schema() const noexcept { return schema_; }
+    /// File `i` as JSON, as it was read.
+    [[nodiscard]] const sq::data::JsonValue& root(std::size_t i) const { return files_[i].root; }
     /// Every layout read, with its kind: what a tap may push or open.
     [[nodiscard]] const std::vector<sq::gui::LayoutTarget>& targets() const noexcept {
         return targets_;
@@ -146,12 +148,20 @@ public:
     [[nodiscard]] bool keyboard_on_focus() const noexcept override { return false; }
 
 private:
-    /// One of the properties: its key in the file, what it was, what it is now.
+    /// One of the properties: its key in the file, what it was, what it is
+    /// now. A cell's (pad, span, grow, fill, align) is read and written as
+    /// its own words: "8", "2", "x", "end start"; two to a row in the sheet.
     struct Field {
         std::string key;
         std::string value;
         std::string was;
+        bool cell = false;
     };
+    /// The selected node's object in its file, as read; nullptr: none.
+    [[nodiscard]] const sq::data::JsonValue* node_json(std::string_view path) const;
+    /// The edits a changed cell field makes, or why it cannot.
+    [[nodiscard]] std::expected<std::vector<std::vector<std::string>>, std::string> cell_edits(
+        const Field& f) const;
     /// The properties sheet, over the preview: the selected widget's fields.
     void open_properties();
     void close_properties();
@@ -184,14 +194,52 @@ private:
         std::string_view json;
     };
     /// A tool: what it says, and what a tap does.
-    enum class Tool : std::uint8_t { edit, remove, left, right, up, down, grow, fill, undo };
+    enum class Tool : std::uint8_t {
+        edit,
+        remove,
+        left,
+        right,
+        up,
+        down,
+        grow,
+        fill,
+        undo,
+        // The grid's: the selected cell's table.
+        add_row,
+        add_column,
+        remove_row,
+        remove_column,
+    };
 
     /// Ask the model for one edit of the open file: sqgui's arguments after
     /// the layout's name; `then` is the path to select once it is read again.
     void request(std::vector<std::string> args, std::string then);
+    /// Several edits as one (sqgui batch: checked once, one Undo).
+    void request_all(std::vector<std::vector<std::string>> edits, std::string then);
+    /// The table the selected node is a cell of: its rows' path (`rows`,
+    /// `rows[3][0].rows`), the cell's row and column, and each row's cells
+    /// (node indexes). Nothing when nothing is selected.
+    struct Grid {
+        std::string rows;
+        std::size_t row = 0;
+        std::size_t column = 0;
+        std::vector<std::vector<std::size_t>> cells;
+    };
+    [[nodiscard]] std::optional<Grid> grid() const;
+    void use_grid(Tool tool);
     /// Put a widget in after the node at `after` (a path), in its list; with
     /// none, at the end of the last row.
     void insert(const Kind& kind, std::string_view after);
+    /// Where a palette entry dropped at (x, y) goes: onto an empty cell (a
+    /// space, which it takes the place of), before or after a widget (the
+    /// half it is dropped on), or at the end (dropped on nothing).
+    struct Drop {
+        enum class Where : std::uint8_t { end, onto, before, after };
+        Where where = Where::end;
+        std::size_t node = sq::gui::LayoutView::none;
+    };
+    [[nodiscard]] Drop drop_at(float x, float y) const;
+    void drop(const Kind& kind, Drop at);
     void use(Tool tool);
     /// The answer to the last edit, read: the file again, the selection.
     void edited(std::string_view json);
@@ -220,6 +268,7 @@ private:
 
     float palette_y_ = 0.0F;  ///< the palette's row
     float tools_y_ = 0.0F;    ///< the tools' row
+    float grid_y_ = 0.0F;     ///< the grid tools' row, above it
     /// A palette entry (0..) or a tool (100 + i) held down, by its finger.
     std::optional<std::pair<std::int64_t, std::size_t>> button_held_;
     /// A palette entry dragged into the preview: which, by which finger, where.

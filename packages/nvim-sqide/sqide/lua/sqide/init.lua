@@ -23,6 +23,9 @@
 --- sqIDE's drawer shows the same tree, so a button, a command and a key map
 --- run the same thing.
 ---
+--- Side panels (keep_beside: a file tree, an outline) stay beside the window
+--- they serve: a file tree opens its files in the window next to it.
+---
 --- A build (an action with `problems = true`) fills the quickfix list with
 --- what the compiler reported, when it ends: Build/problems lists them, a
 --- tap on one opens its file at its line. C and C++ have clangd (llvm-tools'),
@@ -32,7 +35,16 @@
 
 local M = {}
 
-M.options = { tabs = true, tabline = true, mouse = true, lsp = true }
+M.options = {
+  tabs = true,
+  tabline = true,
+  mouse = true,
+  lsp = true,
+  -- Side panels that work beside the window they serve, never in a tab of
+  -- their own (a file tree opens its files in the window next to it): by
+  -- filetype, or by the start of the buffer's name.
+  keep_beside = { "NvimTree", "neo-tree", "undotree", "aerial", "Outline" },
+}
 
 local function user_actions_path()
   local config = vim.env.XDG_CONFIG_HOME or (vim.env.HOME .. "/.config")
@@ -213,14 +225,31 @@ end
 
 --- A window opened beside another goes to a tab of its own: on a phone's
 --- screen, one window at a time. Floating ones (menus, popups) stay.
+--- Whether the window holds a side panel (M.options.keep_beside).
+local function beside(window)
+  local buffer = vim.api.nvim_win_get_buf(window)
+  local filetype = vim.bo[buffer].filetype
+  local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buffer), ":t")
+  for _, kept in ipairs(M.options.keep_beside or {}) do
+    if filetype == kept or name:sub(1, #kept) == kept then
+      return true
+    end
+  end
+  return false
+end
+
 local function to_own_tab()
   local window = vim.api.nvim_get_current_win()
-  if vim.api.nvim_win_get_config(window).relative ~= "" then
+  if not vim.api.nvim_win_is_valid(window) or vim.api.nvim_win_get_config(window).relative ~= "" then
     return
   end
+  if beside(window) then
+    return -- a file tree stays by the file it opens into
+  end
+  -- Alone but for side panels: it is the tab's window already.
   local ordinary = 0
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if vim.api.nvim_win_get_config(w).relative == "" then
+    if vim.api.nvim_win_get_config(w).relative == "" and not beside(w) then
       ordinary = ordinary + 1
     end
   end
