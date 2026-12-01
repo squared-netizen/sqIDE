@@ -142,7 +142,12 @@ to definition, Save all, File tree, Git status, All actions; each types nvim-sqi
 button and the command are one thing. nvim-sqide (`pkg install
 nvim-sqide`, a plugin package nvim-sq loads; the plugin this design called
 `sqide.nvim`) makes every window a tab and holds the actions, sqide's and
-`~/.config/sqide/actions.lua`'s (the design's `actions.lua`). A build's problems
+`~/.config/sqide/actions.lua`'s (the design's `actions.lua`). On Home, after a
+run, the build's problems (clang's and lld's `file:line:col: error:`) are
+the output's magenta lines: a tap opens that file at that line in the
+workspace's nvim, through its socket (Code starts it with `--listen
+build/.nvim.sock`; the model's Editor part sends `:edit +LINE FILE`), or
+starts it there. A build's problems
 (clang's and lld's) fill nvim's quickfix list as it ends: Problems lists
 them, a tap opens one at its line. clangd (llvm-tools') reads the
 compile_commands.json every sqmake build writes, so it needs no `square
