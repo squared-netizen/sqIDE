@@ -24,6 +24,7 @@ module;
 export module sqide:editor;
 
 import :ui;
+import :palette;
 import sq.icons;
 
 export namespace sqide {
@@ -294,6 +295,18 @@ private:
     sq::gui::Rectangle details_{};  ///< the selected node's lines
 
     float palette_y_ = 0.0F;  ///< the palette's row
+    /// What the palette offers: squared's widgets and the workspace's
+    /// hand-made ones (widgets/*.json), and the descriptors that are wrong.
+    Palette palette_;
+    /// Each entry's icon, made once a read (null: none, or no icon font).
+    std::vector<sq::gui::DrawablePtr> palette_icons_;
+    /// How far the palette is scrolled along, and the finger scrolling it.
+    float palette_scroll_ = 0.0F;
+    std::optional<std::int64_t> palette_finger_;
+    float palette_finger_x_ = 0.0F;
+    /// Entries, and the problems' entry at the end when there are some.
+    [[nodiscard]] std::size_t palette_count() const noexcept;
+    [[nodiscard]] float palette_most_scroll() const noexcept;
     float tools_y_ = 0.0F;    ///< the tools' row
     float grid_y_ = 0.0F;     ///< the grid tools' row, above it
     /// A palette entry (0..) or a tool (100 + i) held down, by its finger.
