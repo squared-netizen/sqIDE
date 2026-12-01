@@ -19,11 +19,11 @@
 # its tag's archive (an `extra` file: packages/sqmake.sh); sqgui from its
 # tag's.
 
-version=0.4.5
+version=0.4.6
 license=MIT
 file=sqgui-$version.tar.gz
 url=https://github.com/squared-netizen/sqgui/archive/refs/tags/v$version.tar.gz
-sha256=d939365a2fa12b8da2a07000966cd011c22ec7a6003950caa37d56a67de76910
+sha256=82f6f1572b3644717bc3404c986c509895918601b84790567954bbb2aba13780
 top=sqgui-$version
 # "SUB URL SHA256": sqmake, for the build machine.
 extra="
