@@ -107,6 +107,9 @@ void squared_main(sq::App& app) {
     app.stage.custom("home_view", &sqide::make_home);
     app.stage.custom("new_view", &sqide::make_new);
     app.stage.custom("editor_view", &sqide::make_editor);
-    app.stage.on_surface(&sqterm::Glyphs::restore, &sqterm::glyphs());
+    // A surface made again: the terminal's glyphs and the icons come back.
+    app.stage.on_surface(&sqide::surface, &app.stage);
+    // A layout's icons ("icon": "md-pencil"), from the APK's Nerd Font symbols.
+    app.stage.set_icons(&sqide::icon_for, &app.stage);
     app.stage.push<sqide::WorkspacesScreen>();
 }

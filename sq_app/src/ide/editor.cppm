@@ -24,6 +24,7 @@ module;
 export module sqide:editor;
 
 import :ui;
+import sq.icons;
 
 export namespace sqide {
 
@@ -69,6 +70,15 @@ private:
     void describe(sq::messaging::Telegraph& t, std::string_view request);
     sqterm::Places places_;
 };
+
+/// The app's icons: the APK's fonts/SymbolsNerdFontMono-Regular.ttf (Nerd
+/// Fonts 3.4.0, the names sq.icons has), opened the first time one is
+/// asked for. UI thread.
+sq::icons::IconFont& app_icons(sq::Stage& stage);
+/// Stage::set_icons' source (a layout's "icon"): `stage` is the Stage.
+sq::gui::DrawablePtr icon_for(void* stage, std::string_view name);
+/// The drawing surface made again: the terminal's glyphs and the icons.
+void surface(void* stage, sq::graphics::Context& graphics) noexcept;
 
 /// The workspace the editor opens (Home's path). UI thread.
 void set_editor_workspace(std::string path);
@@ -339,6 +349,11 @@ private:
     float tree_last_y_ = 0.0F;
     bool tree_dragged_ = false;
     std::optional<std::int64_t> tree_finger_;
+    /// The icon picker, over the sheet while its `icon` field is chosen.
+    std::unique_ptr<sq::icons::IconPicker> picker_;
+    bool picker_open_ = false;
+    static void icon_chosen(void* context, std::string_view name) noexcept;
+    void open_picker();
     bool sheet_open_ = false;
     std::vector<Field> fields_;
     std::optional<std::size_t> active_field_;

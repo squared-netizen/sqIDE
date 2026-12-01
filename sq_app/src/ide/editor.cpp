@@ -287,6 +287,32 @@ void app_message(sq::Stage& stage, std::string_view session, std::string_view te
                    std::string(text.substr(show.size())));
 }
 
+sq::icons::IconFont& app_icons(sq::Stage& stage) {
+    static sq::icons::IconFont icons;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        constexpr std::string_view path = "fonts/SymbolsNerdFontMono-Regular.ttf";
+        if (sq::files::FileSystem* files = stage.files()) {
+            const sq::files::MapResult font = files->map(sq::files::FileType::Internal, path);
+            if (!font || icons.open(font.file.bytes()).code != sq::font::FaceErrorCode::none) {
+                std::fprintf(stderr, "sqide: %.*s does not open: no icons\n",
+                             static_cast<int>(path.size()), path.data());
+            }
+        }
+    }
+    return icons;
+}
+
+sq::gui::DrawablePtr icon_for(void* stage, std::string_view name) {
+    return app_icons(*static_cast<sq::Stage*>(stage)).icon(name);
+}
+
+void surface(void* stage, sq::graphics::Context& graphics) noexcept {
+    sqterm::Glyphs::restore(&sqterm::glyphs(), graphics);
+    static_cast<void>(app_icons(*static_cast<sq::Stage*>(stage)).restore(graphics));
+}
+
 bool has_layouts(const std::string& workspace) {
     std::error_code error;
     return !workspace.empty() && fs::is_directory(fs::path(workspace) / "sq_app/layouts", error);
@@ -715,7 +741,10 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     if (show_pending_) {
         show_pending_ = false;
         if (layout_) {
-            static_cast<void>(view_->show(*layout_, skin));
+            sq::gui::LayoutHooks hooks;
+            hooks.icon = &icon_for;  // the layout's icons, as the app draws them
+            hooks.context = &stage_;
+            static_cast<void>(view_->show(*layout_, skin, hooks));
         } else {
             view_->clear_layout();
         }
@@ -743,6 +772,13 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     grid_y_ = tools_y_ - gap - button_height;
     const float details_height = static_cast<float>(detail_lines + 1) * line;
     details_ = {0.0F, grid_y_ - gap - details_height, width(), details_height};
+    if (picker_) {
+        // Over the top half: the keyboard, for its search, is beneath.
+        picker_->set_bounds(margin, top_bar, width() - (margin * 2.0F),
+                            std::max(240.0F, (height() * 0.5F) - top_bar));
+        picker_->invalidate_layout();
+        picker_->validate_layout(painter, skin);
+    }
     const float view_top = palette_y_ + button_height + gap;
     view_->set_bounds(0.0F, view_top, width(), std::max(0.0F, details_.y - view_top));
     for (sq::gui::Widget* part :
@@ -941,6 +977,10 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     paint_tree_sheet(painter, stage_x, stage_y);
     paint_model_sheet(painter, stage_x, stage_y);
     paint_sheet(painter, stage_x, stage_y);
+    if (picker_open_ && picker_) {
+        painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::shade);
+        sq::gui::paint_tree(*picker_, painter, skin, stage_x, stage_y);
+    }
     drawers_.paint(painter, stage_x, stage_y, width(), height());
 }
 
@@ -1012,6 +1052,7 @@ void EditorView::open_properties() {
         case NodeType::button:
             add("text", layout_->text(n.text));
             add("tap", layout_->text(n.tap));
+            add("icon", layout_->text(n.icon));
             add("style", layout_->text(n.style));
             break;
         case NodeType::slider:
@@ -1510,6 +1551,9 @@ bool EditorView::sheet_pointer(const sq::gui::PointerEvent& event) {
             if (*held < 100) {
                 active_field_ = *held;
                 stage_.show_keyboard(true);
+                if (fields_[*held].key == "icon") {
+                    open_picker();  // a name from the icons, not typed
+                }
             } else if (*held < 200) {
                 const std::vector<std::string> offered = suggestions();
                 if (active_field_ && *held - 100 < offered.size()) {
@@ -1529,7 +1573,31 @@ bool EditorView::sheet_pointer(const sq::gui::PointerEvent& event) {
     return true;
 }
 
+void EditorView::open_picker() {
+    if (!picker_) {
+        picker_ = std::make_unique<sq::icons::IconPicker>(app_icons(stage_));
+        picker_->set_on_chosen(&EditorView::icon_chosen, this);
+    }
+    picker_->set_query("");
+    if (active_field_) {
+        picker_->choose(fields_[*active_field_].value);
+    }
+    picker_open_ = true;
+    invalidate_layout();
+}
+
+void EditorView::icon_chosen(void* context, std::string_view name) noexcept {
+    auto& self = *static_cast<EditorView*>(context);
+    if (self.active_field_ && *self.active_field_ < self.fields_.size()) {
+        self.fields_[*self.active_field_].value = std::string(name);
+    }
+    self.picker_open_ = false;
+}
+
 bool EditorView::text_input(std::string_view text) {
+    if (picker_open_ && picker_) {
+        return picker_->text_input(text);
+    }
     if (!sheet_open_ || !active_field_ || text.empty()) {
         return false;
     }
@@ -1543,7 +1611,14 @@ bool EditorView::text_input(std::string_view text) {
     return true;
 }
 
-bool EditorView::key_down(sq::app::Key key, sq::app::KeyModifiers /*modifiers*/) {
+bool EditorView::key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) {
+    if (picker_open_ && picker_) {
+        if (key == sq::app::Key::escape) {
+            picker_open_ = false;
+            return true;
+        }
+        return picker_->key_down(key, modifiers);
+    }
     if (!sheet_open_ || !active_field_) {
         return false;
     }
@@ -2294,6 +2369,17 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
             }
         }
         std::erase_if(held_, [&](const auto& h) { return h.first == event.pointer_id; });
+        return true;
+    }
+    if (picker_open_ && picker_) {
+        // The picker takes what is on it; a tap beside it puts it away.
+        const sq::gui::Rectangle r{picker_->x(), picker_->y(), picker_->width(),
+                                   picker_->height()};
+        if (inside(r, event.x, event.y) || event.action != sq::gui::PointerAction::down) {
+            static_cast<void>(picker_->pointer_event(inside_of(*picker_, event)));
+        } else {
+            picker_open_ = false;
+        }
         return true;
     }
     if (sheet_open_) {
