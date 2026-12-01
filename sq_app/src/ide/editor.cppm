@@ -151,6 +151,10 @@ private:
     [[nodiscard]] sq::gui::Rectangle sheet_button(
         std::size_t i) const noexcept;  ///< 0 Cancel, 1 Save
     bool sheet_pointer(const sq::gui::PointerEvent& event);
+    /// The tree: every node of the file, a row each, indented by depth.
+    [[nodiscard]] sq::gui::Rectangle tree_rows() const noexcept;
+    bool tree_pointer(const sq::gui::PointerEvent& event);
+    void paint_tree_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const;
     void paint_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const;
 
     /// Open file `i` (wrapping round): compiled, and shown at the next layout.
@@ -209,6 +213,12 @@ private:
     std::uint64_t edited_sequence_ = 0;
     bool have_edited_ = false;
 
+    bool tree_open_ = false;
+    float tree_scroll_ = 0.0F;  ///< how far down the tree is scrolled
+    float tree_press_y_ = 0.0F;
+    float tree_last_y_ = 0.0F;
+    bool tree_dragged_ = false;
+    std::optional<std::int64_t> tree_finger_;
     bool sheet_open_ = false;
     std::vector<Field> fields_;
     std::optional<std::size_t> active_field_;

@@ -398,7 +398,11 @@ EditorView::EditorView(sq::Stage& stage)
                        view_->fit();
                        invalidate_layout();
                    }},
-                  {"Read again", [this] { read_again(); }}});
+                  {"Read again", [this] { read_again(); }},
+                  {"Tree", [this] {
+                       tree_open_ = layout_.has_value();
+                       tree_scroll_ = 0.0F;
+                   }}});
     read_again();
 }
 
@@ -602,6 +606,7 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     painter.draw_text("pointer", stage_x + pad_->x() + 6.0F, stage_y + pad_->y() + 4.0F,
                       colour::dim);
 
+    paint_tree_sheet(painter, stage_x, stage_y);
     paint_sheet(painter, stage_x, stage_y);
     drawers_.paint(painter, stage_x, stage_y, width(), height());
 }
@@ -951,6 +956,104 @@ bool EditorView::key_down(sq::app::Key key, sq::app::KeyModifiers /*modifiers*/)
     }
 }
 
+// ---- the tree
+// -------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr float tree_row = 36.0F;
+
+}  // namespace
+
+sq::gui::Rectangle EditorView::tree_rows() const noexcept {
+    return {margin, top_bar, width() - (margin * 2.0F), height() - top_bar - margin};
+}
+
+void EditorView::paint_tree_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const {
+    if (!tree_open_ || !layout_) {
+        return;
+    }
+    const sq::gui::Rectangle area = tree_rows();
+    painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::shade);
+    painter.fill_rectangle({stage_x + area.x, stage_y + area.y, area.width, area.height},
+                           colour::background);
+    painter.push_clip({stage_x + area.x, stage_y + area.y, area.width, area.height});
+    const Layout::Nodes nodes = layout_->nodes();
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const float y = area.y + (static_cast<float>(i) * tree_row) - tree_scroll_;
+        if (y + tree_row < area.y || y > area.y + area.height) {
+            continue;
+        }
+        std::size_t depth = 0;
+        for (auto up = parent_of(*layout_, i); up; up = parent_of(*layout_, *up)) {
+            ++depth;
+        }
+        if (view_->selected() == i) {
+            painter.fill_rectangle({stage_x + area.x, stage_y + y, area.width, tree_row},
+                                   colour::pressed);
+        }
+        std::string row(sq::gui::node_type_name(nodes[i].type));
+        if (const std::string_view text = layout_->text(nodes[i].text); !text.empty()) {
+            row += "  \"" + std::string(text) + "\"";
+        }
+        if (const std::string_view bind = layout_->text(nodes[i].bind_text); !bind.empty()) {
+            row += "  " + std::string(bind);
+        }
+        const float indent = 8.0F + (static_cast<float>(depth) * 20.0F);
+        painter.draw_text(fit(painter, row, area.width - indent - 8.0F), stage_x + area.x + indent,
+                          stage_y + y + ((tree_row - line) * 0.5F),
+                          view_->widget_of(i) != nullptr ? colour::text : colour::dim);
+    }
+    painter.pop_clip();
+}
+
+bool EditorView::tree_pointer(const sq::gui::PointerEvent& event) {
+    using sq::gui::PointerAction;
+    const sq::gui::Rectangle area = tree_rows();
+    switch (event.action) {
+        case PointerAction::down:
+            if (!inside(area, event.x, event.y)) {
+                tree_open_ = false;  // a tap beside it puts it away
+                return true;
+            }
+            tree_finger_ = event.pointer_id;
+            tree_press_y_ = tree_last_y_ = event.y;
+            tree_dragged_ = false;
+            return true;
+        case PointerAction::move:
+            if (tree_finger_ != event.pointer_id) {
+                return true;
+            }
+            if (std::abs(event.y - tree_press_y_) > 10.0F) {
+                tree_dragged_ = true;
+            }
+            if (tree_dragged_) {
+                const float most = std::max(
+                    0.0F, (static_cast<float>(layout_ ? layout_->nodes().size() : 0) * tree_row) -
+                              area.height);
+                tree_scroll_ = std::clamp(tree_scroll_ - (event.y - tree_last_y_), 0.0F, most);
+            }
+            tree_last_y_ = event.y;
+            return true;
+        case PointerAction::up:
+            if (tree_finger_ == event.pointer_id && !tree_dragged_ && layout_) {
+                const float at = event.y - area.y + tree_scroll_;
+                const auto i = static_cast<std::size_t>(std::max(0.0F, at) / tree_row);
+                if (i < layout_->nodes().size()) {
+                    view_->select(i);
+                    selected(this, i);
+                    tree_open_ = false;
+                }
+            }
+            tree_finger_.reset();
+            return true;
+        case PointerAction::cancel:
+            tree_finger_.reset();
+            return true;
+    }
+    return true;
+}
+
 void EditorView::insert(const Kind& kind) {
     if (!layout_) {
         return;
@@ -1172,6 +1275,9 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
     }
     if (sheet_open_) {
         return sheet_pointer(event);
+    }
+    if (tree_open_) {
+        return tree_pointer(event);
     }
     // The palette's and the tools' buttons: a tap, down and up on the same one.
     const auto button_at = [&](float x, float y) -> std::optional<std::size_t> {

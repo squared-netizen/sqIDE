@@ -287,7 +287,12 @@ the keyboard. Under the field being typed, what it might be: names.json's
 addresses for a bind; back, quit, push or open each layout, and do each
 address that takes do, for a tap. Save sends what changed as sqgui `set`
 (a string, always) or `unset` (emptied), in turn, stopping at the first the
-build would stop for. Next: the tree.
+build would stop for.
+
+**Tree** (the right drawer): every node of the file, a row each, indented
+by depth, with its words and bind; a list's row's nodes greyed (they have
+no widget of their own); dragged to scroll, tapped to select what is hard
+to touch in the preview.
 
 One finger at a time on the pads for now: the Stage makes any second finger
 a pinch. Both at once needs a widget that keeps its fingers from the pinch
