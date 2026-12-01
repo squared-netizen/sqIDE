@@ -5,11 +5,43 @@ return {
   {
     name = "Build",
     actions = {
-      { name = "build", run = "sqmake" },
-      { name = "run", run = "sqmake run" },
-      { name = "test", run = "sqmake test" },
-      { name = "install", run = "sqmake install" },
+      { name = "build", run = "sqmake", problems = true },
+      { name = "run", run = "sqmake run", problems = true },
+      { name = "test", run = "sqmake test", problems = true },
+      { name = "install", run = "sqmake install", problems = true },
       { name = "plan", run = "sqmake plan" },
+      {
+        name = "problems",
+        run = function()
+          if #vim.fn.getqflist() == 0 then
+            vim.notify("sqide: no problems from the last build", vim.log.levels.INFO)
+            return
+          end
+          vim.cmd("copen") -- a tab of its own; Enter (or a tap) opens one
+        end,
+      },
+      {
+        name = "next problem",
+        run = function()
+          pcall(vim.cmd, "cnext")
+        end,
+      },
+      {
+        name = "previous problem",
+        run = function()
+          pcall(vim.cmd, "cprevious")
+        end,
+      },
+    },
+  },
+  {
+    name = "Code",
+    actions = {
+      { name = "definition", run = function() vim.lsp.buf.definition() end },
+      { name = "references", run = function() vim.lsp.buf.references() end },
+      { name = "rename", run = function() vim.lsp.buf.rename() end },
+      { name = "hover", run = function() vim.lsp.buf.hover() end },
+      { name = "fixes", run = function() vim.lsp.buf.code_action() end },
     },
   },
   {
