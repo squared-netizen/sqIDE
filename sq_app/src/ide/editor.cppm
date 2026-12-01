@@ -97,6 +97,8 @@ public:
 
     /// names.json, read: what a bind and a tap may name.
     [[nodiscard]] const sq::gui::NameSchema& schema() const noexcept { return schema_; }
+    /// File `i` as JSON, as it was read.
+    [[nodiscard]] const sq::data::JsonValue& root(std::size_t i) const { return files_[i].root; }
     /// Every layout read, with its kind: what a tap may push or open.
     [[nodiscard]] const std::vector<sq::gui::LayoutTarget>& targets() const noexcept {
         return targets_;
@@ -146,12 +148,20 @@ public:
     [[nodiscard]] bool keyboard_on_focus() const noexcept override { return false; }
 
 private:
-    /// One of the properties: its key in the file, what it was, what it is now.
+    /// One of the properties: its key in the file, what it was, what it is
+    /// now. A cell's (pad, span, grow, fill, align) is read and written as
+    /// its own words: "8", "2", "x", "end start"; two to a row in the sheet.
     struct Field {
         std::string key;
         std::string value;
         std::string was;
+        bool cell = false;
     };
+    /// The selected node's object in its file, as read; nullptr: none.
+    [[nodiscard]] const sq::data::JsonValue* node_json(std::string_view path) const;
+    /// The edits a changed cell field makes, or why it cannot.
+    [[nodiscard]] std::expected<std::vector<std::vector<std::string>>, std::string> cell_edits(
+        const Field& f) const;
     /// The properties sheet, over the preview: the selected widget's fields.
     void open_properties();
     void close_properties();
