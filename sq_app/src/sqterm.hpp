@@ -57,6 +57,11 @@ inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> new_se
 /// NAME", `cd PATH && exec nvim`).
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> open_session{
     "term.open_session"};
+/// Name the session at this place: "PLACE\tNAME" (a long press on it in
+/// the drawer); listed as NAME from then on, whatever its program calls
+/// itself. An empty NAME gives it its program's again.
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> rename_session{
+    "term.rename_session"};
 /// Show the session at this place in the list (term.sessions), from 0.
 inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::do_> session{"term.session"};
 /// Close the session at this place: its program hung up if it still runs.
@@ -167,9 +172,11 @@ public:
 
     /// The names it takes, as a part of a composite model (sq::messaging::Composite).
     static constexpr std::array takes{
-        addresses::input.name(),   addresses::size.name(),          addresses::copy.name(),
-        addresses::scroll.name(),  addresses::theme.name(),         addresses::new_session.name(),
-        addresses::session.name(), addresses::close_session.name(), addresses::open_session.name()};
+        addresses::input.name(),        addresses::size.name(),
+        addresses::copy.name(),         addresses::scroll.name(),
+        addresses::theme.name(),        addresses::new_session.name(),
+        addresses::session.name(),      addresses::close_session.name(),
+        addresses::open_session.name(), addresses::rename_session.name()};
 
     void start(sq::messaging::Telegraph& t);
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
@@ -186,6 +193,7 @@ private:
         sq::term::ScreenPublisher publisher;
         std::string label;  ///< what it runs: "zsh", or its command; a named one's own
         std::string name;   ///< the app's name for it (term.open_session); most have none
+        std::string given;  ///< the person's name for it (term.rename_session); first in the list
         /// Its program has ended (or never started): what is typed is dropped.
         bool completed = false;
     };
@@ -474,6 +482,20 @@ private:
     void paint_actions(sq::gui::Painter& painter, float x0, float y0) const;
     /// A touch the right drawer takes (open, or swiped in now): true when it did.
     bool actions_pointer(const sq::gui::PointerEvent& event) noexcept;
+    /// A session's menu (a long press on it in the drawer): Rename, Ctrl-C,
+    /// Ctrl-D, Close, Cancel; renaming, a field for its name.
+    [[nodiscard]] sq::gui::Rectangle menu_pane() const noexcept;
+    [[nodiscard]] sq::gui::Rectangle menu_button(std::size_t i) const noexcept;
+    [[nodiscard]] std::size_t menu_count() const noexcept;
+    void paint_menu(sq::gui::Painter& painter, float x0, float y0) const;
+    bool menu_pointer(const sq::gui::PointerEvent& event) noexcept;
+    void menu_tap(std::size_t button) noexcept;
+    void close_menu() noexcept;
+    std::optional<std::size_t> menu_;       ///< the session the menu is for
+    std::optional<std::size_t> menu_held_;  ///< its button held down
+    bool renaming_ = false;
+    std::string rename_text_;
+    double drawer_hold_ = 0.0;  ///< how long a session row in the drawer has been held
     bool actions_open_ = false;
     bool right_edge_press_ = false;           ///< down by the right edge: may swipe it in
     bool actions_press_ = false;              ///< down while it is open
