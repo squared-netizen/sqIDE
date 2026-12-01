@@ -606,6 +606,19 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     painter.draw_text("pointer", stage_x + pad_->x() + 6.0F, stage_y + pad_->y() + 4.0F,
                       colour::dim);
 
+    if (dragged_) {
+        // What is dragged, under the finger: above it, so the finger hides none.
+        const sq::gui::Rectangle chip = palette_button(*dragged_);
+        const sq::gui::Rectangle at{drag_x_ - (chip.width * 0.5F),
+                                    drag_y_ - chip.height - (margin * 2.0F), chip.width,
+                                    chip.height};
+        painter.fill_rectangle({stage_x + at.x, stage_y + at.y, at.width, at.height},
+                               colour::magenta);
+        const std::string label(kinds[*dragged_].first);
+        const sq::gui::Size size = painter.measure_text(label);
+        painter.draw_text(label, stage_x + at.x + ((at.width - size.width) * 0.5F),
+                          stage_y + at.y + ((at.height - size.height) * 0.5F), colour::text);
+    }
     paint_tree_sheet(painter, stage_x, stage_y);
     paint_sheet(painter, stage_x, stage_y);
     drawers_.paint(painter, stage_x, stage_y, width(), height());
@@ -1054,13 +1067,13 @@ bool EditorView::tree_pointer(const sq::gui::PointerEvent& event) {
     return true;
 }
 
-void EditorView::insert(const Kind& kind) {
+void EditorView::insert(const Kind& kind, std::string_view after) {
     if (!layout_) {
         return;
     }
     const Layout::Nodes nodes = layout_->nodes();
-    // After the one selected, in its list; with none, at the end of the last row.
-    if (const auto at = split_index(path_)) {
+    // After that one, in its list; with none, at the end of the last row.
+    if (const auto at = split_index(after)) {
         const std::string to = indexed(at->first, at->second + 1);
         request({"insert", to, std::string(kind.json)}, to);
         return;
@@ -1298,6 +1311,13 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
         if (event.action == PointerAction::move) {
             if (button_at(event.x, event.y) != held) {
                 button_held_.reset();
+                // Off a palette entry, down toward the preview: a drag.
+                if (held < tool_base && event.y > palette_y_ + button_height) {
+                    dragged_ = held;
+                    drag_finger_ = event.pointer_id;
+                    drag_x_ = event.x;
+                    drag_y_ = event.y;
+                }
             }
             return true;
         }
@@ -1306,8 +1326,27 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
             if (held >= tool_base) {
                 use(static_cast<Tool>(held - tool_base));
             } else {
-                insert({kinds[held].first, kinds[held].second});
+                insert({kinds[held].first, kinds[held].second}, path_);
             }
+        }
+        return true;
+    }
+    // A palette entry dragged: under the finger until it lifts, then put in
+    // after what it was dropped on (at the end, dropped on nothing).
+    if (dragged_ && drag_finger_ == event.pointer_id) {
+        drag_x_ = event.x;
+        drag_y_ = event.y;
+        if (event.action == PointerAction::move) {
+            return true;
+        }
+        const std::size_t kind = *dragged_;
+        dragged_.reset();
+        const sq::gui::Rectangle preview{view_->x(), view_->y(), view_->width(), view_->height()};
+        if (event.action == PointerAction::up && layout_ && inside(preview, event.x, event.y)) {
+            const std::size_t node = view_->node_at(event.x - view_->x(), event.y - view_->y());
+            const std::string after =
+                node == sq::gui::LayoutView::none ? std::string() : path_of(*layout_, node);
+            insert({kinds[kind].first, kinds[kind].second}, after);
         }
         return true;
     }

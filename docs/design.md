@@ -271,7 +271,8 @@ again.
 
 **Editing, first round** (2026-12-01): the palette (Label, Button, Check,
 Field, Slider, Line, Table) puts a widget in after the selected one, or at
-the end of the last row; the tools are Delete, < and > (along its list), Up
+the end of the last row; or dragged down into the preview, after the one
+it is dropped on (the end of the last row, dropped on nothing); the tools are Delete, < and > (along its list), Up
 and Down (to the row above, at its end, or below, at its start), Grow, Fill
 and Undo. Each is one sqgui command (`insert`, `move`, `remove`, `set`,
 `unset`, `undo`), run by the model's Editor part (`ed.edit`, its answer

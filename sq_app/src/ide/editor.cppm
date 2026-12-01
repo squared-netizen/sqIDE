@@ -176,7 +176,9 @@ private:
     /// Ask the model for one edit of the open file: sqgui's arguments after
     /// the layout's name; `then` is the path to select once it is read again.
     void request(std::vector<std::string> args, std::string then);
-    void insert(const Kind& kind);
+    /// Put a widget in after the node at `after` (a path), in its list; with
+    /// none, at the end of the last row.
+    void insert(const Kind& kind, std::string_view after);
     void use(Tool tool);
     /// The answer to the last edit, read: the file again, the selection.
     void edited(std::string_view json);
@@ -207,6 +209,11 @@ private:
     float tools_y_ = 0.0F;    ///< the tools' row
     /// A palette entry (0..) or a tool (100 + i) held down, by its finger.
     std::optional<std::pair<std::int64_t, std::size_t>> button_held_;
+    /// A palette entry dragged into the preview: which, by which finger, where.
+    std::optional<std::size_t> dragged_;
+    std::int64_t drag_finger_ = 0;
+    float drag_x_ = 0.0F;
+    float drag_y_ = 0.0F;
     std::string message_;  ///< what the last edit did, or why it was not saved
     bool message_bad_ = false;
     std::string reselect_;  ///< the path to select when the file is shown again
