@@ -1107,6 +1107,17 @@ void EditorView::open_properties() {
         case NodeType::image:
             add("text", layout_->text(n.text));
             break;
+        case NodeType::choice: {
+            // Its items, one a line in the layout: here "Off, On".
+            std::string items(layout_->text(n.text));
+            for (std::size_t at = items.find('\n'); at != std::string::npos; at = items.find('\n', at)) {
+                items.replace(at, 1, ", ");
+            }
+            add("items", items);
+            add("bind", layout_->text(n.bind_text));
+            add("style", layout_->text(n.style));
+            break;
+        }
         case NodeType::custom:
             add("name", layout_->text(n.text));
             break;
@@ -1166,6 +1177,32 @@ void EditorView::save_properties() {
             continue;
         }
         const std::string at = sheet_path_ + "." + f.key;
+        if (f.key == "items") {
+            // "Off, On": a list of words, each trimmed; none empty.
+            std::string list = "[";
+            std::size_t count = 0;
+            for (std::string_view rest = f.value; !rest.empty();) {
+                const std::size_t comma = std::min(rest.find(','), rest.size());
+                std::string_view item = rest.substr(0, comma);
+                while (!item.empty() && item.front() == ' ') {
+                    item.remove_prefix(1);
+                }
+                while (!item.empty() && item.back() == ' ') {
+                    item.remove_suffix(1);
+                }
+                if (!item.empty()) {
+                    list += (count++ == 0 ? "" : ", ") + json_string(std::string(item));
+                }
+                rest.remove_prefix(std::min(comma + 1, rest.size()));
+            }
+            if (count == 0) {
+                message_ = "items: one or more, a comma between (Off, On)";
+                message_bad_ = true;
+                return;  // the sheet stays open, to be put right
+            }
+            edits.push_back({"set", at, list + "]"});
+            continue;
+        }
         if (f.value.empty()) {
             edits.push_back({"unset", at});
         } else {
