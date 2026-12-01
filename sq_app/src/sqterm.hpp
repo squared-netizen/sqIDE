@@ -62,6 +62,10 @@ inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> open_s
 /// itself. An empty NAME gives it its program's again.
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> rename_session{
     "term.rename_session"};
+/// The folder new sessions start in (a login shell, or a command): an app's
+/// open project (sqIDE's workspace). Empty, or one that is not there: $HOME.
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> start_in{
+    "term.start_in"};
 /// Show the session at this place in the list (term.sessions), from 0.
 inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::do_> session{"term.session"};
 /// Close the session at this place: its program hung up if it still runs.
@@ -176,7 +180,8 @@ public:
         addresses::copy.name(),         addresses::scroll.name(),
         addresses::theme.name(),        addresses::new_session.name(),
         addresses::session.name(),      addresses::close_session.name(),
-        addresses::open_session.name(), addresses::rename_session.name()};
+        addresses::open_session.name(), addresses::rename_session.name(),
+        addresses::start_in.name()};
 
     void start(sq::messaging::Telegraph& t);
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
@@ -219,6 +224,7 @@ private:
     std::array<std::string_view, 12> environment_{};
     std::size_t environment_count_ = 0;
     std::string program_;  ///< the prefix's zsh, or Android's sh without it
+    std::string start_in_;  ///< where new sessions start (term.start_in); empty: home
     bool have_zsh_ = false;
     std::uint16_t columns_ = 80;  ///< the grid every session has (term.size)
     std::uint16_t rows_ = 24;

@@ -24,7 +24,9 @@
 --- run the same thing.
 ---
 --- Side panels (keep_beside: a file tree, an outline) stay beside the window
---- they serve: a file tree opens its files in the window next to it.
+--- they serve. A file opened from the file tree (Enter, o, a double tap)
+--- goes to a tab of its own, or to the tab it is in already, never in place
+--- of the file beside the tree (option tree_tabs).
 ---
 --- A build (an action with `problems = true`) fills the quickfix list with
 --- what the compiler reported, when it ends: Build/problems lists them, a
@@ -44,6 +46,8 @@ M.options = {
   -- their own (a file tree opens its files in the window next to it): by
   -- filetype, or by the start of the buffer's name.
   keep_beside = { "NvimTree", "neo-tree", "undotree", "aerial", "Outline" },
+  -- A file opened from nvim-tree goes to a tab of its own.
+  tree_tabs = true,
 }
 
 local function user_actions_path()
@@ -258,6 +262,32 @@ local function to_own_tab()
   end
 end
 
+--- nvim-tree's node under the cursor, opened sqide's way: a file in a tab of
+--- its own (or the one it is in: tab drop), a folder opened or closed.
+function M.tree_open()
+  local ok, api = pcall(require, "nvim-tree.api")
+  if not ok then
+    return
+  end
+  local node = api.tree.get_node_under_cursor()
+  if not node then
+    return
+  end
+  local path = node.link_to or node.absolute_path
+  if node.type ~= "directory" and path and vim.fn.isdirectory(path) == 0 then
+    vim.cmd("tab drop " .. vim.fn.fnameescape(node.absolute_path))
+  else
+    api.node.open.edit()
+  end
+end
+
+--- Over nvim-tree's own keys in its buffer (after its on_attach has set them).
+local function tree_keys(buffer)
+  for _, key in ipairs({ "<CR>", "o", "<2-LeftMouse>" }) do
+    vim.keymap.set("n", key, M.tree_open, { buffer = buffer, nowait = true, desc = "sqide: open in a tab" })
+  end
+end
+
 function M.setup(options)
   M.options = vim.tbl_extend("force", M.options, options or {})
   if M.options.tabline then
@@ -277,6 +307,19 @@ function M.setup(options)
       group = group,
       callback = function()
         vim.schedule(to_own_tab)
+      end,
+    })
+  end
+  if M.options.tree_tabs then
+    vim.api.nvim_create_autocmd("FileType", {
+      group = vim.api.nvim_create_augroup("sqide_tree", { clear = true }),
+      pattern = "NvimTree",
+      callback = function(event)
+        vim.schedule(function()
+          if vim.api.nvim_buf_is_valid(event.buf) then
+            tree_keys(event.buf)
+          end
+        end)
       end,
     })
   end
