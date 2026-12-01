@@ -9,6 +9,7 @@ make
 mbedtls
 curl
 zlib
+lua
 git
 llvm
 sysroot

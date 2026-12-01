@@ -76,6 +76,9 @@ sqgui/            sqgui 0.2.1 (MIT): sqgui-gen, the layout compiler an app's
                   sqgen), and sqgui, the editor's viewer (sqgui view: the
                   layouts in the terminal); built with sqmake (0.10.0, built first for the
                   build machine) against the squared sqterm carries
+lua/              Lua 5.4.9 (MIT), git source (Lua's mirror): bin/lua, for
+                  scripts (sqterm's own become Lua, not zsh or bash), and
+                  liblua5.4.a with its headers to embed it; in the APK
 nvim-sq/          sqterm's neovim plugin manager (MIT, sqterm's own): neovim's
                   plugins are packages too (pkg install nvim-tree), each in
                   share/nvim/site/pack/sq/opt/NAME with its sq-plugin.lua;
