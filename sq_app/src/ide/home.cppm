@@ -4,8 +4,9 @@
 // This file is sqIDE's own (sqterm has none of it).
 //
 //   The buttons: sqmake's verbs for this build file (Build always; Run,
-//   Test, Install as it says) and its actions, from ws.home, after GUI
-//   editor when the workspace has layouts (sq_app/layouts/). A tap runs
+//   Test, Install as it says) and its actions, from ws.home, after Code
+//   (the workspace's own nvim, in a session of its own) and GUI editor
+//   (when the workspace has layouts, sq_app/layouts/). A tap runs
 //   `sqmake VERB` in the workspace through the Runner, which does not hold
 //   the model up; its output fills the panel below as it comes, and stays
 //   at its end unless it is dragged back.
@@ -43,9 +44,15 @@ public:
 
 private:
     struct Button {
+        /// What a tap does: runs argv (through the Runner), or shows a screen.
+        enum class Does : std::uint8_t { run, code, editor };
         std::string label;
-        std::vector<std::string> argv;  ///< what it runs; none: it opens the GUI editor
+        std::vector<std::string> argv;  ///< what it runs
+        Does does = Does::run;
     };
+
+    /// The workspace's own nvim session (term.open_session), shown.
+    void open_code();
 
     void read_home(std::string_view json);
     void read_output(std::string_view json);
