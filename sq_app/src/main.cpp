@@ -85,7 +85,11 @@ void squared_main(sq::App& app) {
 
     // Settings (squared's screen, sqterm's settings.cpp): in every drawer's screens.
     sqterm::start_settings(app.stage, "dev.squared.sqide");
-    sqterm::set_drawer({.title = std::string(sqterm::app_name), .buttons = sqide::screens()});
+    // The right drawer of a Code session (Home's Code: "code:PATH"): nvim-sqide's actions.
+    sqterm::set_drawer({.title = std::string(sqterm::app_name),
+                        .buttons = sqide::screens(),
+                        .actions_for = "code:",
+                        .actions = sqide::code_actions()});
     // By their names: so Android can keep them.
     app.stage.add<sqide::WorkspacesScreen>();
     app.stage.add<sqide::HomeScreen>();

@@ -303,7 +303,7 @@ void TerminalView::act(double delta_seconds) {
             sequence_ = shot->sequence;
         }
     }
-    // The sessions: "SHOWN\n", then "ENDED\tLABEL\n" each.
+    // The sessions: "SHOWN\n", then "ENDED\tNAME\tLABEL\n" each.
     if (const auto list = stage_.telegraph().snapshot(addresses::sessions);
         list && list->sequence != sessions_sequence_) {
         sessions_sequence_ = list->sequence;
@@ -331,8 +331,12 @@ void TerminalView::act(double delta_seconds) {
                     }
                 }
             } else if (line.size() >= 2) {
+                const std::string_view rest = line.substr(2);
+                const std::size_t tab = std::min(rest.find('\t'), rest.size());
                 sessions_.push_back(
-                    {.label = std::string(line.substr(2)), .ended = line[0] == '1'});
+                    {.label = std::string(rest.substr(std::min(tab + 1, rest.size()))),
+                     .name = std::string(rest.substr(0, tab)),
+                     .ended = line[0] == '1'});
             }
         }
     }
@@ -531,6 +535,7 @@ void TerminalView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*
     // 4. The handles and the bar, over everything; the drawer over those.
     paint_selection(painter, x0, y0);
     paint_drawer(painter, x0, y0);
+    paint_actions(painter, x0, y0);
 }
 
 sq::gui::Rectangle TerminalView::drawer() const noexcept {
@@ -690,6 +695,144 @@ bool TerminalView::drawer_pointer(const sq::gui::PointerEvent& event) noexcept {
     return false;
 }
 
+// ---- the right drawer: an app's session's actions ----------------------------
+
+bool TerminalView::has_actions() const noexcept {
+    const Drawer& d = the_drawer();
+    if (d.actions_for.empty() || d.actions.empty() || shown_session_ >= sessions_.size()) {
+        return false;
+    }
+    return sessions_[shown_session_].name.starts_with(d.actions_for);
+}
+
+sq::gui::Rectangle TerminalView::actions_pane() const noexcept {
+    const float w = std::min(width() * 0.75F, drawer_width_units);
+    return {width() - w, 0.0F, w, height()};
+}
+
+sq::gui::Rectangle TerminalView::action_button(std::size_t i) const noexcept {
+    const sq::gui::Rectangle pane = actions_pane();
+    const float step = button_height_units + drawer_margin_units;
+    return {pane.x + drawer_margin_units,
+            (drawer_margin_units * 4.0F) + (static_cast<float>(i) * step),
+            pane.width - (drawer_margin_units * 2.0F), button_height_units};
+}
+
+std::optional<std::size_t> TerminalView::action_at(float x, float y) const noexcept {
+    for (std::size_t i = 0; i < the_drawer().actions.size(); ++i) {
+        if (inside(action_button(i), x, y)) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+void TerminalView::paint_actions(sq::gui::Painter& painter, float x0, float y0) const {
+    if (!actions_open_) {
+        return;
+    }
+    painter.fill_rectangle({x0, y0, width(), height()}, drawer_shade_color);
+    const sq::gui::Rectangle pane = actions_pane();
+    painter.fill_rectangle({x0 + pane.x, y0 + pane.y, pane.width, pane.height}, bar_color);
+    const std::string_view title = shown_session_ < sessions_.size()
+                                       ? std::string_view(sessions_[shown_session_].label)
+                                       : std::string_view("Actions");
+    painter.draw_text(title, x0 + pane.x + drawer_margin_units, y0 + drawer_margin_units,
+                      bar_text_color);
+    const auto& actions = the_drawer().actions;
+    for (std::size_t i = 0; i < actions.size(); ++i) {
+        const sq::gui::Rectangle button = action_button(i);
+        if (button.y + button.height > height() - drawer_margin_units) {
+            break;  // no room for more
+        }
+        const sq::gui::Rectangle at{x0 + button.x, y0 + button.y, button.width, button.height};
+        painter.fill_rectangle(at, action_held_ == i ? bar_pressed_color : drawer_button_color);
+        const sq::gui::Size size = painter.measure_text(actions[i].label);
+        painter.draw_text(actions[i].label, at.x + ((at.width - size.width) * 0.5F),
+                          at.y + ((at.height - size.height) * 0.5F), bar_text_color);
+    }
+}
+
+bool TerminalView::actions_pointer(const sq::gui::PointerEvent& event) noexcept {
+    using sq::gui::PointerAction;
+    if (actions_open_) {
+        switch (event.action) {
+            case PointerAction::down:
+                actions_press_ = true;
+                drawer_x_ = event.x;
+                drawer_y_ = event.y;
+                action_held_ = action_at(event.x, event.y);
+                break;
+            case PointerAction::move:
+                if (actions_press_ && event.x - drawer_x_ > drawer_swipe_units) {
+                    actions_open_ = false;  // swiped back out, to the right
+                    actions_press_ = false;
+                    action_held_.reset();
+                } else if (action_held_ && action_at(event.x, event.y) != action_held_) {
+                    action_held_.reset();
+                }
+                break;
+            case PointerAction::up:
+            case PointerAction::cancel:
+                if (actions_press_ && event.action == PointerAction::up) {
+                    if (action_held_ && action_at(event.x, event.y) == action_held_) {
+                        const auto& actions = the_drawer().actions;
+                        actions_open_ = false;
+                        if (*action_held_ < actions.size()) {
+                            send(actions[*action_held_].input);
+                        }
+                    } else if (!inside(actions_pane(), event.x, event.y)) {
+                        actions_open_ = false;  // a tap beside it puts it away
+                    }
+                }
+                actions_press_ = false;
+                action_held_.reset();
+                break;
+        }
+        return true;
+    }
+    if (drawer_open_ || !has_actions()) {
+        right_edge_press_ = false;
+        return false;
+    }
+    switch (event.action) {
+        case PointerAction::down:
+            right_edge_press_ = event.x > width() - drawer_edge_units && !selecting_ && !bar_shown_;
+            drawer_x_ = event.x;
+            drawer_y_ = event.y;
+            return false;
+        case PointerAction::move: {
+            if (!right_edge_press_) {
+                return false;
+            }
+            const float dx = drawer_x_ - event.x;
+            const float dy = event.y - drawer_y_;
+            if (dx > drawer_swipe_units && std::abs(dy) < dx) {
+                actions_open_ = true;  // swiped in: the rest of this touch is the drawer's
+                right_edge_press_ = false;
+                edge_press_ = false;
+                pressing_ = false;
+                dragging_ = false;
+                moved_ = true;
+                if (program_touch_) {
+                    program_.stop();
+                    program_touch_ = false;
+                }
+                return true;
+            }
+            if (std::abs(dy) > drawer_swipe_units || dx < -slop_units) {
+                right_edge_press_ = false;
+            }
+            return false;
+        }
+        case PointerAction::up:
+        case PointerAction::cancel:
+            right_edge_press_ = false;
+            return false;
+    }
+    return false;
+}
+
 void TerminalView::paint_selection(sq::gui::Painter& painter, float x0, float y0) const {
     if (selecting_) {
         const auto [first, last] = ends();
@@ -727,7 +870,7 @@ void TerminalView::paint_selection(sq::gui::Painter& painter, float x0, float y0
 
 bool TerminalView::pointer_event(const sq::gui::PointerEvent& event) {
     using sq::gui::PointerAction;
-    if (drawer_pointer(event)) {
+    if (actions_pointer(event) || drawer_pointer(event)) {
         return true;
     }
     // A full-screen program's touch is the program pane's, from the press to
