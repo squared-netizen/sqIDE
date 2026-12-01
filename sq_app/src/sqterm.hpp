@@ -50,6 +50,13 @@ inline constexpr sq::messaging::Key<bool, sq::messaging::state> completed{"term.
 /// shell to run (`cd DIR && exec nvim`), the session ending with it.
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> new_session{
     "term.new_session"};
+/// A session of the app's, by name, shown: JSON {"name", "label", "command"}.
+/// One by that name still running is shown as it is; one that ended runs
+/// the command again in its place; otherwise a new one runs it. Listed as
+/// `label`, not its program's title (sqIDE's Code: "code:PATH", "Code ·
+/// NAME", `cd PATH && exec nvim`).
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> open_session{
+    "term.open_session"};
 /// Show the session at this place in the list (term.sessions), from 0.
 inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::do_> session{"term.session"};
 /// Close the session at this place: its program hung up if it still runs.
@@ -146,10 +153,10 @@ public:
     Shell& operator=(Shell&&) = delete;
 
     /// The names it takes, as a part of a composite model (sq::messaging::Composite).
-    static constexpr std::array takes{addresses::input.name(),   addresses::size.name(),
-                                      addresses::copy.name(),    addresses::scroll.name(),
-                                      addresses::theme.name(),   addresses::new_session.name(),
-                                      addresses::session.name(), addresses::close_session.name()};
+    static constexpr std::array takes{
+        addresses::input.name(),   addresses::size.name(),          addresses::copy.name(),
+        addresses::scroll.name(),  addresses::theme.name(),         addresses::new_session.name(),
+        addresses::session.name(), addresses::close_session.name(), addresses::open_session.name()};
 
     void start(sq::messaging::Telegraph& t);
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
@@ -164,7 +171,8 @@ private:
         sq::term::Terminal terminal;
         sq::term::Pty pty;
         sq::term::ScreenPublisher publisher;
-        std::string label;  ///< what it runs: "zsh", or its command
+        std::string label;  ///< what it runs: "zsh", or its command; a named one's own
+        std::string name;   ///< the app's name for it (term.open_session); most have none
         /// Its program has ended (or never started): what is typed is dropped.
         bool completed = false;
     };
@@ -176,6 +184,7 @@ private:
     void ended(sq::messaging::Telegraph& t, Session& session);
     void show(sq::messaging::Telegraph& t, std::size_t which);
     void close(sq::messaging::Telegraph& t, std::size_t which);
+    void open(sq::messaging::Telegraph& t, std::string_view request);
     void copy(sq::messaging::Telegraph& t, std::span<const std::byte> asked);
     void publish(sq::messaging::Telegraph& t);
     void publish_list(sq::messaging::Telegraph& t);
