@@ -6,7 +6,7 @@
 #
 #   share/nvim/site/pack/sq/opt/nvim-sqide/
 
-version=0.1.1
+version=0.1.2
 license="MIT"
 file=
 top=

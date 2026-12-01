@@ -202,6 +202,137 @@ function M.clangd()
   return true
 end
 
+-- ---- describe: what clangd knows of a model's address, for sqIDE's GUI editor
+
+--- The buffer of `file`, loaded, its filetype set (so clangd attaches), and
+--- clangd attached to it within `wait` ms; nil and why when not.
+local function clangd_buffer(file, wait)
+  local buffer = vim.fn.bufadd(file)
+  vim.fn.bufload(buffer)
+  if vim.bo[buffer].filetype == "" then
+    vim.api.nvim_buf_call(buffer, function()
+      vim.cmd("filetype detect")
+    end)
+  end
+  local function client()
+    local get = vim.lsp.get_clients or vim.lsp.get_active_clients
+    return get({ bufnr = buffer, name = "clangd" })[1]
+  end
+  if not vim.wait(wait, function()
+    return client() ~= nil
+  end, 50) then
+    return nil, "clangd is not running here (llvm-tools' clangd, and a build for compile_commands.json)"
+  end
+  return buffer, client()
+end
+
+--- One request to clangd, its first answer's result (or nil).
+local function ask(buffer, method, params, wait)
+  local answers = vim.lsp.buf_request_sync(buffer, method, params, wait)
+  for _, answer in pairs(answers or {}) do
+    if answer.result then
+      return answer.result
+    end
+  end
+end
+
+local function hover_text(result)
+  if not result or not result.contents then
+    return nil
+  end
+  local c = result.contents
+  return type(c) == "string" and c or c.value or (c[1] and (c[1].value or c[1])) or nil
+end
+
+--- The size clangd's hover says ("Size: 24 bytes"), or nil.
+local function size_of(text)
+  return text and tonumber(text:match("[Ss]ize:%s*(%d+)%s*byte")) or nil
+end
+
+--- What clangd knows of an address, as a table:
+---   file, line       where the C++ names it
+---   hover            clangd's hover there (the Key and its type)
+---   element          for a list: { name, size, fields = { {name, type}, ... } }
+--- `request`: { file = "sq_app/src/model.cpp", line = 12, address = "settings.sound",
+---              element = "item" (a list's, or nil) }, file relative to the workspace.
+function M.describe(request)
+  local wait = 4000
+  local file = request.file
+  local buffer, client = clangd_buffer(file, wait)
+  if not buffer then
+    return { error = client }
+  end
+  local out = { file = file, line = request.line }
+  -- The Key on that line: hover its name (the word before the address's
+  -- quote), which says its type: Key<bool, state | set>.
+  local text = vim.api.nvim_buf_get_lines(buffer, request.line - 1, request.line, false)[1] or ""
+  local quote = text:find('"' .. request.address .. '"', 1, true) or 1
+  local before = text:sub(1, quote - 1)
+  local name_end = before:match(".*()[%w_]+%s*[{(]%s*$")
+  local column = name_end and (name_end - 1) or math.max(0, quote - 2)
+  local params = {
+    textDocument = vim.lsp.util.make_text_document_params(buffer),
+    position = { line = request.line - 1, character = column },
+  }
+  out.hover = hover_text(ask(buffer, "textDocument/hover", params, wait))
+  -- A list's element: its type (item -> Item, item_t), fields and size.
+  if request.element and request.element ~= "" then
+    local wanted = request.element:gsub("^%l", string.upper):gsub("_(%l)", string.upper)
+    local symbols = ask(buffer, "workspace/symbol", { query = wanted }, wait) or {}
+    for _, symbol in ipairs(symbols) do
+      local kind = symbol.kind -- 5 class, 23 struct
+      if (kind == 5 or kind == 23) and (symbol.name == wanted or symbol.name:lower() == request.element) then
+        local uri = symbol.location.uri
+        local found_buffer = vim.uri_to_bufnr(uri)
+        vim.fn.bufload(found_buffer)
+        if vim.bo[found_buffer].filetype == "" then
+          vim.api.nvim_buf_call(found_buffer, function() vim.cmd("filetype detect") end)
+        end
+        vim.wait(wait, function()
+          local get = vim.lsp.get_clients or vim.lsp.get_active_clients
+          return get({ bufnr = found_buffer, name = "clangd" })[1] ~= nil
+        end, 50)
+        local element = { name = symbol.name, file = vim.uri_to_fname(uri),
+          line = symbol.location.range.start.line + 1, fields = {} }
+        local h = hover_text(ask(found_buffer, "textDocument/hover", {
+          textDocument = { uri = uri }, position = symbol.location.range.start }, wait))
+        element.size = size_of(h)
+        local outline = ask(found_buffer, "textDocument/documentSymbol", { textDocument = { uri = uri } }, wait) or {}
+        local function walk(list)
+          for _, s in ipairs(list) do
+            if s.name == symbol.name and s.children then
+              for _, child in ipairs(s.children) do
+                if child.kind == 8 then -- a field
+                  table.insert(element.fields, { name = child.name, type = child.detail or "" })
+                end
+              end
+              return true
+            end
+            if s.children and walk(s.children) then
+              return true
+            end
+          end
+        end
+        walk(outline)
+        out.element = element
+        break
+      end
+    end
+  end
+  return out
+end
+
+--- describe, its request and answer as JSON: what sqIDE calls through the
+--- socket (nvim --server SOCK --remote-expr 'luaeval(...)').
+function M.describe_json(request_json)
+  local ok, request = pcall(vim.json.decode, request_json)
+  if not ok or type(request) ~= "table" or not request.file or not request.line then
+    return vim.json.encode({ error = "describe: {file, line, address, element?}" })
+  end
+  local done, out = pcall(M.describe, request)
+  return vim.json.encode(done and out or { error = tostring(out) })
+end
+
 --- :SqActions: a group, then one of its actions.
 function M.pick()
   local groups = M.actions()
