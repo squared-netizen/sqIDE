@@ -137,12 +137,16 @@ nvim in a session of its own (sqterm's `term.open_session`, named
 `code:PATH`): shown again on the next tap while it runs, run again if it was
 quit, listed in the left drawer as "Code · NAME". Touches scroll the file,
 not the shell (sqterm's ProgramPane). Its right drawer (swiped in from the
-right edge) has the actions: Build, Run, Test, Save all, File tree, Git
-status, All actions; each types nvim-sqide's `:SqAction Group/name`, so a
+right edge) has the actions: Build, Run, Test, Problems, Next problem, Go
+to definition, Save all, File tree, Git status, All actions; each types nvim-sqide's `:SqAction Group/name`, so a
 button and the command are one thing. nvim-sqide (`pkg install
 nvim-sqide`, a plugin package nvim-sq loads; the plugin this design called
 `sqide.nvim`) makes every window a tab and holds the actions, sqide's and
-`~/.config/sqide/actions.lua`'s (the design's `actions.lua`).
+`~/.config/sqide/actions.lua`'s (the design's `actions.lua`). A build's problems
+(clang's and lld's) fill nvim's quickfix list as it ends: Problems lists
+them, a tap opens one at its line. clangd (llvm-tools') reads the
+compile_commands.json every sqmake build writes, so it needs no `square
+intel` yet: Code/definition, references, rename, hover, fixes.
 
 **What nvim knows of the workspace, from square:**
 
