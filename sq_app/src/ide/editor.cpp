@@ -34,17 +34,8 @@ constexpr float pad_most = 150.0F;
 constexpr float button_height = 40.0F;
 constexpr float gap = 6.0F;
 
-/// What the palette puts in: a widget each, as its JSON.
-constexpr std::array<std::pair<std::string_view, std::string_view>, 8> kinds{{
-    {"Label", R"({"type": "label", "text": "Label"})"},
-    {"Button", R"({"type": "button", "text": "Button"})"},
-    {"Check", R"({"type": "check_box", "text": "Check"})"},
-    {"Field", R"({"type": "text_field"})"},
-    {"Slider", R"({"type": "slider"})"},
-    {"Line", R"({"type": "separator"})"},
-    {"Table", R"({"type": "table", "rows": [[{"type": "label", "text": "Cell"}]]})"},
-    {"Space", R"({"type": "space"})"},
-}};
+/// A palette entry's width: its icon over its words, the same for each.
+constexpr float palette_width = 76.0F;
 
 /// An alignment as a layout file says it.
 std::string_view align_name(sq::gui::Alignment a) {
@@ -696,6 +687,12 @@ EditorView::~EditorView() = default;
 
 void EditorView::read_again() {
     book_.read(workspace_);
+    palette_ = read_palette(workspace_);
+    palette_icons_.clear();
+    for (const PaletteEntry& e : palette_.entries) {
+        palette_icons_.push_back(e.icon.empty() ? nullptr : icon_for(&stage_, e.icon));
+    }
+    palette_scroll_ = std::clamp(palette_scroll_, 0.0F, palette_most_scroll());
     open(file_);
 }
 
@@ -901,9 +898,43 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
         painter.draw_text(fitted, stage_x + r.x + ((r.width - size.width) * 0.5F),
                           stage_y + r.y + ((r.height - size.height) * 0.5F), colour::text);
     };
-    for (std::size_t i = 0; i < kinds.size(); ++i) {
-        button(palette_button(i), kinds[i].first, button_held_ && button_held_->second == i);
+    // Scrolled along, inside the margins; hand-made ones outlined; the
+    // problems' entry, when there are some, at the end.
+    painter.push_clip({stage_x + margin, stage_y + palette_y_, width() - (margin * 2.0F), button_height});
+    for (std::size_t i = 0; i < palette_count(); ++i) {
+        const sq::gui::Rectangle r = palette_button(i);
+        if (r.x + r.width < 0.0F || r.x > width()) {
+            continue;
+        }
+        const bool held = button_held_ && button_held_->second == i;
+        if (i == palette_.entries.size()) {
+            button(r, std::format("! {}", palette_.problems.size()), held);
+            painter.stroke_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
+                                     colour::magenta, 2.0F);
+            continue;
+        }
+        const PaletteEntry& e = palette_.entries[i];
+        const sq::gui::DrawablePtr& icon = palette_icons_[i];
+        if (icon == nullptr) {
+            button(r, e.label, held);
+        } else {
+            painter.fill_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
+                                   held ? colour::pressed : colour::card);
+            constexpr float side = 18.0F;
+            icon->draw(painter, {stage_x + r.x + ((r.width - side) * 0.5F), stage_y + r.y + 2.0F,
+                                 side, side},
+                       colour::cyan);
+            const std::string fitted = fit(painter, e.label, r.width - 4.0F);
+            const sq::gui::Size size = painter.measure_text(fitted);
+            painter.draw_text(fitted, stage_x + r.x + ((r.width - size.width) * 0.5F),
+                              stage_y + r.y + r.height - size.height - 2.0F, colour::text);
+        }
+        if (e.hand_made) {
+            painter.stroke_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
+                                     colour::cyan, 1.0F);
+        }
     }
+    painter.pop_clip();
     for (std::size_t i = 0; i < tool_labels.size(); ++i) {
         button(tool_button(i), tool_labels[i],
                button_held_ && button_held_->second == tool_base + i);
@@ -969,7 +1000,7 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
                                     chip.height};
         painter.fill_rectangle({stage_x + at.x, stage_y + at.y, at.width, at.height},
                                colour::magenta);
-        const std::string label(kinds[*dragged_].first);
+        const std::string label(palette_.entries[*dragged_].label);
         const sq::gui::Size size = painter.measure_text(label);
         painter.draw_text(label, stage_x + at.x + ((at.width - size.width) * 0.5F),
                           stage_y + at.y + ((at.height - size.height) * 0.5F), colour::text);
@@ -987,10 +1018,23 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
 // ---- editing
 // --------------------------------------------------------------------------------------
 
+std::size_t EditorView::palette_count() const noexcept {
+    return palette_.entries.size() + (palette_.problems.empty() ? 0 : 1);
+}
+
+float EditorView::palette_most_scroll() const noexcept {
+    const float all = (static_cast<float>(palette_count()) * (palette_width + gap)) - gap;
+    return std::max(0.0F, all - (width() - (margin * 2.0F)));
+}
+
 sq::gui::Rectangle EditorView::palette_button(std::size_t i) const noexcept {
-    const float n = static_cast<float>(kinds.size());
-    const float w = (width() - (margin * 2.0F) - (gap * (n - 1.0F))) / n;
-    return {margin + (static_cast<float>(i) * (w + gap)), palette_y_, w, button_height};
+    // As wide as the row allows when they all fit; else a fixed width, scrolled.
+    const float n = static_cast<float>(std::max<std::size_t>(1, palette_count()));
+    const float room = width() - (margin * 2.0F);
+    const float fitted = (room - (gap * (n - 1.0F))) / n;
+    const float w = fitted >= palette_width ? fitted : palette_width;
+    return {margin + (static_cast<float>(i) * (w + gap)) - palette_scroll_, palette_y_, w,
+            button_height};
 }
 
 sq::gui::Rectangle EditorView::tool_button(std::size_t i) const noexcept {
@@ -2393,7 +2437,8 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
     }
     // The palette's and the tools' buttons: a tap, down and up on the same one.
     const auto button_at = [&](float x, float y) -> std::optional<std::size_t> {
-        for (std::size_t i = 0; i < kinds.size(); ++i) {
+        const bool in_row = x >= margin && x <= width() - margin;
+        for (std::size_t i = 0; in_row && i < palette_count(); ++i) {
             if (inside(palette_button(i), x, y)) {
                 return i;
             }
@@ -2410,8 +2455,15 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
         if (event.action == PointerAction::move) {
             if (button_at(event.x, event.y) != held) {
                 button_held_.reset();
-                // Off a palette entry, down toward the preview: a drag.
-                if (held < tool_base && event.y > palette_y_ + button_height) {
+                // Along the palette: it scrolls.
+                if (held < tool_base && event.y <= palette_y_ + button_height &&
+                    palette_most_scroll() > 0.0F) {
+                    palette_finger_ = event.pointer_id;
+                    palette_finger_x_ = event.x;
+                    return true;
+                }
+                // Off a palette entry, down toward the preview: a drag (not the problems').
+                if (held < palette_.entries.size() && event.y > palette_y_ + button_height) {
                     dragged_ = held;
                     drag_finger_ = event.pointer_id;
                     drag_x_ = event.x;
@@ -2424,9 +2476,27 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
         if (event.action == PointerAction::up && button_at(event.x, event.y) == held) {
             if (held >= tool_base) {
                 use(static_cast<Tool>(held - tool_base));
-            } else {
-                insert({kinds[held].first, kinds[held].second}, path_);
+            } else if (held < palette_.entries.size()) {
+                insert({palette_.entries[held].label, palette_.entries[held].json}, path_);
+            } else if (!palette_.problems.empty()) {
+                // The problems' entry: the first, and how many.
+                const PaletteProblem& p = palette_.problems.front();
+                message_ = p.where + ": " + p.what;
+                if (palette_.problems.size() > 1) {
+                    message_ += std::format(" (and {} more)", palette_.problems.size() - 1);
+                }
+                message_bad_ = true;
             }
+        }
+        return true;
+    }
+    // The palette scrolled along by a finger, until it lifts.
+    if (palette_finger_ && *palette_finger_ == event.pointer_id) {
+        palette_scroll_ = std::clamp(palette_scroll_ - (event.x - palette_finger_x_), 0.0F,
+                                     palette_most_scroll());
+        palette_finger_x_ = event.x;
+        if (event.action != PointerAction::move) {
+            palette_finger_.reset();
         }
         return true;
     }
@@ -2442,7 +2512,8 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
         dragged_.reset();
         const sq::gui::Rectangle preview{view_->x(), view_->y(), view_->width(), view_->height()};
         if (event.action == PointerAction::up && layout_ && inside(preview, event.x, event.y)) {
-            drop({kinds[kind].first, kinds[kind].second}, drop_at(event.x, event.y));
+            drop({palette_.entries[kind].label, palette_.entries[kind].json},
+                 drop_at(event.x, event.y));
         }
         return true;
     }
