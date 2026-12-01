@@ -59,8 +59,10 @@ std::unique_ptr<sq::gui::Widget> make_terminal(sq::Stage& stage) {
 
 namespace {
 
-/// sqIDE's model: the shell, what knows the workspaces, and what runs a build.
-using Model = sq::messaging::Composite<sqterm::Shell, sqide::Workspaces, sqide::Runner>;
+/// sqIDE's model: the shell, what knows the workspaces, what runs a build,
+/// and what edits a layout (sqgui).
+using Model =
+    sq::messaging::Composite<sqterm::Shell, sqide::Workspaces, sqide::Runner, sqide::Editor>;
 
 }  // namespace
 
@@ -80,7 +82,9 @@ void squared_main(sq::App& app) {
     sqterm::Places for_workspaces = places;
     for_workspaces.staged.clear();  // the Shell unpacks them; the cards need only where
     sqterm::Places for_runner = for_workspaces;
-    app.run<Model>(std::move(places), std::move(for_workspaces), std::move(for_runner));
+    sqterm::Places for_editor = for_workspaces;
+    app.run<Model>(std::move(places), std::move(for_workspaces), std::move(for_runner),
+                   std::move(for_editor));
     static_cast<void>(app.keep_running({.title = sqterm::app_name, .text = "1 session"}));
 
     // Settings (squared's screen, sqterm's settings.cpp): in every drawer's screens.
