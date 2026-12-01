@@ -135,8 +135,11 @@ void HomeView::read_home(std::string_view json) {
             }
         }
     }
+    if (!path_.empty()) {
+        buttons_.push_back({.label = "Code", .argv = {}, .does = Button::Does::code});
+    }
     if (has_layouts(path_)) {
-        buttons_.push_back({.label = "GUI editor", .argv = {}});
+        buttons_.push_back({.label = "GUI editor", .argv = {}, .does = Button::Does::editor});
     }
     if (const sq::data::JsonValue* verbs = home.find("verbs");
         verbs != nullptr && verbs->array_if() != nullptr) {
@@ -181,8 +184,28 @@ void HomeView::read_output(std::string_view json) {
     ++output_change_;
 }
 
+void HomeView::open_code() {
+    if (path_.empty()) {
+        return;
+    }
+    // One nvim a workspace, found again by its name: shown if it runs, run
+    // again if it was quit. Its touches scroll the file (sqterm's ProgramPane).
+    const std::string folder = path_.substr(path_.find_last_of('/') + 1);
+    const std::string request =
+        "{\"name\": " + json_string("code:" + path_) +
+        ", \"label\": " + json_string("Code · " + (title_.empty() ? folder : title_)) +
+        ", \"command\": " + json_string("cd " + shell_quoted(path_) + " && exec nvim") + "}";
+    static_cast<void>(
+        stage_.telegraph().do_(sqterm::addresses::open_session, std::string_view(request)));
+    go_terminal(stage_);
+}
+
 void HomeView::run(const Button& b) {
-    if (b.argv.empty()) {
+    if (b.does == Button::Does::code) {
+        open_code();
+        return;
+    }
+    if (b.does == Button::Does::editor) {
         set_editor_workspace(path_);
         go_editor(stage_);
         return;
@@ -278,15 +301,17 @@ void HomeView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, f
     for (std::size_t i = 0; i < buttons_.size(); ++i) {
         const sq::gui::Rectangle r = button(i);
         const bool held = pressed_ == i;
+        // While one runs, the other runs wait; Code and the GUI editor do not.
+        const bool off = running && buttons_[i].does == Button::Does::run;
         painter.fill_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
                                held ? colour::pressed : colour::card);
         painter.fill_rectangle({stage_x + r.x, stage_y + r.y + r.height - 3.0F, r.width, 3.0F},
-                               running ? colour::dim : colour::cyan);
+                               off ? colour::dim : colour::cyan);
         const std::string label = fit(painter, buttons_[i].label, r.width - 16.0F);
         const sq::gui::Size size = painter.measure_text(label);
         painter.draw_text(label, stage_x + r.x + ((r.width - size.width) * 0.5F),
                           stage_y + r.y + ((r.height - size.height) * 0.5F),
-                          running ? colour::dim : colour::text);
+                          off ? colour::dim : colour::text);
     }
 
     // The panel: the last run's state and output; before one, how Home was
@@ -342,8 +367,9 @@ bool HomeView::pointer_event(const sq::gui::PointerEvent& event) {
     switch (event.action) {
         case PointerAction::down:
             pressed_ = button_at(event.x, event.y);
-            if (pressed_ && run_state_ == "running" && !buttons_[*pressed_].argv.empty()) {
-                pressed_.reset();  // one run at a time; the GUI editor runs nothing
+            if (pressed_ && run_state_ == "running" &&
+                buttons_[*pressed_].does == Button::Does::run) {
+                pressed_.reset();  // one run at a time; Code and the GUI editor run nothing
             }
             in_panel_ = event.y >= panel_top();
             last_y_ = event.y;

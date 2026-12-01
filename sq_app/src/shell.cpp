@@ -15,7 +15,9 @@
 // shown (term.session) and typed to; the others keep running, their output
 // read into their terminals as it comes. A new one (term.new_session) is a
 // login shell, or a command the shell runs (sqIDE's Code: `cd DIR && exec
-// nvim`); the list (term.sessions) is published when one starts, ends,
+// nvim`). One the app names (term.open_session) it finds again: shown if it
+// runs, run again in its place if it ended. The list (term.sessions) is
+// published when one starts, ends,
 // changes its title or is closed. Every session has the grid the widget
 // asked for, and the theme's palette.
 //
@@ -237,6 +239,8 @@ void Shell::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& 
                                        received.data.size());
         spawn(t, add(), command);
         publish_list(t);
+    } else if (to == addresses::open_session.name()) {
+        open(t, {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
     } else if (to == addresses::session.name()) {
         const std::int64_t which = received.telegram.as_integer();
         if (which >= 0 && static_cast<std::size_t>(which) < sessions_.size()) {
@@ -248,6 +252,43 @@ void Shell::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& 
             close(t, static_cast<std::size_t>(which));
         }
     }
+}
+
+void Shell::open(sq::messaging::Telegraph& t, std::string_view request) {
+    const auto parsed = sq::data::parse_json(request);
+    if (!parsed) {
+        return;
+    }
+    const auto text = [&](std::string_view key) {
+        const sq::data::JsonValue* value = parsed.value.find(key);
+        const std::string* s = value != nullptr ? value->string_if() : nullptr;
+        return s != nullptr ? *s : std::string();
+    };
+    const std::string name = text("name");
+    if (name.empty()) {
+        return;  // a session nobody can find again: term.new_session's
+    }
+    const std::string command = text("command");
+    for (std::size_t i = 0; i < sessions_.size(); ++i) {
+        Session& session = *sessions_[i];
+        if (session.name != name) {
+            continue;
+        }
+        if (session.completed) {
+            // Ended (nvim quit): it runs again, where it was in the list.
+            spawn(t, session, command);
+            session.label = text("label").empty() ? session.label : text("label");
+        }
+        show(t, i);
+        return;
+    }
+    Session& made = add();
+    spawn(t, made, command);
+    made.name = name;
+    if (std::string label = text("label"); !label.empty()) {
+        made.label = std::move(label);
+    }
+    show(t, sessions_.size() - 1);
 }
 
 void Shell::show(sq::messaging::Telegraph& t, std::size_t which) {
@@ -391,7 +432,9 @@ void Shell::publish_list(sq::messaging::Telegraph& t) {
         const std::string_view title = session->terminal.title();
         text += session->completed ? "1\t" : "0\t";
         // One line each: a title or command with a line break in it is cut there.
-        const std::string_view label = title.empty() ? std::string_view(session->label) : title;
+        // A named one is the app's: its own label, whatever its program calls itself.
+        const std::string_view label =
+            title.empty() || !session->name.empty() ? std::string_view(session->label) : title;
         text += label.substr(0, label.find_first_of("\r\n"));
         text += '\n';
     }

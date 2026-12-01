@@ -132,6 +132,13 @@ In two stages:
   full-screen pane (squared's terminal grid draws the cells); completion is
   a list for fingers; `:` is a text field with its history.
 
+**Now** (2026-12-01): Home's **Code** button opens the workspace's own
+nvim in a session of its own (sqterm's `term.open_session`, named
+`code:PATH`): shown again on the next tap while it runs, run again if it was
+quit, listed in the left drawer as "Code · NAME". Touches scroll the file,
+not the shell (sqterm's ProgramPane). `sqide.nvim`, `actions.lua` and the
+right drawer are next.
+
 **What nvim knows of the workspace, from square:**
 
 - **`square intel`** writes `compile_commands.json` (and `.clangd`: the
