@@ -15,11 +15,11 @@
 # checked by its sha256 (an archive, not a clone: a git source takes no
 # `extra`).
 
-version=0.5.2
+version=0.6.0
 license=MIT
 file=square-$version.tar.gz
 url=https://github.com/squared-netizen/square/archive/refs/tags/v$version.tar.gz
-sha256=0015f90f6244232d956b90fc249a9fa1f73c8183e9e0edb3a8e3b86dedc1cd93
+sha256=fdd6899d66f4d8c59755725c54a339dfa81e0adcf4c5e03ba1a009dddcfd55e6
 top=square-$version
 # "SUB URL SHA256": sqmake, for the build machine (its tools/bootstrap.sh).
 extra="
