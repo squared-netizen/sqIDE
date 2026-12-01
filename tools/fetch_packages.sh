@@ -71,7 +71,38 @@ lock_value() {
   done < "$LOCK"
 }
 need() { command -v "$1" >/dev/null 2>&1 || fail "$1 is missing (Termux: pkg install $2)"; }
-get() { curl -fsSL --retry 3 --connect-timeout 20 -o "$1" "$2"; }
+# get FILE URL: 0 when fetched; 2 when the release has no such file (404);
+# 1 when it could not be had otherwise, HTTP_CODE saying why. A 403, a 429
+# and a 5xx are GitHub's, for a while (its download hosts refuse a burst):
+# tried again, waiting longer each time, before giving up.
+HTTP_CODE=
+get() {
+  local attempt wait=2
+  for attempt in 1 2 3 4 5; do
+    HTTP_CODE=$(curl -sSL --connect-timeout 20 -o "$1" -w '%{http_code}' "$2") || HTTP_CODE=000
+    case $HTTP_CODE in
+      2??) return 0 ;;
+      404) rm -f "$1"; return 2 ;;
+    esac
+    rm -f "$1"
+    [ "$attempt" = 5 ] && break
+    say retry "$(basename "$2") (HTTP $HTTP_CODE), in ${wait}s"
+    sleep "$wait"
+    wait=$((wait * 2))
+  done
+  return 1
+}
+# Why get_both could not fetch ASSET: missing from the release, or GitHub's refusal.
+why_not() {
+  if [ "$1" = 2 ]; then
+    echo "no $2 in the release: CI builds it when its recipe reaches main
+          (github.com/$SQ_PACKAGES_REPO/actions). Or build here:
+          tools/fetch_packages.sh --sources; sqmake packages"
+  else
+    echo "$2 could not be downloaded (HTTP $HTTP_CODE, five tries): GitHub refused it for
+          now; run this again in a while"
+  fi
+}
 
 MODE=release
 DRY=0
@@ -123,11 +154,13 @@ fetch_release() {
     read -r name version key <<< "$line"
     asset=$name-$version-$key.tar.zst
     say download "$asset"
-    get "$staging/$asset" "$base/$asset" && get "$staging/$asset.sha256" "$base/$asset.sha256" || {
+    status=0
+    get "$staging/$asset" "$base/$asset" && get "$staging/$asset.sha256" "$base/$asset.sha256" ||
+      status=$?
+    if [ "$status" != 0 ]; then
       rm -rf "$staging"
-      fail "no $asset in the release: CI builds it when this recipe reaches main
-          (github.com/$SQ_PACKAGES_REPO/actions). Or build here:
-          tools/fetch_packages.sh --sources; sqmake packages"; }
+      fail "$(why_not "$status" "$asset")"
+    fi
     ( cd "$staging" && sha256sum -c --quiet "$asset.sha256" ) || fail "$asset does not match its .sha256"
   done
   mkdir -p "$OUT"
@@ -189,9 +222,13 @@ fetch_get() {
       say have "$asset"
     else
       say download "$asset"
-      get "$dir/$asset.part" "$base/$asset" && get "$dir/$asset.sha256" "$base/$asset.sha256" || {
+      status=0
+      get "$dir/$asset.part" "$base/$asset" && get "$dir/$asset.sha256" "$base/$asset.sha256" ||
+        status=$?
+      if [ "$status" != 0 ]; then
         rm -f "$dir/$asset.part" "$dir/$asset.sha256"
-        fail "no $asset in the release: CI builds it when its recipe reaches main"; }
+        fail "$(why_not "$status" "$asset")"
+      fi
       mv "$dir/$asset.part" "$dir/$asset"
       ( cd "$dir" && sha256sum -c --quiet "$asset.sha256" ) || fail "$asset does not match its .sha256"
       say checked "$asset"
