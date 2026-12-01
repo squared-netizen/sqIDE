@@ -25,6 +25,7 @@ export module sqide:editor;
 
 import :ui;
 import :palette;
+import :properties;
 import sq.icons;
 
 export namespace sqide {
@@ -164,24 +165,15 @@ public:
     bool pinch(const sq::gui::PinchEvent& event) override;
     /// A finger on a pad keeps the next from pinching: both pads held at once.
     [[nodiscard]] bool keeps_fingers(float local_x, float local_y) const override;
-    /// The properties' fields take what is typed; the keyboard comes with a
-    /// tap on one, never with focus.
-    bool text_input(std::string_view text) override;
-    bool key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) override;
+    /// Focusable, for the keys; the properties sheet's fields (a popup of
+    /// their own) take what is typed.
     [[nodiscard]] bool focusable() const noexcept override { return true; }
-    [[nodiscard]] bool wants_text_input() const noexcept override { return true; }
-    [[nodiscard]] bool keyboard_on_focus() const noexcept override { return false; }
 
 private:
-    /// One of the properties: its key in the file, what it was, what it is
-    /// now. A cell's (pad, span, grow, fill, align) is read and written as
-    /// its own words: "8", "2", "x", "end start"; two to a row in the sheet.
-    struct Field {
-        std::string key;
-        std::string value;
-        std::string was;
-        bool cell = false;
-    };
+    /// One of the properties (properties.cppm): its key in the file, what it
+    /// was, what it is now. A cell's (pad, span, grow, fill, align) is read
+    /// and written as its own words: "8", "2", "x", "end start".
+    using Field = PropertyField;
     /// The selected node's object in its file, as read; nullptr: none.
     [[nodiscard]] const sq::data::JsonValue* node_json(std::string_view path) const;
     /// The edits a changed cell field makes, or why it cannot.
@@ -191,19 +183,19 @@ private:
     void open_properties();
     void close_properties();
     void save_properties();
-    /// What the active field might be: names.json's addresses, the layouts.
-    [[nodiscard]] std::vector<std::string> suggestions() const;
-    [[nodiscard]] sq::gui::Rectangle sheet() const noexcept;
-    [[nodiscard]] sq::gui::Rectangle field_box(std::size_t i) const noexcept;
-    [[nodiscard]] sq::gui::Rectangle suggestion_box(std::size_t i) const noexcept;
-    [[nodiscard]] sq::gui::Rectangle sheet_button(
-        std::size_t i) const noexcept;  ///< 0 Cancel, 1 Save
-    bool sheet_pointer(const sq::gui::PointerEvent& event);
+    /// What a key might be: names.json's addresses, the layouts, ...
+    [[nodiscard]] std::vector<std::string> suggestions(std::string_view key) const;
+    // The sheet's hooks (PropertiesSheet::Hooks), and its popup's.
+    static void sheet_save(void* context, const std::vector<PropertyField>& fields);
+    static void sheet_cancel(void* context);
+    static std::vector<std::string> sheet_suggest(void* context, std::string_view key);
+    static void sheet_pick_icon(void* context, std::size_t field);
+    static void sheet_closed(void* context) noexcept;
+    static void picker_closed(void* context) noexcept;
     /// The tree: every node of the file, a row each, indented by depth.
     [[nodiscard]] sq::gui::Rectangle tree_rows() const noexcept;
     bool tree_pointer(const sq::gui::PointerEvent& event);
     void paint_tree_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const;
-    void paint_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const;
 
     /// Open file `i` (wrapping round): compiled, and shown at the next layout.
     void open(std::size_t i);
@@ -362,16 +354,17 @@ private:
     float tree_last_y_ = 0.0F;
     bool tree_dragged_ = false;
     std::optional<std::int64_t> tree_finger_;
-    /// The icon picker, over the sheet while its `icon` field is chosen.
-    std::unique_ptr<sq::icons::IconPicker> picker_;
-    bool picker_open_ = false;
+    /// The icon picker, a popup over the sheet while an `icon` is chosen.
+    sq::gui::Widget* picker_ = nullptr;
+    std::size_t picker_field_ = 0;  ///< the sheet's field it chooses for
     static void icon_chosen(void* context, std::string_view name) noexcept;
-    void open_picker();
+    void open_picker(std::size_t field);
+    /// The properties sheet: a popup (the Ui's), while it is open.
+    PropertiesSheet* sheet_ = nullptr;
+    sq::gui::Popups* popups_ = nullptr;
     bool sheet_open_ = false;
     std::vector<Field> fields_;
-    std::optional<std::size_t> active_field_;
-    std::string sheet_path_;                 ///< the widget the sheet is for
-    std::optional<std::size_t> sheet_held_;  ///< a field, a suggestion (100+) or a button (200+)
+    std::string sheet_path_;  ///< the widget the sheet is for
 
     /// Which part each finger went down on, until it is lifted.
     std::vector<std::pair<std::int64_t, sq::gui::Widget*>> held_;

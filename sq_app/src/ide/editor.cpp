@@ -769,13 +769,6 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     grid_y_ = tools_y_ - gap - button_height;
     const float details_height = static_cast<float>(detail_lines + 1) * line;
     details_ = {0.0F, grid_y_ - gap - details_height, width(), details_height};
-    if (picker_) {
-        // Over the top half: the keyboard, for its search, is beneath.
-        picker_->set_bounds(margin, top_bar, width() - (margin * 2.0F),
-                            std::max(240.0F, (height() * 0.5F) - top_bar));
-        picker_->invalidate_layout();
-        picker_->validate_layout(painter, skin);
-    }
     const float view_top = palette_y_ + button_height + gap;
     view_->set_bounds(0.0F, view_top, width(), std::max(0.0F, details_.y - view_top));
     for (sq::gui::Widget* part :
@@ -1007,11 +1000,6 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     }
     paint_tree_sheet(painter, stage_x, stage_y);
     paint_model_sheet(painter, stage_x, stage_y);
-    paint_sheet(painter, stage_x, stage_y);
-    if (picker_open_ && picker_) {
-        painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::shade);
-        sq::gui::paint_tree(*picker_, painter, skin, stage_x, stage_y);
-    }
     drawers_.paint(painter, stage_x, stage_y, width(), height());
 }
 
@@ -1068,8 +1056,8 @@ void EditorView::request(std::vector<std::string> args, std::string then) {
 
 namespace {
 
-constexpr float field_height = 44.0F;
-constexpr std::size_t suggestion_count = 4;
+/// How many suggestions a key offers, at most: its menu (a Choice) scrolls.
+constexpr std::size_t suggestion_count = 200;
 
 }  // namespace
 
@@ -1104,6 +1092,22 @@ void EditorView::open_properties() {
             add("bind", layout_->text(n.bind_text));
             add("style", layout_->text(n.style));
             break;
+        case NodeType::number_field: {
+            // Its range and step (a node without numbers: 0 to 100, none).
+            const std::span<const float> numbers = layout_->numbers();
+            const auto number = [&](std::size_t which, float otherwise) {
+                return n.has_numbers && std::size_t{n.numbers} + which < numbers.size()
+                           ? numbers[n.numbers + which]
+                           : otherwise;
+            };
+            add("min", std::format("{}", number(0, 0.0F)));
+            add("max", std::format("{}", number(1, 100.0F)));
+            const float step = number(2, 0.0F);
+            add("step", step > 0.0F ? std::format("{}", step) : "");
+            add("bind", layout_->text(n.bind_text));
+            add("style", layout_->text(n.style));
+            break;
+        }
         case NodeType::image:
             add("text", layout_->text(n.text));
             break;
@@ -1145,17 +1149,71 @@ void EditorView::open_properties() {
                   : n.align_y == sq::gui::Alignment::center
                       ? name(n.align_x)
                       : name(n.align_x) + " " + name(n.align_y));
+    // A popup at the top, over the palette and the preview: the keyboard
+    // covers the bottom.
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    if (popups == nullptr) {
+        return;
+    }
+    PropertiesSheet::Hooks hooks;
+    hooks.context = this;
+    hooks.save = &EditorView::sheet_save;
+    hooks.cancel = &EditorView::sheet_cancel;
+    hooks.suggest = &EditorView::sheet_suggest;
+    hooks.pick_icon = &EditorView::sheet_pick_icon;
+    const sq::gui::Rectangle here = sq::gui::root_bounds(*this);
+    const sq::gui::Size size{here.width, std::max(240.0F, (here.height * 0.6F) - top_bar)};
+    auto sheet = std::make_unique<PropertiesSheet>("Properties  ·  " + path_, fields_, hooks, size);
+    PropertiesSheet* made = sheet.get();
+    if (popups->open(*this, std::move(sheet), {here.x, here.y + top_bar, here.width, 0.0F},
+                     sq::gui::PopupPlace::below, &EditorView::sheet_closed, this) == nullptr) {
+        return;
+    }
+    sheet_ = made;
+    popups_ = popups;
     sheet_open_ = true;
     sheet_path_ = path_;
-    active_field_ = 0;
-    stage_.show_keyboard(true);
 }
 
 void EditorView::close_properties() {
+    if (sheet_ != nullptr && popups_ != nullptr) {
+        popups_->close(*sheet_);  // sheet_closed forgets it
+    }
     sheet_open_ = false;
-    active_field_.reset();
-    sheet_held_.reset();
-    stage_.show_keyboard(false);
+}
+
+void EditorView::sheet_closed(void* context) noexcept {
+    auto& self = *static_cast<EditorView*>(context);
+    self.sheet_ = nullptr;
+    self.sheet_open_ = false;
+    if (self.picker_ != nullptr && self.popups_ != nullptr) {
+        self.popups_->close(*self.picker_);
+    }
+}
+
+void EditorView::sheet_save(void* context, const std::vector<PropertyField>& fields) {
+    auto& self = *static_cast<EditorView*>(context);
+    self.fields_ = fields;
+    self.save_properties();
+    if (self.sheet_open_ && self.sheet_ != nullptr) {
+        self.sheet_->say(self.message_, self.message_bad_);  // why it did not
+    }
+}
+
+void EditorView::sheet_cancel(void* context) {
+    static_cast<EditorView*>(context)->close_properties();
+}
+
+std::vector<std::string> EditorView::sheet_suggest(void* context, std::string_view key) {
+    return static_cast<const EditorView*>(context)->suggestions(key);
+}
+
+void EditorView::sheet_pick_icon(void* context, std::size_t field) {
+    static_cast<EditorView*>(context)->open_picker(field);
+}
+
+void EditorView::picker_closed(void* context) noexcept {
+    static_cast<EditorView*>(context)->picker_ = nullptr;
 }
 
 void EditorView::save_properties() {
@@ -1201,6 +1259,18 @@ void EditorView::save_properties() {
                 return;  // the sheet stays open, to be put right
             }
             edits.push_back({"set", at, list + "]"});
+            continue;
+        }
+        if (!f.value.empty() && (f.key == "min" || f.key == "max" || f.key == "step")) {
+            // A number, as JSON; the build checks the range.
+            char* end = nullptr;
+            const double number = std::strtod(f.value.c_str(), &end);
+            if (end == f.value.c_str() || *end != '\0' || !std::isfinite(number)) {
+                message_ = f.key + ": a number";
+                message_bad_ = true;
+                return;  // the sheet stays open, to be put right
+            }
+            edits.push_back({"set", at, f.value});
             continue;
         }
         if (f.value.empty()) {
@@ -1336,12 +1406,11 @@ void EditorView::use_grid(Tool tool) {
     }
 }
 
-std::vector<std::string> EditorView::suggestions() const {
+std::vector<std::string> EditorView::suggestions(std::string_view key) const {
     std::vector<std::string> found;
-    if (!active_field_ || *active_field_ >= fields_.size()) {
-        return found;
-    }
-    const Field& f = fields_[*active_field_];
+    Field f;  // what is offered for an empty one: everything
+    f.key = std::string(key);
+    f.cell = key == "pad" || key == "span" || key == "grow" || key == "fill" || key == "align";
     const auto offer = [&](std::string s) {
         if (found.size() < suggestion_count && s.starts_with(f.value) && s != f.value) {
             found.push_back(std::move(s));
@@ -1499,231 +1568,32 @@ std::expected<std::vector<std::vector<std::string>>, std::string> EditorView::ce
     return std::unexpected("not a cell's option");
 }
 
-sq::gui::Rectangle EditorView::sheet() const noexcept {
-    // At the top, over the palette and the preview: the keyboard covers the bottom.
-    std::size_t words = 0;
-    std::size_t cells = 0;
-    for (const Field& f : fields_) {
-        ++(f.cell ? cells : words);
-    }
-    const float rows = static_cast<float>(words + ((cells + 1) / 2));
-    const float h = (margin * 2.0F) + line + (rows * (line + field_height + gap)) +
-                    (button_height + gap) * 2.0F;
-    return {margin, top_bar, width() - (margin * 2.0F), h};
-}
-
-sq::gui::Rectangle EditorView::field_box(std::size_t i) const noexcept {
-    const sq::gui::Rectangle s = sheet();
-    // The words a row each; then the cell's, two to a row.
-    std::size_t words = 0;
-    while (words < fields_.size() && !fields_[words].cell) {
-        ++words;
-    }
-    const bool cell = i >= words;
-    const std::size_t row = cell ? words + ((i - words) / 2) : i;
-    const float y =
-        s.y + margin + line + (static_cast<float>(row) * (line + field_height + gap)) + line;
-    const float full = s.width - (margin * 2.0F);
-    if (!cell) {
-        return {s.x + margin, y, full, field_height};
-    }
-    const float half = (full - gap) * 0.5F;
-    const float x = s.x + margin + (((i - words) % 2 == 1) ? half + gap : 0.0F);
-    return {x, y, half, field_height};
-}
-
-sq::gui::Rectangle EditorView::suggestion_box(std::size_t i) const noexcept {
-    const sq::gui::Rectangle s = sheet();
-    const float n = static_cast<float>(suggestion_count);
-    const float w = (s.width - (margin * 2.0F) - (gap * (n - 1.0F))) / n;
-    const float y = s.y + s.height - margin - (button_height * 2.0F) - gap;
-    return {s.x + margin + (static_cast<float>(i) * (w + gap)), y, w, button_height};
-}
-
-sq::gui::Rectangle EditorView::sheet_button(std::size_t i) const noexcept {
-    const sq::gui::Rectangle s = sheet();
-    const float w = (s.width - (margin * 2.0F) - gap) * 0.5F;
-    return {s.x + margin + (static_cast<float>(i) * (w + gap)),
-            s.y + s.height - margin - button_height, w, button_height};
-}
-
-void EditorView::paint_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const {
-    if (!sheet_open_) {
+void EditorView::open_picker(std::size_t field) {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    if (popups == nullptr || picker_ != nullptr || sheet_ == nullptr) {
         return;
     }
-    painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::shade);
-    const sq::gui::Rectangle s = sheet();
-    painter.fill_rectangle({stage_x + s.x, stage_y + s.y, s.width, s.height}, colour::background);
-    const float text_width = s.width - (margin * 2.0F);
-    painter.draw_text(fit(painter, "Properties  ·  " + sheet_path_, text_width),
-                      stage_x + s.x + margin, stage_y + s.y + margin, colour::cyan);
-    for (std::size_t i = 0; i < fields_.size(); ++i) {
-        const sq::gui::Rectangle b = field_box(i);
-        const bool active = active_field_ == i;
-        const Field& f = fields_[i];
-        painter.draw_text(f.key + (f.value != f.was ? "  (changed)" : ""), stage_x + b.x,
-                          stage_y + b.y - line, colour::dim);
-        painter.fill_rectangle({stage_x + b.x, stage_y + b.y, b.width, b.height},
-                               active ? colour::pressed : colour::card);
-        const std::string shown = f.value + (active ? "_" : "");
-        painter.draw_text(fit(painter, shown, b.width - 16.0F), stage_x + b.x + 8.0F,
-                          stage_y + b.y + ((b.height - line) * 0.5F),
-                          f.value.empty() && !active ? colour::dim : colour::text);
+    auto picker = std::make_unique<sq::icons::IconPicker>(app_icons(stage_));
+    picker->set_on_chosen(&EditorView::icon_chosen, this);
+    const std::vector<PropertyField> now = sheet_->values();
+    if (field < now.size()) {
+        picker->choose(now[field].value);
     }
-    const std::vector<std::string> offered = suggestions();
-    for (std::size_t i = 0; i < offered.size(); ++i) {
-        const sq::gui::Rectangle b = suggestion_box(i);
-        painter.fill_rectangle({stage_x + b.x, stage_y + b.y, b.width, b.height},
-                               sheet_held_ == 100 + i ? colour::pressed : colour::card);
-        painter.draw_text(fit(painter, offered[i], b.width - 8.0F), stage_x + b.x + 4.0F,
-                          stage_y + b.y + ((b.height - line) * 0.5F), colour::cyan);
-    }
-    const std::array<std::string_view, 2> labels{"Cancel", "Save"};
-    for (std::size_t i = 0; i < labels.size(); ++i) {
-        const sq::gui::Rectangle b = sheet_button(i);
-        painter.fill_rectangle({stage_x + b.x, stage_y + b.y, b.width, b.height},
-                               sheet_held_ == 200 + i ? colour::pressed : colour::card);
-        const sq::gui::Size size = painter.measure_text(labels[i]);
-        painter.draw_text(labels[i], stage_x + b.x + ((b.width - size.width) * 0.5F),
-                          stage_y + b.y + ((b.height - size.height) * 0.5F),
-                          i == 1 ? colour::cyan : colour::text);
-    }
-}
-
-bool EditorView::sheet_pointer(const sq::gui::PointerEvent& event) {
-    using sq::gui::PointerAction;
-    const auto at = [&](float x, float y) -> std::optional<std::size_t> {
-        for (std::size_t i = 0; i < fields_.size(); ++i) {
-            if (inside(field_box(i), x, y)) {
-                return i;
-            }
-        }
-        const std::size_t offered = suggestions().size();
-        for (std::size_t i = 0; i < offered; ++i) {
-            if (inside(suggestion_box(i), x, y)) {
-                return 100 + i;
-            }
-        }
-        for (std::size_t i = 0; i < 2; ++i) {
-            if (inside(sheet_button(i), x, y)) {
-                return 200 + i;
-            }
-        }
-        return std::nullopt;
-    };
-    switch (event.action) {
-        case PointerAction::down:
-            sheet_held_ = at(event.x, event.y);
-            break;
-        case PointerAction::move:
-            if (sheet_held_ && at(event.x, event.y) != sheet_held_) {
-                sheet_held_.reset();
-            }
-            break;
-        case PointerAction::up: {
-            const auto held = sheet_held_;
-            sheet_held_.reset();
-            if (!held || at(event.x, event.y) != held) {
-                if (!inside(sheet(), event.x, event.y) && !held) {
-                    close_properties();  // a tap beside it: as Cancel
-                }
-                break;
-            }
-            if (*held < 100) {
-                active_field_ = *held;
-                stage_.show_keyboard(true);
-                if (fields_[*held].key == "icon") {
-                    open_picker();  // a name from the icons, not typed
-                }
-            } else if (*held < 200) {
-                const std::vector<std::string> offered = suggestions();
-                if (active_field_ && *held - 100 < offered.size()) {
-                    fields_[*active_field_].value = offered[*held - 100];
-                }
-            } else if (*held == 200) {
-                close_properties();
-            } else {
-                save_properties();
-            }
-            break;
-        }
-        case PointerAction::cancel:
-            sheet_held_.reset();
-            break;
-    }
-    return true;
-}
-
-void EditorView::open_picker() {
-    if (!picker_) {
-        picker_ = std::make_unique<sq::icons::IconPicker>(app_icons(stage_));
-        picker_->set_on_chosen(&EditorView::icon_chosen, this);
-    }
-    picker_->set_query("");
-    if (active_field_) {
-        picker_->choose(fields_[*active_field_].value);
-    }
-    picker_open_ = true;
-    invalidate_layout();
+    picker_field_ = field;
+    // At the bottom of the screen, under the sheet: its search's keyboard
+    // comes up over the rest.
+    picker_ = popups->open(*this, std::move(picker), sq::gui::root_bounds(*this),
+                           sq::gui::PopupPlace::sheet, &EditorView::picker_closed, this);
+    popups_ = popups;
 }
 
 void EditorView::icon_chosen(void* context, std::string_view name) noexcept {
     auto& self = *static_cast<EditorView*>(context);
-    if (self.active_field_ && *self.active_field_ < self.fields_.size()) {
-        self.fields_[*self.active_field_].value = std::string(name);
+    if (self.sheet_ != nullptr) {
+        self.sheet_->set_value(self.picker_field_, std::string(name));
     }
-    self.picker_open_ = false;
-}
-
-bool EditorView::text_input(std::string_view text) {
-    if (picker_open_ && picker_) {
-        return picker_->text_input(text);
-    }
-    if (!sheet_open_ || !active_field_ || text.empty()) {
-        return false;
-    }
-    for (const char c : text) {
-        if (c == '\n' || c == '\r') {
-            active_field_ = (*active_field_ + 1) % fields_.size();  // Enter: the next field
-            return true;
-        }
-    }
-    fields_[*active_field_].value += text;
-    return true;
-}
-
-bool EditorView::key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) {
-    if (picker_open_ && picker_) {
-        if (key == sq::app::Key::escape) {
-            picker_open_ = false;
-            return true;
-        }
-        return picker_->key_down(key, modifiers);
-    }
-    if (!sheet_open_ || !active_field_) {
-        return false;
-    }
-    using sq::app::Key;
-    std::string& value = fields_[*active_field_].value;
-    switch (key) {
-        case Key::backspace:
-            // A whole UTF-8 character: its continuation bytes, then its first.
-            while (!value.empty() && (static_cast<unsigned char>(value.back()) & 0xC0U) == 0x80U) {
-                value.pop_back();
-            }
-            if (!value.empty()) {
-                value.pop_back();
-            }
-            return true;
-        case Key::enter:
-        case Key::tab:
-            active_field_ = (*active_field_ + 1) % fields_.size();
-            return true;
-        case Key::escape:
-            close_properties();
-            return true;
-        default:
-            return false;
+    if (self.picker_ != nullptr && self.popups_ != nullptr) {
+        self.popups_->close(*self.picker_);  // after the tap: the Ui waits
     }
 }
 
@@ -2451,20 +2321,6 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
         }
         std::erase_if(held_, [&](const auto& h) { return h.first == event.pointer_id; });
         return true;
-    }
-    if (picker_open_ && picker_) {
-        // The picker takes what is on it; a tap beside it puts it away.
-        const sq::gui::Rectangle r{picker_->x(), picker_->y(), picker_->width(),
-                                   picker_->height()};
-        if (inside(r, event.x, event.y) || event.action != sq::gui::PointerAction::down) {
-            static_cast<void>(picker_->pointer_event(inside_of(*picker_, event)));
-        } else {
-            picker_open_ = false;
-        }
-        return true;
-    }
-    if (sheet_open_) {
-        return sheet_pointer(event);
     }
     if (tree_open_) {
         return tree_pointer(event);

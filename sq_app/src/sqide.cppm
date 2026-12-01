@@ -7,6 +7,7 @@
 //   :wizard      New: a template, its name and options, then sqpg new
 //   :runner      the model's part that runs a build without holding it up
 //   :palette     the GUI editor's palette: squared's widgets and hand-made ones
+//   :properties  the GUI editor's properties sheet, of squared's widgets
 //   :editor      the GUI editor: a workspace's layouts, shown, steered by two pads
 //
 // This file is sqIDE's own (sqterm has none of it).
@@ -19,4 +20,5 @@ export import :home;
 export import :wizard;
 export import :runner;
 export import :palette;
+export import :properties;
 export import :editor;

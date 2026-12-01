@@ -32,6 +32,7 @@ namespace fs = std::filesystem;
         entry("text_field", "Field", "md-form_textbox", R"({"type": "text_field"})"),
         entry("slider", "Slider", "md-tune_variant", R"({"type": "slider"})"),
         entry("choice", "Choice", "md-form_dropdown", R"({"type": "choice", "items": ["One", "Two"]})"),
+        entry("number_field", "Number", "md-plus_minus_variant", R"({"type": "number_field", "min": 0, "max": 100})"),
         entry("separator", "Line", "md-minus", R"({"type": "separator"})"),
         entry("table", "Table", "md-table", R"({"type": "table", "rows": [[{"type": "label", "text": "Cell"}]]})"),
         entry("space", "Space", "md-select", R"({"type": "space"})"),
