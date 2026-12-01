@@ -385,6 +385,24 @@ void TerminalView::act(double delta_seconds) {
                 {reinterpret_cast<const char*>(copied->bytes.data()), copied->bytes.size()}));
         }
     }
+    // A program's message to the app (term.app_message): the app's to act
+    // on; one from before this view was made is no one's.
+    const auto shot = stage_.telegraph().snapshot(addresses::app_message);
+    if (!have_message_) {
+        // Where things stood when the view was made: only what comes after is new.
+        have_message_ = true;
+        message_sequence_ = shot ? shot->sequence : 0;
+    } else if (shot && shot->sequence != message_sequence_) {
+        message_sequence_ = shot->sequence;
+        if (the_drawer().message != nullptr) {
+            const std::string_view all(reinterpret_cast<const char*>(shot->bytes.data()),
+                                       shot->bytes.size());
+            const std::size_t tab = all.find('\t');
+            if (tab != std::string_view::npos) {
+                the_drawer().message(stage_, all.substr(0, tab), all.substr(tab + 1));
+            }
+        }
+    }
     send_paste();
     if (pressing_ && !moved_) {
         held_ += delta_seconds;
