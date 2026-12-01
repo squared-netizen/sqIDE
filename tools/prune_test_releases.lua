@@ -14,7 +14,8 @@
 -- One holding anything found in no newer release (a package uploaded only
 -- there) is kept, and what it holds is named.
 --
--- Needs lua and curl: runs in sqterm as it comes. The token is read from
+-- Needs lua, curl and sqedit (pkg install sqedit), which reads GitHub's
+-- JSON. The token is read from
 -- ~/.git-credentials (the https://USER:TOKEN@github.com line git uses), or
 -- $GITHUB_TOKEN, and goes to curl on its standard input, so it is never on a
 -- command line or printed. Deleting needs a token that can write the
@@ -75,130 +76,73 @@ if not token or token == "" then
 end
 if delete and not token then fail("no token: none in ~/.git-credentials and no $GITHUB_TOKEN") end
 
--- ---- JSON ----------------------------------------------------------------------------------------
--- Enough of it for GitHub's answers: objects, arrays, strings, numbers,
--- true, false, null (as nil in an array: none are needed here).
+-- ---- JSON, by sqedit ------------------------------------------------------------------------------
 
-local decode
+local function q(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
+
+--- The value at `path` (dotted: 0.assets.3.name) in the JSON file `file`, as
+--- sqedit's json gives it; nil when there is none there.
+local function json(file, path)
+  local p = io.popen("sqedit json " .. q(path) .. " " .. q(file) .. " 2>/dev/null", "r")
+  local out = p:read("a")
+  local ok = p:close()
+  if not ok then return nil end
+  return (out:gsub("\n$", ""))
+end
+
 do
-  local text, at
-  local function space() at = text:find("[^ \t\r\n]", at) or #text + 1 end
-  local function err(what) fail("GitHub's answer is not JSON: " .. what .. " at " .. at) end
-  local value
-  local escapes = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
-  local function str()
-    at = at + 1
-    local out = {}
-    while true do
-      local c = text:sub(at, at)
-      if c == "" then err("an unended string") end
-      if c == '"' then at = at + 1 break end
-      if c == "\\" then
-        local e = text:sub(at + 1, at + 1)
-        if e == "u" then
-          local code = tonumber(text:sub(at + 2, at + 5), 16) or err("a bad \\u")
-          out[#out + 1] = utf8.char(code)
-          at = at + 6
-        else
-          out[#out + 1] = escapes[e] or err("a bad escape")
-          at = at + 2
-        end
-      else
-        local stop = text:find('["\\]', at) or #text + 1
-        out[#out + 1] = text:sub(at, stop - 1)
-        at = stop
-      end
-    end
-    return table.concat(out)
-  end
-  function value()
-    space()
-    local c = text:sub(at, at)
-    if c == "{" then
-      local o = {}
-      at = at + 1
-      space()
-      if text:sub(at, at) == "}" then at = at + 1 return o end
-      while true do
-        space()
-        if text:sub(at, at) ~= '"' then err("a key") end
-        local k = str()
-        space()
-        if text:sub(at, at) ~= ":" then err("a colon") end
-        at = at + 1
-        o[k] = value()
-        space()
-        local d = text:sub(at, at)
-        at = at + 1
-        if d == "}" then return o end
-        if d ~= "," then err("a comma") end
-      end
-    elseif c == "[" then
-      local a = {}
-      at = at + 1
-      space()
-      if text:sub(at, at) == "]" then at = at + 1 return a end
-      while true do
-        a[#a + 1] = value()
-        space()
-        local d = text:sub(at, at)
-        at = at + 1
-        if d == "]" then return a end
-        if d ~= "," then err("a comma") end
-      end
-    elseif c == '"' then
-      return str()
-    elseif text:sub(at, at + 3) == "true" then
-      at = at + 4 return true
-    elseif text:sub(at, at + 4) == "false" then
-      at = at + 5 return false
-    elseif text:sub(at, at + 3) == "null" then
-      at = at + 4 return nil
-    else
-      local n = text:match("^-?%d+%.?%d*[eE]?[-+]?%d*", at)
-      if not n or n == "" then err("a value") end
-      at = at + #n
-      return tonumber(n)
-    end
-  end
-  function decode(s)
-    text, at = s, 1
-    return value()
-  end
+  local p = io.popen("command -v sqedit", "r")
+  local found = p:read("a")
+  p:close()
+  if found == "" then fail("sqedit is missing (pkg install sqedit): it reads GitHub's JSON") end
 end
 
 -- ---- GitHub --------------------------------------------------------------------------------------
 
-local function q(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
-
 --- `method` `url`: curl given the token as a header on its standard input
---- (never in argv), its answer read from a scratch file. The answer's text;
---- nil when curl failed (an HTTP error included).
-local function api(method, url)
-  local out = os.tmpname()
+--- (never in argv), its answer written to the file `out`. True when it
+--- answered; false when curl failed (an HTTP error included).
+local function api(method, url, out)
   local p = io.popen("curl -fsS -K - -X " .. method .. " -o " .. q(out) .. " " .. q(url), "w")
   if token then p:write('header = "Authorization: Bearer ' .. token .. '"\n') end
   p:write('header = "Accept: application/vnd.github+json"\n')
-  local ok = p:close()
-  local f = io.open(out, "rb")
-  local body = f and f:read("a") or ""
-  if f then f:close() end
-  os.remove(out)
-  if not ok then return nil end
-  return body
+  return p:close() == true
 end
 
--- Every release, page by page.
+-- Every release, page by page: its tag, id, dates and files' names.
 local releases = {}
+local scratch = os.tmpname()
 local page = 1
 while true do
-  local body = api("GET", api_base .. "/releases?per_page=100&page=" .. page)
-  if not body then fail("cannot list " .. repo .. "'s releases") end
-  local list = decode(body)
-  if type(list) ~= "table" or #list == 0 then break end
-  for _, r in ipairs(list) do releases[#releases + 1] = r end
+  if not api("GET", api_base .. "/releases?per_page=100&page=" .. page, scratch) then
+    os.remove(scratch)
+    fail("cannot list " .. repo .. "'s releases")
+  end
+  local k = 0
+  while true do
+    local tag = json(scratch, k .. ".tag_name")
+    if not tag then break end
+    local r = {
+      tag_name = tag,
+      id = json(scratch, k .. ".id"),
+      published_at = json(scratch, k .. ".published_at"),
+      created_at = json(scratch, k .. ".created_at"),
+      assets = {},
+    }
+    local j = 0
+    while true do
+      local name = json(scratch, k .. ".assets." .. j .. ".name")
+      if not name then break end
+      r.assets[#r.assets + 1] = { name = name }
+      j = j + 1
+    end
+    releases[#releases + 1] = r
+    k = k + 1
+  end
+  if k == 0 then break end
   page = page + 1
 end
+os.remove(scratch)
 
 -- Newest first, by when each was published (a draft: when it was made).
 local function when(r) return r.published_at or r.created_at or "" end
@@ -252,12 +196,12 @@ for _, p in ipairs(plan) do
   if p.action == "hold" then
     print(line .. ": holds what no newer release has: " .. table.concat(p.unique, ", "))
   elseif p.action == "delete" and delete then
-    if not api("DELETE", api_base .. "/releases/" .. math.tointeger(r.id)) then
-      fail("cannot delete release " .. r.tag_name)
-    end
-    if not api("DELETE", api_base .. "/git/refs/tags/" .. r.tag_name) then
-      fail("release " .. r.tag_name .. " deleted; its tag was not")
-    end
+    local answer = os.tmpname()
+    local gone = api("DELETE", api_base .. "/releases/" .. r.id, answer)
+    local untagged = gone and api("DELETE", api_base .. "/git/refs/tags/" .. r.tag_name, answer)
+    os.remove(answer)
+    if not gone then fail("cannot delete release " .. r.tag_name) end
+    if not untagged then fail("release " .. r.tag_name .. " deleted; its tag was not") end
     print((line:gsub("^  delete ", "  deleted")))
   else
     print(line)
