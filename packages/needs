@@ -39,3 +39,4 @@ square: squared-pg
 sqgen: sqgui
 nvim-sq: neovim
 nvim-tree: nvim-sq
+nvim-sqide: nvim-sq

@@ -87,6 +87,10 @@ nvim-sq/          sqterm's neovim plugin manager (MIT, sqterm's own): neovim's
                   :SqPlugins turns them on and off
 nvim-tree/        nvim-tree.lua 1.20.0 (GPL-3.0), git source: a file tree
                   (:NvimTreeToggle), the first plugin package
+nvim-sqide/       neovim for a phone (MIT, sqterm's own; sqIDE's Code screen
+                  runs with it): every window a tab of its own, the tab strip
+                  tapped, and the actions (Build, Git, Files, and
+                  ~/.config/sqide/actions.lua's) in :SqActions and :SqAction
 sqgen/            sqgen 0.2.0: bin/sqgen, a link to sqgui-gen, for a
                   workspace whose build still runs sqgen
 sqconsole/        squared's Console client (MIT): a debug build's Console in
