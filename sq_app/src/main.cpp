@@ -93,7 +93,9 @@ void squared_main(sq::App& app) {
     sqterm::set_drawer({.title = std::string(sqterm::app_name),
                         .buttons = sqide::screens(),
                         .actions_for = "code:",
-                        .actions = sqide::code_actions()});
+                        .actions = sqide::code_actions(),
+                        // neovim's :SqShow: the GUI editor, at that address.
+                        .message = &sqide::app_message});
     // By their names: so Android can keep them.
     app.stage.add<sqide::WorkspacesScreen>();
     app.stage.add<sqide::HomeScreen>();
@@ -105,6 +107,9 @@ void squared_main(sq::App& app) {
     app.stage.custom("home_view", &sqide::make_home);
     app.stage.custom("new_view", &sqide::make_new);
     app.stage.custom("editor_view", &sqide::make_editor);
-    app.stage.on_surface(&sqterm::Glyphs::restore, &sqterm::glyphs());
+    // A surface made again: the terminal's glyphs and the icons come back.
+    app.stage.on_surface(&sqide::surface, &app.stage);
+    // A layout's icons ("icon": "md-pencil"), from the APK's Nerd Font symbols.
+    app.stage.set_icons(&sqide::icon_for, &app.stage);
     app.stage.push<sqide::WorkspacesScreen>();
 }

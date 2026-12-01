@@ -24,6 +24,7 @@ module;
 export module sqide:editor;
 
 import :ui;
+import sq.icons;
 
 export namespace sqide {
 
@@ -38,6 +39,12 @@ inline constexpr sq::messaging::SnapshotKey edited{"ed.edited"};
 /// socket: {"workspace": DIR, "file": PATH, "line": N}. Nothing when that
 /// neovim is not running (Home starts it at the line instead).
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> go_to{"ed.goto"};
+/// What clangd knows of a model's address, asked of the workspace's own
+/// neovim (nvim-sqide's describe): {"workspace", "file", "line", "address",
+/// "element"?}.
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> describe{"ed.describe"};
+/// Its answer: {"address", "answer": describe's JSON, or "error"}.
+inline constexpr sq::messaging::SnapshotKey described{"ed.described"};
 
 }  // namespace addresses
 
@@ -50,7 +57,8 @@ inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> go_to{
 /// as Workspaces runs square (the model's thread, never the UI's).
 class Editor final {
 public:
-    static constexpr std::array takes{addresses::edit.name(), addresses::go_to.name()};
+    static constexpr std::array takes{addresses::edit.name(), addresses::go_to.name(),
+                                      addresses::describe.name()};
 
     explicit Editor(sqterm::Places places) : places_(std::move(places)) {}
 
@@ -59,13 +67,29 @@ public:
 
 private:
     void go_to(std::string_view request);
+    void describe(sq::messaging::Telegraph& t, std::string_view request);
     sqterm::Places places_;
 };
+
+/// The app's icons: the APK's fonts/SymbolsNerdFontMono-Regular.ttf (Nerd
+/// Fonts 3.4.0, the names sq.icons has), opened the first time one is
+/// asked for. UI thread.
+sq::icons::IconFont& app_icons(sq::Stage& stage);
+/// Stage::set_icons' source (a layout's "icon"): `stage` is the Stage.
+sq::gui::DrawablePtr icon_for(void* stage, std::string_view name);
+/// The drawing surface made again: the terminal's glyphs and the icons.
+void surface(void* stage, sq::graphics::Context& graphics) noexcept;
 
 /// The workspace the editor opens (Home's path). UI thread.
 void set_editor_workspace(std::string path);
 /// Show the GUI editor on the open workspace, over Home.
 void go_editor(sq::Stage& stage);
+/// Show the GUI editor on `workspace`, at the first widget (of any layout)
+/// that binds or taps `address`. UI thread.
+void show_in_editor(sq::Stage& stage, std::string workspace, std::string address);
+/// What a program in a session sent the app (sqterm's Drawer::message): a
+/// Code session's neovim (`code:PATH`) saying `show ADDRESS` (:SqShow).
+void app_message(sq::Stage& stage, std::string_view session, std::string_view text);
 
 /// Whether a workspace has layouts for the editor (sq_app/layouts/).
 [[nodiscard]] bool has_layouts(const std::string& workspace);
@@ -182,6 +206,8 @@ private:
 
     /// Open file `i` (wrapping round): compiled, and shown at the next layout.
     void open(std::size_t i);
+    /// show_in_editor's address, asked for: its widget found and selected.
+    void show_address(const std::string& address);
     void read_again();
     /// The part at (x, y), or nullptr.
     [[nodiscard]] sq::gui::Widget* part_at(float x, float y) const noexcept;
@@ -294,6 +320,17 @@ private:
     /// The C++ under sq_app/src that names `address` ("settings.sound"),
     /// opened in Code at that line; false when none does.
     bool open_address_code(std::string_view address);
+    /// Where the C++ under sq_app/src names `address`: the file (from the
+    /// workspace) and line; nothing when none does.
+    [[nodiscard]] std::optional<std::pair<std::string, std::int64_t>> address_code(
+        std::string_view address) const;
+    /// Ask clangd (through Code's neovim) what the address's types are.
+    void ask_types(const sq::gui::NameEntry& entry);
+    void described(std::string_view json);
+    std::vector<std::string> types_;  ///< the card's: what clangd said, a line each
+    std::string types_for_;           ///< the address they are of
+    std::uint64_t described_sequence_ = 0;
+    bool have_described_ = false;
     /// Code (the workspace's nvim), at a file's line: through its socket
     /// when it runs, else started there.
     void open_code(std::string_view file, std::int64_t line);
@@ -312,6 +349,11 @@ private:
     float tree_last_y_ = 0.0F;
     bool tree_dragged_ = false;
     std::optional<std::int64_t> tree_finger_;
+    /// The icon picker, over the sheet while its `icon` field is chosen.
+    std::unique_ptr<sq::icons::IconPicker> picker_;
+    bool picker_open_ = false;
+    static void icon_chosen(void* context, std::string_view name) noexcept;
+    void open_picker();
     bool sheet_open_ = false;
     std::vector<Field> fields_;
     std::optional<std::size_t> active_field_;

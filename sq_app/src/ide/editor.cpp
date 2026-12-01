@@ -192,6 +192,8 @@ constexpr sq::gui::Size portrait{360.0F, 760.0F};
 constexpr sq::gui::Size landscape{760.0F, 360.0F};
 
 std::string editor_workspace;
+/// An address to show when the editor next acts (show_in_editor).
+std::string editor_show;
 
 std::optional<std::string> read_file(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -264,6 +266,53 @@ void go_editor(sq::Stage& stage) {
     }
 }
 
+void show_in_editor(sq::Stage& stage, std::string workspace, std::string address) {
+    const bool other = workspace != editor_workspace;
+    editor_workspace = std::move(workspace);
+    editor_show = std::move(address);
+    if (other && stage.showing<EditorScreen>()) {
+        stage.replace<EditorScreen>();  // made again, on that workspace
+        return;
+    }
+    go_editor(stage);
+}
+
+void app_message(sq::Stage& stage, std::string_view session, std::string_view text) {
+    constexpr std::string_view code = "code:";
+    constexpr std::string_view show = "show ";
+    if (!session.starts_with(code) || !text.starts_with(show)) {
+        return;
+    }
+    show_in_editor(stage, std::string(session.substr(code.size())),
+                   std::string(text.substr(show.size())));
+}
+
+sq::icons::IconFont& app_icons(sq::Stage& stage) {
+    static sq::icons::IconFont icons;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        constexpr std::string_view path = "fonts/SymbolsNerdFontMono-Regular.ttf";
+        if (sq::files::FileSystem* files = stage.files()) {
+            const sq::files::MapResult font = files->map(sq::files::FileType::Internal, path);
+            if (!font || icons.open(font.file.bytes()).code != sq::font::FaceErrorCode::none) {
+                std::fprintf(stderr, "sqide: %.*s does not open: no icons\n",
+                             static_cast<int>(path.size()), path.data());
+            }
+        }
+    }
+    return icons;
+}
+
+sq::gui::DrawablePtr icon_for(void* stage, std::string_view name) {
+    return app_icons(*static_cast<sq::Stage*>(stage)).icon(name);
+}
+
+void surface(void* stage, sq::graphics::Context& graphics) noexcept {
+    sqterm::Glyphs::restore(&sqterm::glyphs(), graphics);
+    static_cast<void>(app_icons(*static_cast<sq::Stage*>(stage)).restore(graphics));
+}
+
 bool has_layouts(const std::string& workspace) {
     std::error_code error;
     return !workspace.empty() && fs::is_directory(fs::path(workspace) / "sq_app/layouts", error);
@@ -315,9 +364,59 @@ void Editor::go_to(std::string_view request) {
     }
 }
 
+void Editor::describe(sq::messaging::Telegraph& t, std::string_view request) {
+    const auto parsed = sq::data::parse_json(request);
+    const std::string workspace = parsed ? text_of(parsed.value.find("workspace")) : "";
+    const std::string address = parsed ? text_of(parsed.value.find("address")) : "";
+    const auto answer = [&](std::string body) {
+        publish_text(t, addresses::described,
+                     "{\"address\": " + json_string(address) + ", " + body + "}");
+    };
+    const std::string socket = nvim_socket(workspace);
+    std::error_code error;
+    if (workspace.empty() || !fs::exists(socket, error)) {
+        answer(R"("error": "Code is not running: open Code, then ask again")");
+        return;
+    }
+    // luaeval's string: the request, in a Vim string ('' for ').
+    std::string quoted;
+    for (const char c : request) {
+        quoted += c == '\'' ? std::string("''") : std::string(1, c);
+    }
+    const std::string expr =
+        "luaeval('require(\"sqide\").describe_json(_A)', '" + quoted + "')";
+    std::string command = "cd " + shell_quoted(workspace) + " && ";
+    for (const std::string& e : environment(places_)) {
+        const std::size_t eq = e.find('=');
+        command += e.substr(0, eq + 1) + shell_quoted(e.substr(eq + 1)) + " ";
+    }
+    command += shell_quoted(places_.prefix + "/bin/nvim") + " --server " + shell_quoted(socket) +
+               " --remote-expr " + shell_quoted(expr) + " 2>&1";
+    std::string out;
+    int status = -1;
+    if (FILE* pipe = ::popen(command.c_str(), "r")) {
+        std::array<char, 4096> buffer{};
+        while (const std::size_t n = std::fread(buffer.data(), 1, buffer.size(), pipe)) {
+            out.append(buffer.data(), n);
+        }
+        const int raw = ::pclose(pipe);
+        status = WIFEXITED(raw) ? WEXITSTATUS(raw) : -1;
+    }
+    if (status != 0 || !sq::data::parse_json(out)) {
+        answer("\"error\": " +
+               json_string(out.empty() ? "Code's neovim did not answer" : out.substr(0, 400)));
+        return;
+    }
+    answer("\"answer\": " + out);
+}
+
 void Editor::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received) {
     if (received.telegram.address().name == addresses::go_to.name()) {
         go_to({reinterpret_cast<const char*>(received.data.data()), received.data.size()});
+        return;
+    }
+    if (received.telegram.address().name == addresses::describe.name()) {
+        describe(t, {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
         return;
     }
     if (received.telegram.address().name != addresses::edit.name()) {
@@ -608,6 +707,31 @@ void EditorView::open(std::size_t i) {
     invalidate_layout();
 }
 
+void EditorView::show_address(const std::string& address) {
+    // The open file first, then the others in turn.
+    const std::size_t was = file_;
+    for (std::size_t k = 0; k < book_.size(); ++k) {
+        const std::size_t i = (file_ + k) % book_.size();
+        if (i != file_ || !layout_) {
+            open(i);
+        }
+        if (const std::vector<std::size_t> users = users_of(address); !users.empty()) {
+            reselect_ = path_of(*layout_, users.front());
+            message_ = address + ": " + std::to_string(users.size()) + " widget" +
+                       (users.size() == 1 ? "" : "s") + " in " + book_.name(file_);
+            message_bad_ = false;
+            show_pending_ = true;
+            invalidate_layout();
+            return;
+        }
+    }
+    if (file_ != was) {
+        open(was);  // none binds it: back where it was
+    }
+    message_ = "no widget binds " + address + " (Model lists the addresses)";
+    message_bad_ = true;
+}
+
 sq::gui::Size EditorView::preferred_size(sq::gui::Painter& /*painter*/,
                                          const sq::gui::Skin& /*skin*/) const {
     return {320.0F, 480.0F};  // it grows to fill the screen
@@ -617,7 +741,10 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     if (show_pending_) {
         show_pending_ = false;
         if (layout_) {
-            static_cast<void>(view_->show(*layout_, skin));
+            sq::gui::LayoutHooks hooks;
+            hooks.icon = &icon_for;  // the layout's icons, as the app draws them
+            hooks.context = &stage_;
+            static_cast<void>(view_->show(*layout_, skin, hooks));
         } else {
             view_->clear_layout();
         }
@@ -645,6 +772,13 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     grid_y_ = tools_y_ - gap - button_height;
     const float details_height = static_cast<float>(detail_lines + 1) * line;
     details_ = {0.0F, grid_y_ - gap - details_height, width(), details_height};
+    if (picker_) {
+        // Over the top half: the keyboard, for its search, is beneath.
+        picker_->set_bounds(margin, top_bar, width() - (margin * 2.0F),
+                            std::max(240.0F, (height() * 0.5F) - top_bar));
+        picker_->invalidate_layout();
+        picker_->validate_layout(painter, skin);
+    }
     const float view_top = palette_y_ + button_height + gap;
     view_->set_bounds(0.0F, view_top, width(), std::max(0.0F, details_.y - view_top));
     for (sq::gui::Widget* part :
@@ -665,6 +799,18 @@ void EditorView::act(double delta_seconds) {
         if (!first) {  // an answer from before this screen is no one's
             edited({reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
         }
+    }
+    if (const auto shot = stage_.telegraph().snapshot(addresses::described);
+        shot && (!have_described_ || shot->sequence != described_sequence_)) {
+        const bool first = !have_described_;
+        described_sequence_ = shot->sequence;
+        have_described_ = true;
+        if (!first) {
+            described({reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
+        }
+    }
+    if (!editor_show.empty()) {
+        show_address(std::exchange(editor_show, {}));
     }
     view_->act(delta_seconds);
     camera_->act(delta_seconds);
@@ -831,6 +977,10 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     paint_tree_sheet(painter, stage_x, stage_y);
     paint_model_sheet(painter, stage_x, stage_y);
     paint_sheet(painter, stage_x, stage_y);
+    if (picker_open_ && picker_) {
+        painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::shade);
+        sq::gui::paint_tree(*picker_, painter, skin, stage_x, stage_y);
+    }
     drawers_.paint(painter, stage_x, stage_y, width(), height());
 }
 
@@ -902,6 +1052,7 @@ void EditorView::open_properties() {
         case NodeType::button:
             add("text", layout_->text(n.text));
             add("tap", layout_->text(n.tap));
+            add("icon", layout_->text(n.icon));
             add("style", layout_->text(n.style));
             break;
         case NodeType::slider:
@@ -1400,6 +1551,9 @@ bool EditorView::sheet_pointer(const sq::gui::PointerEvent& event) {
             if (*held < 100) {
                 active_field_ = *held;
                 stage_.show_keyboard(true);
+                if (fields_[*held].key == "icon") {
+                    open_picker();  // a name from the icons, not typed
+                }
             } else if (*held < 200) {
                 const std::vector<std::string> offered = suggestions();
                 if (active_field_ && *held - 100 < offered.size()) {
@@ -1419,7 +1573,31 @@ bool EditorView::sheet_pointer(const sq::gui::PointerEvent& event) {
     return true;
 }
 
+void EditorView::open_picker() {
+    if (!picker_) {
+        picker_ = std::make_unique<sq::icons::IconPicker>(app_icons(stage_));
+        picker_->set_on_chosen(&EditorView::icon_chosen, this);
+    }
+    picker_->set_query("");
+    if (active_field_) {
+        picker_->choose(fields_[*active_field_].value);
+    }
+    picker_open_ = true;
+    invalidate_layout();
+}
+
+void EditorView::icon_chosen(void* context, std::string_view name) noexcept {
+    auto& self = *static_cast<EditorView*>(context);
+    if (self.active_field_ && *self.active_field_ < self.fields_.size()) {
+        self.fields_[*self.active_field_].value = std::string(name);
+    }
+    self.picker_open_ = false;
+}
+
 bool EditorView::text_input(std::string_view text) {
+    if (picker_open_ && picker_) {
+        return picker_->text_input(text);
+    }
     if (!sheet_open_ || !active_field_ || text.empty()) {
         return false;
     }
@@ -1433,7 +1611,14 @@ bool EditorView::text_input(std::string_view text) {
     return true;
 }
 
-bool EditorView::key_down(sq::app::Key key, sq::app::KeyModifiers /*modifiers*/) {
+bool EditorView::key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) {
+    if (picker_open_ && picker_) {
+        if (key == sq::app::Key::escape) {
+            picker_open_ = false;
+            return true;
+        }
+        return picker_->key_down(key, modifiers);
+    }
     if (!sheet_open_ || !active_field_) {
         return false;
     }
@@ -1575,7 +1760,7 @@ sq::gui::Rectangle EditorView::model_rows() const noexcept {
 
 sq::gui::Rectangle EditorView::model_button(std::size_t i) const noexcept {
     const sq::gui::Rectangle area = model_rows();
-    const float w = (area.width - (margin * 2.0F) - (gap * 2.0F)) / 3.0F;
+    const float w = (area.width - (margin * 2.0F) - (gap * 3.0F)) / 4.0F;
     return {area.x + margin + (static_cast<float>(i) * (w + gap)),
             area.y + area.height - margin - button_height, w, button_height};
 }
@@ -1623,12 +1808,22 @@ void EditorView::open_code(std::string_view file, std::int64_t line) {
 }
 
 bool EditorView::open_address_code(std::string_view address) {
+    const auto at = address_code(address);
+    if (!at) {
+        return false;
+    }
+    open_code(at->first, at->second);
+    return true;
+}
+
+std::optional<std::pair<std::string, std::int64_t>> EditorView::address_code(
+    std::string_view address) const {
     // Where the C++ names it: "settings.sound", in quotes (a Key's name).
     const std::string quoted = "\"" + std::string(address) + "\"";
     const fs::path src = fs::path(workspace_) / "sq_app" / "src";
     std::error_code error;
     if (!fs::is_directory(src, error)) {
-        return false;
+        return std::nullopt;
     }
     std::vector<fs::path> files;
     for (auto it = fs::recursive_directory_iterator(src, error);
@@ -1644,12 +1839,87 @@ bool EditorView::open_address_code(std::string_view address) {
         std::string text;
         for (std::int64_t n = 1; std::getline(in, text); ++n) {
             if (text.find(quoted) != std::string::npos) {
-                open_code(f.lexically_relative(workspace_).string(), n);
-                return true;
+                return std::pair{f.lexically_relative(workspace_).string(), n};
             }
         }
     }
-    return false;
+    return std::nullopt;
+}
+
+void EditorView::ask_types(const sq::gui::NameEntry& entry) {
+    types_for_ = entry.name;
+    const auto at = address_code(entry.name);
+    if (!at) {
+        types_ = {"no C++ under sq_app/src names it: nothing to ask clangd"};
+        return;
+    }
+    types_ = {"asking clangd (Code's neovim) ..."};
+    const std::string request =
+        "{\"workspace\": " + json_string(workspace_) + ", \"file\": " + json_string(at->first) +
+        ", \"line\": " + std::to_string(at->second) + ", \"address\": " +
+        json_string(entry.name) + ", \"element\": " + json_string(entry.list) + "}";
+    static_cast<void>(stage_.telegraph().do_(addresses::describe, std::string_view(request)));
+}
+
+void EditorView::described(std::string_view json) {
+    const auto parsed = sq::data::parse_json(json);
+    if (!parsed || text_of(parsed.value.find("address")) != types_for_) {
+        return;
+    }
+    types_.clear();
+    if (const std::string error = text_of(parsed.value.find("error")); !error.empty()) {
+        types_.push_back(error);
+        return;
+    }
+    const sq::data::JsonValue* answer = parsed.value.find("answer");
+    if (answer == nullptr) {
+        return;
+    }
+    if (const std::string error = text_of(answer->find("error")); !error.empty()) {
+        types_.push_back(error);
+        return;
+    }
+    // The hover's first line of code: the Key's type.
+    const std::string hover = text_of(answer->find("hover"));
+    for (std::size_t i = 0; i < hover.size();) {
+        const std::size_t end = std::min(hover.find('\n', i), hover.size());
+        std::string l = hover.substr(i, end - i);
+        i = end + 1;
+        if (!l.empty() && !l.starts_with("```") && !l.starts_with("---")) {
+            types_.push_back(std::move(l));
+            if (types_.size() >= 2) {
+                break;
+            }
+        }
+    }
+    if (const sq::data::JsonValue* e = answer->find("element"); e != nullptr) {
+        std::string head = "row: " + text_of(e->find("name"));
+        std::int64_t size = 0;
+        if (const sq::data::JsonValue* s = e->find("size")) {
+            if (const auto* u = s->unsigned_integer_if()) {
+                size = static_cast<std::int64_t>(*u);
+            } else if (const auto* v = s->signed_integer_if()) {
+                size = *v;
+            }
+        }
+        if (size > 0) {
+            head += std::format("  {} bytes  (100 rows: {} KB)", size, (size * 100 + 1023) / 1024);
+        }
+        types_.push_back(std::move(head));
+        std::string fields;
+        if (const sq::data::JsonValue* f = e->find("fields"); f != nullptr && f->array_if()) {
+            for (const auto& field : *f->array_if()) {
+                fields += (fields.empty() ? "" : " · ") + text_of(field.find("name")) + " " +
+                          text_of(field.find("type"));
+            }
+        }
+        if (!fields.empty()) {
+            types_.push_back(std::move(fields));
+        }
+    }
+    if (types_.empty()) {
+        types_.push_back("clangd said nothing of it");
+    }
 }
 
 void EditorView::paint_model_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const {
@@ -1669,7 +1939,12 @@ void EditorView::paint_model_sheet(sq::gui::Painter& painter, float stage_x, flo
         bound = layout_->text(n.bind_text);
         tapped = tap_address(layout_->text(n.tap));
     }
-    const float card_h = model_card_ ? (line * 3.0F) + button_height + (margin * 2.0F) : 0.0F;
+    const bool types_shown = model_card_ && model_card_ < names.size() &&
+                             types_for_ == names[*model_card_].name && !types_.empty();
+    const float card_h =
+        model_card_ ? (line * (3.0F + (types_shown ? static_cast<float>(types_.size()) : 0.0F))) +
+                          button_height + (margin * 2.0F)
+                    : 0.0F;
     const sq::gui::Rectangle list{area.x, area.y, area.width, area.height - card_h};
     painter.push_clip({stage_x + list.x, stage_y + list.y, list.width, list.height});
     for (std::size_t i = 0; i < names.size(); ++i) {
@@ -1714,7 +1989,15 @@ void EditorView::paint_model_sheet(sq::gui::Painter& painter, float stage_x, flo
             (e.note.empty() ? "" : "  ·  " + e.note);
         painter.draw_text(fit(painter, where, w), x, stage_y + top + margin * 0.5F + (line * 2.0F),
                           colour::dim);
-        constexpr std::array<std::string_view, 3> labels{"Widget", "Code", "Close"};
+        if (types_shown) {
+            for (std::size_t i = 0; i < types_.size(); ++i) {
+                painter.draw_text(fit(painter, types_[i], w), x,
+                                  stage_y + top + margin * 0.5F +
+                                      (line * (3.0F + static_cast<float>(i))),
+                                  colour::magenta);
+            }
+        }
+        constexpr std::array<std::string_view, 4> labels{"Widget", "Code", "Types", "Close"};
         for (std::size_t i = 0; i < labels.size(); ++i) {
             const sq::gui::Rectangle b = model_button(i);
             const bool off = i == 0 && users == 0;
@@ -1784,6 +2067,10 @@ bool EditorView::model_pointer(const sq::gui::PointerEvent& event) {
                     return true;
                 }
                 if (inside(model_button(2), event.x, event.y)) {
+                    ask_types(e);
+                    return true;
+                }
+                if (inside(model_button(3), event.x, event.y)) {
                     model_card_.reset();
                     return true;
                 }
@@ -2082,6 +2369,17 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
             }
         }
         std::erase_if(held_, [&](const auto& h) { return h.first == event.pointer_id; });
+        return true;
+    }
+    if (picker_open_ && picker_) {
+        // The picker takes what is on it; a tap beside it puts it away.
+        const sq::gui::Rectangle r{picker_->x(), picker_->y(), picker_->width(),
+                                   picker_->height()};
+        if (inside(r, event.x, event.y) || event.action != sq::gui::PointerAction::down) {
+            static_cast<void>(picker_->pointer_event(inside_of(*picker_, event)));
+        } else {
+            picker_open_ = false;
+        }
         return true;
     }
     if (sheet_open_) {
