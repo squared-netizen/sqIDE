@@ -209,6 +209,7 @@ private:
         add_column,
         remove_row,
         remove_column,
+        model,  ///< the model's addresses (names.json), and what binds each
     };
 
     /// Ask the model for one edit of the open file: sqgui's arguments after
@@ -281,6 +282,29 @@ private:
     std::string reselect_;  ///< the path to select when the file is shown again
     std::uint64_t edited_sequence_ = 0;
     bool have_edited_ = false;
+
+    /// The model pane: every address names.json has, its type and verbs,
+    /// how many widgets here bind it; a card for the one tapped.
+    [[nodiscard]] sq::gui::Rectangle model_rows() const noexcept;
+    [[nodiscard]] sq::gui::Rectangle model_button(std::size_t i) const noexcept;  ///< the card's
+    bool model_pointer(const sq::gui::PointerEvent& event);
+    void paint_model_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const;
+    /// The nodes of this file that bind or tap `address`.
+    [[nodiscard]] std::vector<std::size_t> users_of(std::string_view address) const;
+    /// The C++ under sq_app/src that names `address` ("settings.sound"),
+    /// opened in Code at that line; false when none does.
+    bool open_address_code(std::string_view address);
+    /// Code (the workspace's nvim), at a file's line: through its socket
+    /// when it runs, else started there.
+    void open_code(std::string_view file, std::int64_t line);
+    bool model_open_ = false;
+    float model_scroll_ = 0.0F;
+    float model_press_y_ = 0.0F;
+    float model_last_y_ = 0.0F;
+    bool model_dragged_ = false;
+    std::optional<std::int64_t> model_finger_;
+    std::optional<std::size_t> model_card_;  ///< the address shown in the card
+    std::size_t model_next_ = 0;             ///< which of its widgets Widget selects next
 
     bool tree_open_ = false;
     float tree_scroll_ = 0.0F;  ///< how far down the tree is scrolled
