@@ -80,6 +80,12 @@ inline constexpr sq::messaging::SnapshotKey sessions{"term.sessions"};
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> copy{"term.copy"};
 /// That text, UTF-8, as Terminal::copy_text makes it: for the clipboard.
 inline constexpr sq::messaging::SnapshotKey copied{"term.copied"};
+/// A program's message to the app (OSC 7766, sq::term's app message): the
+/// session's name, a tab, then the text: "code:/path\tshow settings.sound".
+/// What it means is the app's (sqIDE's GUI editor shows the address);
+/// sqterm itself asks nothing of it. The Shell's fourth snapshot: squared's
+/// default of 4 is enough for sqterm; an app with more parts says more.
+inline constexpr sq::messaging::SnapshotKey app_message{"term.app_message"};
 
 }  // namespace addresses
 
@@ -124,11 +130,17 @@ struct SessionAction {
 /// A right drawer too, swiped in from the right edge, while the session
 /// shown is one the app named (term.open_session) with a name starting
 /// `actions_for` ("code:"): its `actions`, each typed into it when tapped.
+///
+/// `message`: what a program in a session sent the app (OSC 7766,
+/// term.app_message): the session's name and the text, on the UI thread,
+/// while the terminal is shown (sqIDE's: `show ADDRESS` from neovim opens
+/// the GUI editor there). None: sqterm's, which asks nothing of them.
 struct Drawer {
     std::string title = "sqterm";
     std::vector<DrawerButton> buttons;
     std::string actions_for;
     std::vector<SessionAction> actions;
+    void (*message)(sq::Stage& stage, std::string_view session, std::string_view text) = nullptr;
 };
 void set_drawer(Drawer drawer);
 
@@ -430,6 +442,8 @@ private:
     std::optional<sq::term::ScreenView> view_;
     std::uint64_t sequence_ = 0;
     std::uint64_t copied_sequence_ = 0;  ///< the last copied text given to the clipboard
+    std::uint64_t message_sequence_ = 0;  ///< the last app message handed on
+    bool have_message_ = false;           ///< one read since the view was made
     /// A paste being sent, in pieces the Telegraph takes (empty: none).
     std::string paste_;
     std::size_t pasted_ = 0;

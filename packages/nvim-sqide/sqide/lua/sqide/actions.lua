@@ -42,6 +42,7 @@ return {
       { name = "rename", run = function() vim.lsp.buf.rename() end },
       { name = "hover", run = function() vim.lsp.buf.hover() end },
       { name = "fixes", run = function() vim.lsp.buf.code_action() end },
+      { name = "show in GUI editor", run = function() require("sqide").show("") end },
     },
   },
   {

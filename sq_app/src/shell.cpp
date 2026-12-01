@@ -358,6 +358,15 @@ void Shell::readable(sq::messaging::Telegraph& t, int fd) {
     }
     const sq::term::TerminalEvents events = session.terminal.take_events();
     bool listed = events.title;  // its title changed: the list says it
+    if (events.app) {
+        // A message for the app: which session sent it, and what it says.
+        const std::string message = session.name + "\t" + std::string(session.terminal.app_message());
+        const std::span<std::byte> room = t.snapshot(addresses::app_message, message.size());
+        if (room.size() >= message.size()) {
+            std::memcpy(room.data(), message.data(), message.size());
+            static_cast<void>(t.publish(addresses::app_message, message.size()));
+        }
+    }
     if (session.pty.closed()) {
         ended(t, session);
         listed = true;
