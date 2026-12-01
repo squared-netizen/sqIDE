@@ -333,6 +333,34 @@ function M.describe_json(request_json)
   return vim.json.encode(done and out or { error = tostring(out) })
 end
 
+-- ---- show: from the code to sqIDE's GUI editor
+
+--- The model's address at the cursor: the quoted name it is in
+--- ("settings.sound"), else the dotted word under it.
+function M.address_at_cursor()
+  local line = vim.api.nvim_get_current_line()
+  local col = vim.api.nvim_win_get_cursor(0)[2] + 1
+  for start, name, stop in line:gmatch('()"([%w_]+%.[%w_.]+)"()') do
+    if col >= start and col < stop then
+      return name
+    end
+  end
+  local word = vim.fn.expand("<cWORD>"):match("([%w_]+%.[%w_.]*[%w_])")
+  return word
+end
+
+--- Tell the app neovim runs in (sqIDE, through its terminal: OSC 7766) to
+--- show `address` in the GUI editor: the widget bound to it, selected.
+function M.show(address)
+  address = address ~= "" and address or M.address_at_cursor()
+  if not address then
+    vim.notify("sqide: no address here (\"settings.sound\")", vim.log.levels.WARN)
+    return
+  end
+  vim.api.nvim_chan_send(vim.v.stderr, "\027]7766;show " .. address .. "\a")
+  vim.notify("sqide: " .. address .. ": in the GUI editor")
+end
+
 --- :SqActions: a group, then one of its actions.
 function M.pick()
   local groups = M.actions()
@@ -455,6 +483,9 @@ function M.setup(options)
     })
   end
   vim.api.nvim_create_user_command("SqActions", M.pick, { desc = "sqide: the actions, to pick from" })
+  vim.api.nvim_create_user_command("SqShow", function(command)
+    M.show(command.args)
+  end, { nargs = "?", desc = "sqide: the address here, in sqIDE's GUI editor" })
   vim.api.nvim_create_user_command("SqAction", function(command)
     local action = M.find(command.args)
     if not action then
