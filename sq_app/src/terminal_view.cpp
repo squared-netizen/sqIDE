@@ -389,6 +389,12 @@ void TerminalView::act(double delta_seconds) {
     if (pressing_ && !moved_) {
         held_ += delta_seconds;
         if (held_ >= long_press_seconds) {
+            if (program_touch_) {
+                // A full-screen program's touch, held: the terminal's selection
+                // takes the rest of it (the program was sent nothing yet).
+                program_.stop();
+                program_touch_ = false;
+            }
             long_press();
         }
     }
@@ -1047,8 +1053,23 @@ bool TerminalView::pointer_event(const sq::gui::PointerEvent& event) {
     // a touch between them).
     if (event.action == PointerAction::down) {
         program_touch_ = view_ && ProgramPane::wanted(view_->modes()) && !selecting_ && !bar_shown_;
+        if (program_touch_) {
+            // Held still, it may yet be a long press: the terminal's selection,
+            // as in Termux (the pane sends nothing until the finger moves or lifts).
+            press_x_ = event.x;
+            press_y_ = event.y;
+            held_ = 0.0;
+            moved_ = false;
+            pressing_ = true;
+        }
     }
     if (program_touch_ && view_) {
+        if (event.action == PointerAction::move &&
+            std::hypot(event.x - press_x_, event.y - press_y_) > slop_units) {
+            moved_ = true;
+        } else if (event.action != PointerAction::move) {
+            pressing_ = false;
+        }
         std::string out;
         program_.pointer(event, view_->modes(),
                          {.cell_w = cell_w_,
