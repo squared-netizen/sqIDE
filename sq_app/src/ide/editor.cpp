@@ -1233,6 +1233,10 @@ void EditorView::open_properties() {
         case NodeType::image:
             add("text", layout_->text(n.text));
             break;
+        case NodeType::help:
+            add("text", layout_->text(n.text));  // what its card says
+            add("style", layout_->text(n.style));
+            break;
         case NodeType::choice: {
             // Its items, one a line in the layout: here "Off, On".
             std::string items(layout_->text(n.text));
