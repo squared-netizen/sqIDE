@@ -21,6 +21,8 @@ export import :number_field;
 export import :help_marker;
 export import :layout_class;
 export import :tabbed_pane;
+export import :drawer;
+export import :flow;
 export import :image;
 export import :input;
 export import :instantiate;
