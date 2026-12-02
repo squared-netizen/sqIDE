@@ -4,6 +4,10 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 //
+// FROZEN (sqIDE rebuild, Sprint 0): EditorView paints and hit-tests by hand, and
+// is replaced by squared widgets in Sprint 3 (the design doc "sqIDE rebuild:
+// real widgets, adaptive layout, CodeEditor"). Fixes only; no new features.
+//
 //   The files: sq_app/names.json and sq_app/layouts/*.json, read as the
 //   build reads them (squared's layout_file, as sqgui.reading does), so a
 //   problem here is the build's, in its words. Read on the UI thread: they

@@ -3,6 +3,10 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 //
+// FROZEN (sqIDE rebuild, Sprint 0): Drawers paints and hit-tests by hand, and
+// is replaced by squared widgets in Sprint 2 (the design doc "sqIDE rebuild:
+// real widgets, adaptive layout, CodeEditor"). Fixes only; no new features.
+//
 //   The left drawer, on every screen, moves between screens: Workspaces,
 //   Home (once a workspace is open), Terminal. A swipe in from the left edge.
 //   The right drawer holds what the screen itself does (New, Refresh;

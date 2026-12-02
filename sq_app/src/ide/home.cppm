@@ -3,6 +3,10 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 //
+// FROZEN (sqIDE rebuild, Sprint 0): HomeView paints and hit-tests by hand, and
+// is replaced by squared widgets in Sprint 2 (the design doc "sqIDE rebuild:
+// real widgets, adaptive layout, CodeEditor"). Fixes only; no new features.
+//
 //   The buttons: sqmake's verbs for this build file (Build always; Run,
 //   Test, Install as it says) and its actions, from ws.home, after Code
 //   (the workspace's own nvim, in a session of its own) and GUI editor
