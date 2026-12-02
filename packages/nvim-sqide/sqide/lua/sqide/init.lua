@@ -477,17 +477,19 @@ _G.SqideTabClick = function(number)
 end
 
 --- The status line at the bottom: the tabs, each a tap to go to; where the
---- cursor is; and an "x" at the end that closes the tab shown.
+--- cursor is; and an "x" at the end that closes the tab shown. A click field
+--- names a Vim function, so a Lua one is `v:lua.<name>`: a bare Lua name is
+--- no function to nvim, and the tap does nothing.
 function M.bottom_tabs()
   local parts = {}
   local current = vim.api.nvim_get_current_tabpage()
   for number, tab in ipairs(vim.api.nvim_list_tabpages()) do
     local group = tab == current and "%#TabLineSel#" or "%#TabLine#"
     local label = tab_name(tab):gsub("%%", "%%%%")
-    parts[#parts + 1] = string.format("%s%%%d@SqideTabClick@ %d %s %%X", group, number, number, label)
+    parts[#parts + 1] = string.format("%s%%%d@v:lua.SqideTabClick@ %d %s %%X", group, number, number, label)
   end
   parts[#parts + 1] = "%#TabLineFill# %= %f%m  %l:%c "
-  parts[#parts + 1] = "%#TabLineSel#%0@SqideTabClick@ x %X"
+  parts[#parts + 1] = "%#TabLineSel#%0@v:lua.SqideTabClick@ x %X"
   return table.concat(parts)
 end
 
