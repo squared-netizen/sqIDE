@@ -30,6 +30,16 @@ constexpr std::size_t detail_lines = 3;
 constexpr float pan_speed = 700.0F;
 /// The pads' side now: small, over the canvas's bottom corners.
 constexpr float pad_small = 96.0F;
+/// How fast the camera zooms in its zoom mode, pushed all the way: e-folds a second.
+constexpr float zoom_speed = 1.6F;
+/// A press on the camera pad this long, unmoved, locks or unlocks it.
+constexpr double lock_press = 0.6;
+/// Two taps on the camera pad this close: its zoom mode, on or off.
+constexpr double double_tap = 0.35;
+/// The share of the pointer pad, from each edge, where a finger keeps the
+/// pointer going; at the very edge, this fast (view units a second).
+constexpr float edge_band = 0.18F;
+constexpr float edge_speed = 600.0F;
 /// A tool's button in landscape: its icon over its words.
 constexpr float tool_width = 64.0F;
 constexpr float tool_height = 48.0F;
@@ -143,10 +153,10 @@ std::string address_line(const sq::gui::NameEntry& e) {
         }
     }
     if (!verbs.empty()) {
-        out += (out.empty() ? "" : " · ") + verbs;
+        out += (out.empty() ? "" : " | ") + verbs;
     }
     if (e.uid) {
-        out += " · per row";
+        out += " | per row";
     }
     return out;
 }
@@ -228,13 +238,13 @@ std::string fit(sq::gui::Painter& painter, std::string text, float width) {
     if (painter.measure_text(text).width <= width) {
         return text;
     }
-    while (!text.empty() && painter.measure_text(text + "…").width > width) {
+    while (!text.empty() && painter.measure_text(text + "...").width > width) {
         text.pop_back();
         while (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0U) == 0x80U) {
             text.pop_back();
         }
     }
-    return text + "…";
+    return text + "...";
 }
 
 std::string_view alignment_name(sq::gui::Alignment a) noexcept {
@@ -851,6 +861,109 @@ void EditorView::act(double delta_seconds) {
     view_->act(delta_seconds);
     camera_->act(delta_seconds);
     pad_->act(delta_seconds);
+    act_pads(delta_seconds);
+    keep_camera();
+}
+
+void EditorView::watch_pad(const sq::gui::Widget& part, const sq::gui::PointerEvent& local) {
+    using sq::gui::PointerAction;
+    if (&part == camera_.get()) {
+        if (local.action == PointerAction::down && !camera_finger_) {
+            camera_finger_ = local.pointer_id;
+            camera_down_x_ = local.x;
+            camera_down_y_ = local.y;
+            camera_down_for_ = 0.0;
+            camera_moved_ = false;
+            camera_long_ = false;
+        } else if (camera_finger_ && *camera_finger_ == local.pointer_id) {
+            constexpr float slop = 12.0F;
+            if (std::hypot(local.x - camera_down_x_, local.y - camera_down_y_) > slop) {
+                camera_moved_ = true;
+            }
+            if (local.action == PointerAction::up && !camera_moved_ && !camera_long_ &&
+                camera_down_for_ < lock_press) {
+                // A tap; the second soon after it: zoom mode, on or off.
+                if (since_camera_tap_ < double_tap) {
+                    camera_mode_ =
+                        camera_mode_ == CameraMode::zoom ? CameraMode::pan : CameraMode::zoom;
+                    message_ = camera_mode_ == CameraMode::zoom
+                                   ? "camera: zoom (push up, in; down, out; double tap: pan)"
+                                   : "camera: pan";
+                    message_bad_ = false;
+                    since_camera_tap_ = 1e9;
+                } else {
+                    since_camera_tap_ = 0.0;
+                }
+            }
+            if (local.action != PointerAction::move) {
+                camera_finger_.reset();
+            }
+        }
+        return;
+    }
+    if (&part == pad_.get()) {
+        if (local.action == PointerAction::down && !pad_finger_) {
+            pad_finger_ = local.pointer_id;
+        }
+        if (pad_finger_ && *pad_finger_ == local.pointer_id) {
+            pad_finger_x_ = local.x;
+            pad_finger_y_ = local.y;
+            if (local.action != PointerAction::move && local.action != PointerAction::down) {
+                pad_finger_.reset();
+            }
+        }
+    }
+}
+
+void EditorView::act_pads(double seconds) {
+    since_camera_tap_ += seconds;
+    // A press held still on the camera pad: locked, or unlocked.
+    if (camera_finger_ && !camera_moved_ && !camera_long_) {
+        camera_down_for_ += seconds;
+        if (camera_down_for_ >= lock_press) {
+            camera_long_ = true;
+            if (camera_mode_ == CameraMode::locked) {
+                camera_mode_ = CameraMode::pan;
+                message_ = "camera: unlocked";
+            } else {
+                camera_mode_ = CameraMode::locked;
+                locked_at_ = view_->camera();
+                message_ = "camera: locked (long press: unlock)";
+            }
+            message_bad_ = false;
+        }
+    }
+    // A finger at the pointer pad's edge: the pointer keeps going that way,
+    // faster the nearer the edge, as if the pad went on.
+    if (pad_finger_ && pad_->touched() && !preview_) {
+        const float w = pad_->width();
+        const float h = pad_->height();
+        const auto push = [](float at, float side) {
+            const float band = side * edge_band;
+            if (band <= 0.0F) {
+                return 0.0F;
+            }
+            if (at < band) {
+                return -std::min(1.0F, (band - at) / band);
+            }
+            if (at > side - band) {
+                return std::min(1.0F, (at - (side - band)) / band);
+            }
+            return 0.0F;
+        };
+        const float px = push(pad_finger_x_, w);
+        const float py = push(pad_finger_y_, h);
+        if (px != 0.0F || py != 0.0F) {
+            const float step = edge_speed * static_cast<float>(seconds);
+            moved(this, px * step, py * step);
+        }
+    }
+}
+
+void EditorView::keep_camera() noexcept {
+    if (camera_mode_ == CameraMode::locked) {
+        view_->set_camera(locked_at_);
+    }
 }
 
 std::vector<std::string> EditorView::describe() const {
@@ -887,7 +1000,7 @@ std::vector<std::string> EditorView::describe() const {
 
     std::string cell;
     const auto add = [&cell](std::string_view word) {
-        cell += (cell.empty() ? "" : " · ") + std::string(word);
+        cell += (cell.empty() ? "" : " | ") + std::string(word);
     };
     if (n.grow_x || n.grow_y) {
         add(n.grow_x && n.grow_y ? "grow" : (n.grow_x ? "grow x" : "grow y"));
@@ -904,7 +1017,7 @@ std::vector<std::string> EditorView::describe() const {
     add("align " + std::string(alignment_name(n.align_x)) + "," +
         std::string(alignment_name(n.align_y)));
     const sq::gui::Rectangle at = view_->design_bounds_of(node);
-    add(std::to_string(static_cast<int>(at.width)) + "×" +
+    add(std::to_string(static_cast<int>(at.width)) + "x" +
         std::to_string(static_cast<int>(at.height)) + " at " +
         std::to_string(static_cast<int>(at.x)) + "," + std::to_string(static_cast<int>(at.y)));
     lines.push_back(std::move(cell));
@@ -920,7 +1033,7 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     // The file, and where the selected widget is in it.
     std::string title = "GUI editor";
     if (book_.size() > 0) {
-        title += "  ·  " + book_.name(file_) + ".json  (" + std::to_string(file_ + 1) + "/" +
+        title += "  |  " + book_.name(file_) + ".json  (" + std::to_string(file_ + 1) + "/" +
                  std::to_string(book_.size()) + ")";
     }
     painter.draw_text(fit(painter, title, text_width), x, stage_y + (margin * 0.5F), colour::cyan);
@@ -1042,8 +1155,19 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     // The pads, each named.
     sq::gui::paint_tree(*camera_, painter, skin, stage_x, stage_y);
     sq::gui::paint_tree(*pad_, painter, skin, stage_x, stage_y);
-    painter.draw_text("camera", stage_x + camera_->x() + 6.0F, stage_y + camera_->y() + 4.0F,
-                      colour::dim);
+    // The camera pad's mode, in its colour: red locked, lighter zooming.
+    const sq::gui::Rectangle cam{stage_x + camera_->x(), stage_y + camera_->y(), camera_->width(),
+                                 camera_->height()};
+    if (camera_mode_ == CameraMode::locked) {
+        painter.fill_rectangle(cam, {.red = 0.9F, .green = 0.1F, .blue = 0.1F, .alpha = 0.45F});
+    } else if (camera_mode_ == CameraMode::zoom) {
+        painter.fill_rectangle(cam, {.red = 1.0F, .green = 1.0F, .blue = 1.0F, .alpha = 0.22F});
+    }
+    const char* camera_name = camera_mode_ == CameraMode::locked ? "locked"
+                              : camera_mode_ == CameraMode::zoom ? "zoom"
+                                                                 : "camera";
+    painter.draw_text(camera_name, stage_x + camera_->x() + 6.0F, stage_y + camera_->y() + 4.0F,
+                      camera_mode_ == CameraMode::pan ? colour::dim : colour::text);
     painter.draw_text("pointer", stage_x + pad_->x() + 6.0F, stage_y + pad_->y() + 4.0F,
                       colour::dim);
 
@@ -1288,8 +1412,11 @@ void EditorView::open_properties() {
     hooks.suggest = &EditorView::sheet_suggest;
     hooks.pick_icon = &EditorView::sheet_pick_icon;
     const sq::gui::Rectangle here = sq::gui::root_bounds(*this);
-    const sq::gui::Size size{here.width, std::max(240.0F, (here.height * 0.6F) - top_bar)};
-    auto sheet = std::make_unique<PropertiesSheet>("Properties  ·  " + path_, fields_, hooks, size);
+    // In landscape, the whole height below the bar: a short screen showed
+    // three rows. Upright, the top 60%: the keyboard covers the rest.
+    const float tall = wide() ? here.height - top_bar - margin : (here.height * 0.6F) - top_bar;
+    const sq::gui::Size size{here.width, std::max(240.0F, tall)};
+    auto sheet = std::make_unique<PropertiesSheet>("Properties  |  " + path_, fields_, hooks, size);
     PropertiesSheet* made = sheet.get();
     if (popups->open(*this, std::move(sheet), {here.x, here.y + top_bar, here.width, 0.0F},
                      sq::gui::PopupPlace::below, &EditorView::sheet_closed, this) == nullptr) {
@@ -1877,7 +2004,7 @@ void EditorView::open_code(std::string_view file, std::int64_t line) {
     }
     const std::string folder = workspace_.substr(workspace_.find_last_of('/') + 1);
     const std::string request = "{\"name\": " + json_string("code:" + workspace_) +
-                                ", \"label\": " + json_string("Code · " + folder) +
+                                ", \"label\": " + json_string("Code | " + folder) +
                                 ", \"command\": " + json_string(nvim) + "}";
     static_cast<void>(
         stage_.telegraph().do_(sqterm::addresses::open_session, std::string_view(request)));
@@ -1986,7 +2113,7 @@ void EditorView::described(std::string_view json) {
         std::string fields;
         if (const sq::data::JsonValue* f = e->find("fields"); f != nullptr && f->array_if()) {
             for (const auto& field : *f->array_if()) {
-                fields += (fields.empty() ? "" : " · ") + text_of(field.find("name")) + " " +
+                fields += (fields.empty() ? "" : " | ") + text_of(field.find("name")) + " " +
                           text_of(field.find("type"));
             }
         }
@@ -2063,7 +2190,7 @@ void EditorView::paint_model_sheet(sq::gui::Painter& painter, float stage_x, flo
         const std::string where =
             (users == 0 ? std::string("no widget here binds it")
                         : std::to_string(users) + " widget" + (users == 1 ? "" : "s") + " here") +
-            (e.note.empty() ? "" : "  ·  " + e.note);
+            (e.note.empty() ? "" : "  |  " + e.note);
         painter.draw_text(fit(painter, where, w), x, stage_y + top + margin * 0.5F + (line * 2.0F),
                           colour::dim);
         if (types_shown) {
@@ -2455,6 +2582,15 @@ void EditorView::selected(void* context, std::size_t node) noexcept {
 
 void EditorView::held(void* context, float x, float y, double seconds) noexcept {
     auto& self = *static_cast<EditorView*>(context);
+    if (self.camera_mode_ == CameraMode::locked) {
+        return;
+    }
+    if (self.camera_mode_ == CameraMode::zoom) {
+        // Pushed up (y below 0), in; down, out: about the view's middle.
+        const float factor = std::exp(-y * zoom_speed * static_cast<float>(seconds));
+        self.view_->zoom_by(factor, self.view_->width() * 0.5F, self.view_->height() * 0.5F);
+        return;
+    }
     // Pushed right, the camera goes right: what it shows moves left.
     const float step = pan_speed * static_cast<float>(seconds);
     self.view_->pan(-x * step, -y * step);
@@ -2619,7 +2755,9 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
         }
         if (sq::gui::Widget* part = part_at(event.x, event.y)) {
             held_.emplace_back(event.pointer_id, part);
+            watch_pad(*part, inside_of(*part, event));
             static_cast<void>(part->pointer_event(inside_of(*part, event)));
+            keep_camera();
         }
         return true;
     }
@@ -2632,7 +2770,9 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
     if (event.action != PointerAction::move) {
         held_.erase(found);
     }
+    watch_pad(*part, inside_of(*part, event));
     static_cast<void>(part->pointer_event(inside_of(*part, event)));
+    keep_camera();
     return true;
 }
 
@@ -2654,6 +2794,9 @@ bool EditorView::pinch(const sq::gui::PinchEvent& event) {
     if (event.phase == sq::gui::PinchPhase::begin) {
         pinch_on_view_ =
             inside({view_->x(), view_->y(), view_->width(), view_->height()}, event.x, event.y);
+    }
+    if (pinch_on_view_ && camera_mode_ == CameraMode::locked) {
+        return false;  // the camera is locked: a pinch zooms the editor's UI, as on any screen
     }
     if (pinch_on_view_) {
         sq::gui::PinchEvent local = event;
