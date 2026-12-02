@@ -390,6 +390,29 @@ private:
     /// Which part each finger went down on, until it is lifted.
     std::vector<std::pair<std::int64_t, sq::gui::Widget*>> held_;
     bool pinch_on_view_ = false;
+
+    /// The camera pad's modes: a long press locks the camera (no pan, no
+    /// zoom: a drag and drop is safer; a pinch zooms the editor's own UI);
+    /// a double tap zooms (pushed up, in; down, out). Either again: off.
+    enum class CameraMode : std::uint8_t { pan, locked, zoom };
+    CameraMode camera_mode_ = CameraMode::pan;
+    sq::gui::LayoutView::Camera locked_at_{};  ///< where a locked camera stays
+    std::optional<std::int64_t> camera_finger_;
+    float camera_down_x_ = 0.0F;
+    float camera_down_y_ = 0.0F;
+    double camera_down_for_ = 0.0;
+    bool camera_moved_ = false;      ///< past a tap's slop: a push, not a press
+    bool camera_long_ = false;       ///< this press locked or unlocked
+    double since_camera_tap_ = 1e9;  ///< from the last tap, for a double
+    /// The pointer pad's finger, in its own units: at an edge, the pointer
+    /// keeps going that way.
+    std::optional<std::int64_t> pad_finger_;
+    float pad_finger_x_ = 0.0F;
+    float pad_finger_y_ = 0.0F;
+    /// What a finger on a pad does to the editor beside the pad's own work.
+    void watch_pad(const sq::gui::Widget& part, const sq::gui::PointerEvent& local);
+    void act_pads(double seconds);
+    void keep_camera() noexcept;  ///< a locked camera put back where it was
 };
 
 /// The screen: over Home, from its GUI editor button.

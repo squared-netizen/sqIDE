@@ -407,10 +407,10 @@ void WorkspacesView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*ski
         painter.draw_text(c.title.empty() ? c.id : c.title, x, y, colour::text);
         std::string second = c.id + "  " + c.version;
         if (!c.template_id.empty()) {
-            second += "  ·  " + c.template_id;
+            second += "  |  " + c.template_id;
         }
         if (c.form == "compressed") {
-            second += "  ·  .sq";
+            second += "  |  .sq";
         }
         painter.draw_text(second, x, y + 24.0F, colour::dim);
         painter.draw_text(c.path, x, y + 48.0F, colour::dim);

@@ -1,12 +1,13 @@
 # nvim-sqide: neovim for a phone's screen (MIT, sqterm's own: built from this
 # folder, no download), the plugin sqIDE's Code screen runs with, and anyone's
-# neovim here: every window a tab of its own, the tab strip tapped to change,
-# and the actions (Build, Git, Files, and the user's) in :SqActions.
+# neovim here: every window a tab of its own, the tab strip (at the bottom)
+# tapped to change, and the actions (Build, Git, Files, and the user's) in
+# :SqActions.
 # sqide/lua/sqide/init.lua says how. Loaded by nvim-sq, which it needs.
 #
 #   share/nvim/site/pack/sq/opt/nvim-sqide/
 
-version=0.1.2
+version=0.1.3
 license="MIT"
 file=
 top=

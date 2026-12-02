@@ -29,13 +29,13 @@ std::string fit(sq::gui::Painter& painter, std::string text, float width) {
     if (painter.measure_text(text).width <= width) {
         return text;
     }
-    while (!text.empty() && painter.measure_text(text + "…").width > width) {
+    while (!text.empty() && painter.measure_text(text + "...").width > width) {
         text.pop_back();
         while (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0U) == 0x80U) {
             text.pop_back();  // a whole UTF-8 character at a time
         }
     }
-    return text + "…";
+    return text + "...";
 }
 
 }  // namespace

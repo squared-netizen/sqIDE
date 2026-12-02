@@ -45,13 +45,13 @@ std::string fit(sq::gui::Painter& painter, std::string text, float width) {
     if (painter.measure_text(text).width <= width) {
         return text;
     }
-    while (!text.empty() && painter.measure_text(text + "…").width > width) {
+    while (!text.empty() && painter.measure_text(text + "...").width > width) {
         text.pop_back();
         while (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0U) == 0x80U) {
             text.pop_back();
         }
     }
-    return text + "…";
+    return text + "...";
 }
 
 }  // namespace
@@ -164,7 +164,7 @@ void HomeView::read_home(std::string_view json) {
         subtitle_ = id + "  " + text_of(info->find("version"));
         if (const sq::data::JsonValue* made = info->find("made_from")) {
             if (const std::string from = text_of(made->find("template")); !from.empty()) {
-                subtitle_ += "  ·  " + from;
+                subtitle_ += "  |  " + from;
             }
         }
     }
@@ -323,7 +323,7 @@ void HomeView::open_code(std::string_view file, std::int64_t line) {
     }
     const std::string folder = path_.substr(path_.find_last_of('/') + 1);
     const std::string request = "{\"name\": " + json_string("code:" + path_) + ", \"label\": " +
-                                json_string("Code · " + (title_.empty() ? folder : title_)) +
+                                json_string("Code | " + (title_.empty() ? folder : title_)) +
                                 ", \"command\": " + json_string(nvim) + "}";
     static_cast<void>(
         stage_.telegraph().do_(sqterm::addresses::open_session, std::string_view(request)));
@@ -488,7 +488,7 @@ void HomeView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, f
         const sq::graphics::Color c = run_state_ == "done"      ? colour::cyan
                                       : run_state_ == "running" ? colour::text
                                                                 : colour::magenta;
-        painter.draw_text(fit(painter, run_title_ + "  ·  " + said, text_width), x, y, c);
+        painter.draw_text(fit(painter, run_title_ + "  |  " + said, text_width), x, y, c);
         y += line;
         painter.draw_text(fit(painter, "ran: " + run_command_, text_width), x, y, colour::dim);
         y += line;

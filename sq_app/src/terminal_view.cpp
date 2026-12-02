@@ -112,6 +112,9 @@ constexpr sq::graphics::Color bar_pressed_color{
     .red = 0.30F, .green = 0.30F, .blue = 0.34F, .alpha = 1.0F};
 constexpr sq::graphics::Color drawer_shade_color{
     .red = 0.0F, .green = 0.0F, .blue = 0.0F, .alpha = 0.45F};
+/// The drawer's own buttons, before the app's and the sessions: Keyboard,
+/// New session, Exit.
+constexpr std::size_t drawer_fixed = 3;
 constexpr sq::graphics::Color drawer_button_color{
     .red = 0.26F, .green = 0.26F, .blue = 0.29F, .alpha = 1.0F};
 constexpr sq::graphics::Color bar_text_color{
@@ -292,11 +295,11 @@ void TerminalView::act(double delta_seconds) {
     fit();
     // A session held in the drawer: its menu (name it, Ctrl-C, Ctrl-D, close).
     const std::size_t apps = the_drawer().buttons.size();
-    if (drawer_open_ && drawer_press_ && drawer_held_ && *drawer_held_ >= 2 + apps &&
-        *drawer_held_ - 2 - apps < sessions_.size()) {
+    if (drawer_open_ && drawer_press_ && drawer_held_ && *drawer_held_ >= drawer_fixed + apps &&
+        *drawer_held_ - drawer_fixed - apps < sessions_.size()) {
         drawer_hold_ += delta_seconds;
         if (drawer_hold_ >= long_press_seconds) {
-            menu_ = *drawer_held_ - 2 - apps;
+            menu_ = *drawer_held_ - drawer_fixed - apps;
             renaming_ = false;
             drawer_open_ = false;
             drawer_press_ = false;
@@ -583,26 +586,32 @@ sq::gui::Rectangle TerminalView::drawer() const noexcept {
     return {0.0F, 0.0F, std::min(width() * 0.75F, drawer_width_units), height()};
 }
 
-// The drawer's buttons, as Termux's drawer has them: 0 Keyboard and 1 New
-// session along the bottom; then the app's buttons (sqIDE's screens, sqterm's
-// Settings) from the top; then the sessions, one a row, the shown one lit.
+// The drawer's buttons: 0 Keyboard and 2 Exit along the bottom (every exit
+// is at the bottom, in a thumb's reach), 1 New session above them; then the
+// app's buttons (sqIDE's screens, sqterm's Settings) from the top; then the
+// sessions, one a row, the shown one lit.
 std::size_t TerminalView::drawer_count() const noexcept {
-    return 2 + the_drawer().buttons.size() + sessions_.size();
+    return drawer_fixed + the_drawer().buttons.size() + sessions_.size();
 }
 
 sq::gui::Rectangle TerminalView::drawer_button(std::size_t i) const noexcept {
     const sq::gui::Rectangle pane = drawer();
     const float half = (pane.width - (drawer_margin_units * 3.0F)) * 0.5F;
     const float bottom = pane.height - drawer_margin_units - button_height_units;
+    const float step = button_height_units + drawer_margin_units;
     if (i == 0) {
         return {drawer_margin_units, bottom, half, button_height_units};
     }
-    if (i == 1) {
+    if (i == 2) {
         return {(drawer_margin_units * 2.0F) + half, bottom, half, button_height_units};
     }
+    if (i == 1) {
+        return {drawer_margin_units, bottom - step, pane.width - (drawer_margin_units * 2.0F),
+                button_height_units};
+    }
     // The app's buttons, then the sessions, from the top.
-    const float step = button_height_units + drawer_margin_units;
-    return {drawer_margin_units, (drawer_margin_units * 4.0F) + (static_cast<float>(i - 2) * step),
+    return {drawer_margin_units,
+            (drawer_margin_units * 4.0F) + (static_cast<float>(i - drawer_fixed) * step),
             pane.width - (drawer_margin_units * 2.0F), button_height_units};
 }
 
@@ -627,12 +636,13 @@ void TerminalView::paint_drawer(sq::gui::Painter& painter, float x0, float y0) c
     const std::size_t apps = the_drawer().buttons.size();
     for (std::size_t i = 0; i < drawer_count(); ++i) {
         const sq::gui::Rectangle button = drawer_button(i);
-        if (i >= 2 && button.y + button.height > drawer_button(0).y - drawer_margin_units) {
-            break;  // no room for more sessions above the bottom row
+        if (i >= drawer_fixed &&
+            button.y + button.height > drawer_button(1).y - drawer_margin_units) {
+            break;  // no room for more sessions above the bottom rows
         }
         const sq::gui::Rectangle at{x0 + button.x, y0 + button.y, button.width, button.height};
-        const bool session = i >= 2 + apps;
-        const bool lit = session && i - 2 - apps == shown_session_;
+        const bool session = i >= drawer_fixed + apps;
+        const bool lit = session && i - drawer_fixed - apps == shown_session_;
         painter.fill_rectangle(at,
                                drawer_held_ == i || lit ? bar_pressed_color : drawer_button_color);
         std::string label;
@@ -640,12 +650,14 @@ void TerminalView::paint_drawer(sq::gui::Painter& painter, float x0, float y0) c
             label = stage_.keyboard_shown() ? "Hide keyboard" : "Keyboard";
         } else if (i == 1) {
             label = "+ New session";
+        } else if (i == 2) {
+            label = "Exit";
         } else if (!session) {
-            label = the_drawer().buttons[i - 2].label;
+            label = the_drawer().buttons[i - drawer_fixed].label;
         } else {
-            const SessionRow& row = sessions_[i - 2 - apps];
-            label =
-                std::to_string(i - 1 - apps) + "  " + row.label + (row.ended ? "  (ended)" : "");
+            const SessionRow& row = sessions_[i - drawer_fixed - apps];
+            label = std::to_string(i - drawer_fixed - apps + 1) + "  " + row.label +
+                    (row.ended ? "  (ended)" : "");
         }
         const sq::gui::Size size = painter.measure_text(label);
         // A session's label from the left, the buttons' centred.
@@ -685,13 +697,16 @@ bool TerminalView::drawer_pointer(const sq::gui::PointerEvent& event) noexcept {
                         } else if (i == 1) {
                             static_cast<void>(
                                 stage_.telegraph().do_(addresses::new_session, std::string_view{}));
-                        } else if (i < 2 + apps) {
-                            if (const auto tap = the_drawer().buttons[i - 2].tap) {
+                        } else if (i == 2) {
+                            quit_app();  // the model saves and stops; the app closes
+                        } else if (i < drawer_fixed + apps) {
+                            if (const auto tap = the_drawer().buttons[i - drawer_fixed].tap) {
                                 tap(stage_);
                             }
                         } else {
                             static_cast<void>(stage_.telegraph().do_(
-                                addresses::session, static_cast<std::int64_t>(i - 2 - apps)));
+                                addresses::session,
+                                static_cast<std::int64_t>(i - drawer_fixed - apps)));
                         }
                     } else if (!inside(drawer(), event.x, event.y)) {
                         drawer_open_ = false;  // a tap beside it puts it away
