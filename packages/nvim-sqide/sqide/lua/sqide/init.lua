@@ -33,7 +33,9 @@
 --- tap on one opens its file at its line. C and C++ have clangd (llvm-tools'),
 --- from the compile_commands.json every sqmake build writes: Code/ has its
 --- definition, references, rename and what is under the cursor. Options:
---- tabs, tabline, mouse, lsp (each true at first).
+--- tabs, tabline, mouse, lsp (each true at first). The tabs are at the
+--- bottom, in a status line across the screen, as every exit is: in a
+--- thumb's reach (tabline = "top" puts them back at nvim's top).
 
 local M = {}
 
@@ -447,10 +449,58 @@ local function tree_keys(buffer)
   end
 end
 
+--- A tab's name: its window's file, without its folder; "[No Name]" for none.
+local function tab_name(tab)
+  local window = vim.api.nvim_tabpage_get_win(tab)
+  local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(window))
+  if name == "" then
+    return "[No Name]"
+  end
+  return vim.fn.fnamemodify(name, ":t")
+end
+
+--- Tapped: a tab's label (its number), or the close mark (0: the current tab).
+function M.tab_clicked(number)
+  if number == 0 then
+    if #vim.api.nvim_list_tabpages() > 1 then
+      vim.cmd("tabclose")
+    else
+      vim.cmd("confirm quit")
+    end
+  elseif number <= #vim.api.nvim_list_tabpages() then
+    vim.cmd(number .. "tabnext")
+  end
+end
+
+_G.SqideTabClick = function(number)
+  M.tab_clicked(number)
+end
+
+--- The status line at the bottom: the tabs, each a tap to go to; where the
+--- cursor is; and an "x" at the end that closes the tab shown.
+function M.bottom_tabs()
+  local parts = {}
+  local current = vim.api.nvim_get_current_tabpage()
+  for number, tab in ipairs(vim.api.nvim_list_tabpages()) do
+    local group = tab == current and "%#TabLineSel#" or "%#TabLine#"
+    local label = tab_name(tab):gsub("%%", "%%%%")
+    parts[#parts + 1] = string.format("%s%%%d@SqideTabClick@ %d %s %%X", group, number, number, label)
+  end
+  parts[#parts + 1] = "%#TabLineFill# %= %f%m  %l:%c "
+  parts[#parts + 1] = "%#TabLineSel#%0@SqideTabClick@ x %X"
+  return table.concat(parts)
+end
+
 function M.setup(options)
   M.options = vim.tbl_extend("force", M.options, options or {})
-  if M.options.tabline then
+  if M.options.tabline == "top" then
     vim.o.showtabline = 2
+  elseif M.options.tabline then
+    -- At the bottom: nvim's tabline is only ever at the top, so the tabs are
+    -- drawn in one status line across the screen instead.
+    vim.o.showtabline = 0
+    vim.o.laststatus = 3
+    vim.o.statusline = "%!v:lua.require'sqide'.bottom_tabs()"
   end
   if M.options.mouse then
     vim.o.mouse = "a"
