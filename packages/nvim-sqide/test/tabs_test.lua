@@ -7,9 +7,9 @@ assert(vim.o.showtabline == 0 and vim.o.laststatus == 3, "bottom: no top tabline
 vim.cmd("edit one.txt")
 vim.cmd("tabnew two.txt")
 local line = sq.bottom_tabs()
-assert(line:find("%%1@SqideTabClick@ 1 one.txt %%X"), line)
-assert(line:find("%%2@SqideTabClick@ 2 two.txt %%X"), line)
-assert(line:find("%%0@SqideTabClick@ x %%X"), line)
+assert(line:find("%%1@v:lua.SqideTabClick@ 1 one.txt %%X"), line)
+assert(line:find("%%2@v:lua.SqideTabClick@ 2 two.txt %%X"), line)
+assert(line:find("%%0@v:lua.SqideTabClick@ x %%X"), line)
 -- the status line evaluates without an error
 local shown = vim.api.nvim_eval_statusline(vim.o.statusline, { use_tabline = false })
 assert(shown.str:find("one.txt") and shown.str:find(" x "), shown.str)

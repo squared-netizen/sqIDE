@@ -74,6 +74,18 @@ env:
   RELEASE: packages
 
 jobs:
+  # nvim-sqide's tests in a real nvim: its tabs drawn, and tapped through an
+  # attached UI (a tap on a tab, and on its "x", must do what it says).
+  nvim-sqide:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: neovim
+        run: sudo apt-get install -y --no-install-recommends neovim
+      - name: tests
+        run: |
+          nvim --headless -u NONE -l packages/nvim-sqide/test/tabs_test.lua
+          nvim --headless -u NONE -l packages/nvim-sqide/test/click_test.lua
   packages:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
