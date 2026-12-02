@@ -146,6 +146,8 @@ std::string_view node_type_name( NodeType type ) noexcept
             return "choice";
         case NodeType::number_field:
             return "number_field";
+        case NodeType::help:
+            return "help";
     }
     return {};
 }
@@ -249,6 +251,9 @@ LayoutCheck check( const Layout &layout ) noexcept
     }
     if( !text.empty() && ( text.front() != '\0' || text.back() != '\0' ) ) {
         return { LayoutProblem::bad_text, 0 };
+    }
+    if( layout.pane().title != 0 && layout.pane().title >= text.size() ) {
+        return { LayoutProblem::bad_text, 0 }; // a pane's title, outside the text
     }
 
     std::array<Open, layout_depth> open{};

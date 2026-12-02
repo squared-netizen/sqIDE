@@ -23,6 +23,7 @@ class Separator;
 class Space;
 class Choice;
 class NumberField;
+class HelpMarker;
 class Slider;
 class Stack;
 class Table;
@@ -86,6 +87,11 @@ template<>
 struct NodeTypeOf<NumberField>
 {
         static constexpr NodeType type = NodeType::number_field;
+};
+template<>
+struct NodeTypeOf<HelpMarker>
+{
+        static constexpr NodeType type = NodeType::help;
 };
 template<>
 struct NodeTypeOf<Table>
@@ -347,6 +353,9 @@ class LayoutWriter final
 
         /** @brief How the layout shows when it is a pane (`Layout::pane`). */
         void set_pane( PaneShape shape ) noexcept { pane_ = shape; }
+
+        /** @brief The pane's title bar's words (`PaneShape::title`), into its text. */
+        void set_pane_title( std::string_view title ) noexcept { pane_.title = put_text( title ); }
 
         /** @brief What was written, as a layout. Points into the storage. */
         [[nodiscard]] Layout layout() const noexcept;
