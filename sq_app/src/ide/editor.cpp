@@ -37,9 +37,14 @@ constexpr double lock_press = 0.6;
 /// Two taps on the camera pad this close: its zoom mode, on or off.
 constexpr double double_tap = 0.35;
 /// The share of the pointer pad, from each edge, where a finger keeps the
-/// pointer going; at the very edge, this fast (view units a second).
+/// pointer going, at one speed (view units a second): steady, so it can be
+/// aimed. TODO(settings): let the user set this, and the pad's own speed,
+/// once sqIDE's Settings screen is in.
 constexpr float edge_band = 0.18F;
-constexpr float edge_speed = 600.0F;
+constexpr float edge_speed = 360.0F;
+/// The camera pad's dead zone, a share of its radius: a press held still to
+/// lock it does not pan first.
+constexpr float camera_dead_zone = 0.35F;
 /// A tool's button in landscape: its icon over its words.
 constexpr float tool_width = 64.0F;
 constexpr float tool_height = 48.0F;
@@ -690,6 +695,7 @@ EditorView::EditorView(sq::Stage& stage)
     colors.pointer = colour::cyan;
     view_->set_colors(colors);
     camera_->set_on_held(&EditorView::held, this);
+    camera_->set_dead_zone(camera_dead_zone);
     pad_->set_on_move(&EditorView::moved, this);
     pad_->set_on_tap(&EditorView::tapped, this);
     drawers_.set(screen_items(stage_),
@@ -934,27 +940,27 @@ void EditorView::act_pads(double seconds) {
         }
     }
     // A finger at the pointer pad's edge: the pointer keeps going that way,
-    // faster the nearer the edge, as if the pad went on.
+    // at one steady speed, as if the pad went on.
     if (pad_finger_ && pad_->touched() && !preview_) {
         const float w = pad_->width();
         const float h = pad_->height();
         const auto push = [](float at, float side) {
             const float band = side * edge_band;
-            if (band <= 0.0F) {
-                return 0.0F;
-            }
             if (at < band) {
-                return -std::min(1.0F, (band - at) / band);
+                return -1.0F;
             }
             if (at > side - band) {
-                return std::min(1.0F, (at - (side - band)) / band);
+                return 1.0F;
             }
             return 0.0F;
         };
         const float px = push(pad_finger_x_, w);
         const float py = push(pad_finger_y_, h);
         if (px != 0.0F || py != 0.0F) {
-            const float step = edge_speed * static_cast<float>(seconds);
+            // The same speed into a corner as along an edge.
+            const float across =
+                px != 0.0F && py != 0.0F ? std::numbers::sqrt2_v<float> * 0.5F : 1.0F;
+            const float step = edge_speed * across * static_cast<float>(seconds);
             moved(this, px * step, py * step);
         }
     }

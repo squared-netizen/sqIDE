@@ -73,8 +73,9 @@ struct Item {
 /// The two drawers of a screen: painted over it, and taking the touches
 /// that open, use and close them. A widget owns one, and asks it first.
 ///
-/// The left drawer ends, at its bottom left, with Keyboard (as Termux's
-/// does), on every screen; two fingers tapped anywhere do the same, as on
+/// The left drawer ends, along its bottom, with Keyboard (as Termux's
+/// does) and Exit (every exit is at the bottom, in a thumb's reach), on
+/// every screen; two fingers tapped anywhere do the same, as on
 /// the terminal. The widget that owns the drawers says it takes text
 /// (wants_text_input), or the keyboard is not shown for it.
 class Drawers {
@@ -99,6 +100,8 @@ private:
     [[nodiscard]] const std::vector<Item>& items(Side side) const noexcept;
     /// The left drawer's Keyboard button, at its bottom left.
     [[nodiscard]] sq::gui::Rectangle keyboard(float width, float height) const noexcept;
+    /// The left drawer's Exit button, beside Keyboard: the app quits.
+    [[nodiscard]] sq::gui::Rectangle exit(float width, float height) const noexcept;
 
     sq::Stage& stage_;
     std::vector<Item> left_;
@@ -108,6 +111,7 @@ private:
     float press_x_ = 0.0F;
     std::optional<std::size_t> held_;
     bool held_keyboard_ = false;
+    bool held_exit_ = false;
     std::chrono::steady_clock::time_point pinch_began_{};
     bool pinch_moved_ = false;
 };
