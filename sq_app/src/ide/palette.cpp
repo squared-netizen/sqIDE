@@ -33,6 +33,7 @@ namespace fs = std::filesystem;
         entry("slider", "Slider", "md-tune_variant", R"({"type": "slider"})"),
         entry("choice", "Choice", "md-form_dropdown", R"({"type": "choice", "items": ["One", "Two"]})"),
         entry("number_field", "Number", "md-plus_minus_variant", R"({"type": "number_field", "min": 0, "max": 100})"),
+        entry("help", "Help", "md-help_circle_outline", R"({"type": "help", "text": "What this does."})"),
         entry("separator", "Line", "md-minus", R"({"type": "separator"})"),
         entry("table", "Table", "md-table", R"({"type": "table", "rows": [[{"type": "label", "text": "Cell"}]]})"),
         entry("space", "Space", "md-select", R"({"type": "space"})"),

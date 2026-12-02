@@ -212,14 +212,18 @@ private:
         std::string_view label;
         std::string_view json;
     };
+    /// Where a palette entry or a grabbed widget dropped at (x, y) goes: onto
+    /// an empty cell (a space, which it takes the place of), before or after
+    /// a widget (the half it is dropped on), or at the end (dropped on nothing).
+    struct Drop {
+        enum class Where : std::uint8_t { end, onto, before, after };
+        Where where = Where::end;
+        std::size_t node = sq::gui::LayoutView::none;
+    };
     /// A tool: what it says, and what a tap does.
     enum class Tool : std::uint8_t {
         edit,
         remove,
-        left,
-        right,
-        up,
-        down,
         grow,
         fill,
         undo,
@@ -228,8 +232,22 @@ private:
         add_column,
         remove_row,
         remove_column,
-        model,  ///< the model's addresses (names.json), and what binds each
+        model,    ///< the model's addresses (names.json), and what binds each
+        preview,  ///< the layout as the app shows it, and back
     };
+    /// The selected widget, dragged on the canvas (LayoutView's grab):
+    /// where it is, then moved where it is let go.
+    static void grabbed(void* context, sq::gui::LayoutView::GrabPhase phase, std::size_t node,
+                        float x, float y) noexcept;
+    /// Move node `node` to `at` (beside a widget, or in a space's place).
+    void move_to(std::size_t node, Drop at);
+    /// Preview: on, or back to editing.
+    void set_preview(bool on);
+    /// Landscape: tools down the left, the palette down the right.
+    [[nodiscard]] bool wide() const noexcept { return width() > height(); }
+    /// The palette's area, and the tools'.
+    [[nodiscard]] sq::gui::Rectangle palette_area() const noexcept;
+    [[nodiscard]] sq::gui::Rectangle tools_area() const noexcept;
 
     /// Ask the model for one edit of the open file: sqgui's arguments after
     /// the layout's name; `then` is the path to select once it is read again.
@@ -250,14 +268,6 @@ private:
     /// Put a widget in after the node at `after` (a path), in its list; with
     /// none, at the end of the last row.
     void insert(const Kind& kind, std::string_view after);
-    /// Where a palette entry dropped at (x, y) goes: onto an empty cell (a
-    /// space, which it takes the place of), before or after a widget (the
-    /// half it is dropped on), or at the end (dropped on nothing).
-    struct Drop {
-        enum class Where : std::uint8_t { end, onto, before, after };
-        Where where = Where::end;
-        std::size_t node = sq::gui::LayoutView::none;
-    };
     [[nodiscard]] Drop drop_at(float x, float y) const;
     void drop(const Kind& kind, Drop at);
     void use(Tool tool);
@@ -295,12 +305,23 @@ private:
     /// How far the palette is scrolled along, and the finger scrolling it.
     float palette_scroll_ = 0.0F;
     std::optional<std::int64_t> palette_finger_;
-    float palette_finger_x_ = 0.0F;
+    float palette_finger_x_ = 0.0F;  ///< along the palette: x, or y in landscape
+    /// Each tool's icon, made once.
+    std::vector<sq::gui::DrawablePtr> tool_icons_;
+    /// A widget grabbed on the canvas: which, while it is.
+    std::optional<std::size_t> grabbed_;
+    /// The pointer pad's drag, as a laptop's: a tap, then a touch that
+    /// slides within `regrab` of it on the selected widget, grabs it; the
+    /// finger lifted drops it where the pointer is.
+    double since_tap_ = 1e9;
+    bool pointer_grab_ = false;
+    bool preview_ = false;
+    /// Ctrl+P (and F5): preview.
+    bool key_text(std::string_view text, sq::app::KeyModifiers modifiers) override;
+    bool key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) override;
     /// Entries, and the problems' entry at the end when there are some.
     [[nodiscard]] std::size_t palette_count() const noexcept;
     [[nodiscard]] float palette_most_scroll() const noexcept;
-    float tools_y_ = 0.0F;    ///< the tools' row
-    float grid_y_ = 0.0F;     ///< the grid tools' row, above it
     /// A palette entry (0..) or a tool (100 + i) held down, by its finger.
     std::optional<std::pair<std::int64_t, std::size_t>> button_held_;
     /// A palette entry dragged into the preview: which, by which finger, where.
