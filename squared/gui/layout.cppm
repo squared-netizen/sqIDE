@@ -28,10 +28,11 @@ enum class NodeType : std::uint8_t {
     space,        ///< an empty cell: nothing shown, a place kept (an editor drops widgets on it)
     choice,       ///< one of its items (its text, one a line): a Choice
     number_field, ///< a number stepped, dragged and typed: a NumberField
+    help,         ///< a "?" whose tap shows its text: a HelpMarker
 };
 
 /** @brief How many node types there are. */
-inline constexpr std::size_t node_type_count = 16;
+inline constexpr std::size_t node_type_count = 17;
 
 /** @brief A type's name in a layout file: `check_box`. */
 [[nodiscard]] std::string_view node_type_name( NodeType type ) noexcept;
@@ -70,6 +71,11 @@ struct PaneShape final
         /// screen gives it, whatever it holds, so it never grows as its
         /// content does; what may not fit belongs in a scroll or a list.
         bool fit = false;
+        /// An "×" in a title bar across its top that closes it (1.15.0).
+        bool close = false;
+        /// The words in that bar, an offset into the layout's text; 0: none
+        /// (with `close`, the bar is there, its words none).
+        std::uint16_t title = 0;
 
         friend bool operator==( const PaneShape &, const PaneShape & ) noexcept = default;
 };

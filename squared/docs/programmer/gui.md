@@ -86,6 +86,7 @@ painter wrapping another can draw it.
 | `ProgressBarStyle` | `squared/gui/src/progress_bar_style.cppm` | Style data for a non-interactive ProgressBar widget |
 | `ChoiceStyle` | `squared/gui/src/choice_style.cppm` | Style data for a Choice: its closed box (normal, open, disabled), the list it opens, the chosen and the highlighted item, the arrow (1.10.0) |
 | `NumberFieldStyle` | `squared/gui/src/number_field_style.cppm` | Style data for a NumberField: the value's box (normal, active, disabled), − and + (normal, pressed), the text and the caret (1.11.0) |
+| `HelpMarkerStyle` | `squared/gui/src/help_marker_style.cppm` | Style data for a HelpMarker: its "?" (normal, open), and the card it opens (1.13.0) |
 | `WindowStyle` | `squared/gui/src/window_style.cppm` | Style data for a pane's frame: its background, insets and the dim behind a modal one (a skin's `Window$WindowStyle`) |
 | `Skin` | `squared/gui/skin.cppm` | Named, reusable skin resources and widget styles |
 
@@ -227,10 +228,11 @@ own type.
 | `TextField` | `squared/gui/text_field.cppm` | Single-line editable text input with cursor and composition support |
 | `Choice` | `squared/gui/choice.cppm` | One value from a short list: a box showing it, which opens the list as a popup (scene2d's `SelectBox`, ImGui's `Combo`; 1.10.0) |
 | `NumberField` | `squared/gui/number_field.cppm` | A number stepped (− and +), dragged along (finer with a second finger) and typed (a tap; the number keyboard), clamped and snapped (ImGui's `DragFloat`; 1.11.0) |
+| `HelpMarker` | `squared/gui/help_marker.cppm` | ImGui's "(?)": a tap opens a card of its text (a popup), closed by a tap anywhere; `wrap_text` wraps words to a width (1.13.0) |
 | `Slider` | `squared/gui/slider.cppm` | Draggable one-axis value selector with an optional gradient fill |
 | `Joystick` | `squared/gui/joystick.cppm` | A knob dragged from the centre: a rate, told each frame while held |
 | `TrackPad` | `squared/gui/track_pad.cppm` | A laptop's track pad: movement times a speed, and taps (counted, for double taps) |
-| `LayoutView` | `squared/gui/layout_view.cppm` | A layout shown for an editor: inert widgets on a screen of their own size, a camera, a pointer, the selected node outlined |
+| `LayoutView` | `squared/gui/layout_view.cppm` | A layout shown for an editor: inert widgets on a screen of their own size, a camera, a pointer, the selected node outlined, empty cells checkered; the selected node dragged (`set_on_grab`); `set_preview`: as the app shows it (1.14.0) |
 
 **When an edit is finished.** `TextField::set_on_commit( callback, context )`
 calls `callback( context, field )` on Enter (the keyboard's Done), and when
