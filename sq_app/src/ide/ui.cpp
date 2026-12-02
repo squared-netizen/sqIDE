@@ -136,6 +136,11 @@ sq::gui::Rectangle Drawers::keyboard(float width, float height) const noexcept {
             item_height};
 }
 
+sq::gui::Rectangle Drawers::exit(float width, float height) const noexcept {
+    const sq::gui::Rectangle k = keyboard(width, height);
+    return {k.x + k.width + margin, k.y, k.width, k.height};
+}
+
 bool Drawers::pinch(const sq::gui::PinchEvent& event) {
     using sq::gui::PinchPhase;
     if (event.phase == PinchPhase::begin) {
@@ -173,6 +178,7 @@ bool Drawers::pointer(const sq::gui::PointerEvent& event, float width, float hei
                 held_ = item_at(event.x, event.y);
                 held_keyboard_ =
                     side_ == Side::left && inside(keyboard(width, height), event.x, event.y);
+                held_exit_ = side_ == Side::left && inside(exit(width, height), event.x, event.y);
                 break;
             case PointerAction::move:
                 // Swiped back out, the way it came in.
@@ -189,6 +195,10 @@ bool Drawers::pointer(const sq::gui::PointerEvent& event, float width, float hei
                     side_ = Side::none;
                     held_keyboard_ = false;
                     stage_.toggle_keyboard();
+                } else if (held_exit_ && inside(exit(width, height), event.x, event.y)) {
+                    side_ = Side::none;
+                    held_exit_ = false;
+                    sqterm::quit_app();  // the model saves and stops; the app closes
                 } else if (held_ && item_at(event.x, event.y) == held_) {
                     const std::function<void()> tap = items(side_)[*held_].tap;
                     side_ = Side::none;
@@ -200,10 +210,12 @@ bool Drawers::pointer(const sq::gui::PointerEvent& event, float width, float hei
                     side_ = Side::none;  // a tap beside it puts it away
                 }
                 held_.reset();
+                held_exit_ = false;
                 break;
             case PointerAction::cancel:
                 held_.reset();
                 held_keyboard_ = false;
+                held_exit_ = false;
                 break;
         }
         return true;
@@ -259,6 +271,12 @@ void Drawers::paint(sq::gui::Painter& painter, float x0, float y0, float width,
         const sq::gui::Size size = painter.measure_text(label);
         painter.draw_text(label, x0 + k.x + ((k.width - size.width) * 0.5F),
                           y0 + k.y + ((k.height - size.height) * 0.5F), colour::cyan);
+        const sq::gui::Rectangle e = exit(width, height);
+        painter.fill_rectangle({x0 + e.x, y0 + e.y, e.width, e.height},
+                               held_exit_ ? colour::pressed : colour::background);
+        const sq::gui::Size exit_size = painter.measure_text("Exit");
+        painter.draw_text("Exit", x0 + e.x + ((e.width - exit_size.width) * 0.5F),
+                          y0 + e.y + ((e.height - exit_size.height) * 0.5F), colour::cyan);
     }
 }
 
