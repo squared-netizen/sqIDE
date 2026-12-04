@@ -3,17 +3,17 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 //
-// FROZEN (sqIDE rebuild, Sprint 0): HomeView paints and hit-tests by hand, and
-// is replaced by squared widgets in Sprint 2 (the design doc "sqIDE rebuild:
-// real widgets, adaptive layout, CodeEditor"). Fixes only; no new features.
+// Real widgets (the design doc's "sqIDE rebuild", Sprint 2): labels, the
+// buttons in a Flow, and the output in a read-only TextArea.
 //
 //   The buttons: sqmake's verbs for this build file (Build always; Run,
 //   Test, Install as it says) and its actions, from ws.home, after Code
 //   (the workspace's own nvim, in a session of its own) and GUI editor
 //   (when the workspace has layouts, sq_app/layouts/). A tap runs
 //   `sqmake VERB` in the workspace through the Runner, which does not hold
-//   the model up; its output fills the panel below as it comes, and stays
-//   at its end unless it is dragged back.
+//   the model up; its output fills the area below as it comes, and stays
+//   at its end unless it is dragged back (back at its end, it follows
+//   again). A tap on a compiler's problem opens its file there, in Code.
 //   The right drawer: Stop (the one running), Terminal here, Refresh.
 
 module;
@@ -26,6 +26,83 @@ import :ui;
 
 export namespace sqide {
 
+/// A compiler's or linker's problem in a run's output: its file and line.
+struct Problem {
+    std::string file;
+    std::int64_t line = 0;
+};
+
+/// A run's output as the lines a TextArea shows, each with its problem, if
+/// it is one ("src/main.cpp:12:5: error: ..."). UI thread only.
+class OutputLines final : public sq::gui::TextModel {
+public:
+    /// All of it anew.
+    void set(std::string_view text);
+    [[nodiscard]] std::size_t line_count() const noexcept override {
+        return std::max<std::size_t>(1, lines_.size());
+    }
+    [[nodiscard]] std::string_view line(std::size_t index) const noexcept override {
+        return index < lines_.size() ? std::string_view(lines_[index]) : std::string_view();
+    }
+    [[nodiscard]] std::uint64_t version() const noexcept override { return version_; }
+    /// Line `index`'s problem; nullptr when it is none.
+    [[nodiscard]] const Problem* problem(std::size_t index) const noexcept;
+    [[nodiscard]] std::size_t problem_count() const noexcept { return problems_.size(); }
+
+private:
+    std::vector<std::string> lines_;
+    std::vector<int> line_problem_;  ///< an index into problems_, or -1
+    std::vector<Problem> problems_;
+    std::uint64_t version_ = 0;
+};
+
+/// The output's TextArea: read-only, and it says which line a tap (not a
+/// drag) landed on. It follows the output's end until a finger moves it.
+class OutputArea final : public sq::gui::TextArea {
+public:
+    using Tapped = void (*)(void* context, std::size_t line) noexcept;
+    OutputArea(Tapped tapped, void* context) noexcept : tapped_(tapped), context_(context) {}
+    bool pointer_event(const sq::gui::PointerEvent& event) override;
+    /// A tap's line is known here (TextArea measures it at its layout).
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
+    /// The caret to the last line, shown; following again.
+    void follow() noexcept;
+    /// Moved by a finger since it last followed.
+    [[nodiscard]] bool moved() const noexcept { return moved_; }
+    /// Its last line in view.
+    [[nodiscard]] bool at_end() const noexcept;
+
+private:
+    Tapped tapped_;
+    void* context_;
+    float down_y_ = 0.0F;
+    bool dragged_ = false;
+    bool tapped_now_ = false;
+    bool moved_ = false;
+};
+
+/// A Flow that is as tall as its lines: Flow asks for one line, so in a
+/// Table its second line would fall on the next row. Laid out once, it
+/// knows its width and how many lines that makes. UI thread only.
+class WrappingFlow final : public sq::gui::Widget {
+public:
+    WrappingFlow() noexcept;
+    /// Its widgets anew.
+    void set(std::vector<std::unique_ptr<sq::gui::Widget>> widgets);
+    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
+                                               const sq::gui::Skin& skin) const override;
+    [[nodiscard]] sq::gui::Size minimum_size(sq::gui::Painter& painter,
+                                             const sq::gui::Skin& skin) const override;
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
+    /// Laid out at a height its lines do not fill: laid out again.
+    void act(double delta_seconds) override;
+
+private:
+    sq::gui::Flow* flow_ = nullptr;
+    bool relayout_ = false;
+    std::vector<sq::gui::Widget*> widgets_;
+};
+
 /// The open workspace, drawn from the model's ws.home and run.output. UI
 /// thread only.
 class HomeView final : public sq::gui::Widget {
@@ -34,12 +111,11 @@ public:
 
     [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
                                                const sq::gui::Skin& skin) const override;
-    /// Its drawers over the whole of it.
+    /// Its widgets, then its drawers over the whole of it.
     void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
     void act(double delta_seconds) override;
     void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                float stage_y) const override;
-    bool pointer_event(const sq::gui::PointerEvent& event) override;
     /// Two fingers tapped: the keyboard (the drawers' Keyboard button too).
     bool pinch(const sq::gui::PinchEvent& event) override { return drawers_.pinch(event); }
     /// Focusable and taking text, so the keyboard can be shown on it; it
@@ -49,26 +125,28 @@ public:
     [[nodiscard]] bool keyboard_on_focus() const noexcept override { return false; }
 
 private:
-    struct Button {
+    struct Action {
         /// What a tap does: runs argv (through the Runner), or shows a screen.
         enum class Does : std::uint8_t { run, code, editor, import_key, new_key };
         std::string label;
         std::vector<std::string> argv;  ///< what it runs
         Does does = Does::run;
+        /// Its button while shown.
+        sq::gui::Button* button = nullptr;
+        /// A run waits while another runs; Code and the GUI editor do not.
+        [[nodiscard]] bool runs() const noexcept {
+            return does == Does::run || does == Does::new_key;
+        }
     };
 
     /// The workspace's own nvim session (term.open_session), shown; with a
     /// file, at that line (a problem tapped): through nvim's socket when it
     /// runs (ed.goto), else started there.
     void open_code(std::string_view file = {}, std::int64_t line = 0);
-
-    /// A compiler's or linker's problem in the output: its file and line.
-    struct Problem {
-        std::string file;
-        std::int64_t line = 0;
-    };
+    static void line_tapped(void* context, std::size_t line) noexcept;
 
     void read_home(std::string_view json);
+    void read_home_json(std::string_view json);
     /// The signing key's buttons and line, while an Android app has none
     /// (~/.android/apkpack.pem, this app's home): Import key (a file from
     /// shared storage, copied in, never over one) and New key (apkpack keygen).
@@ -76,15 +154,22 @@ private:
     void import_key();
     static void key_chosen(void* context, std::string_view path) noexcept;
     void read_output(std::string_view json);
-    void run(const Button& button);
-    [[nodiscard]] sq::gui::Rectangle button(std::size_t i) const noexcept;
-    [[nodiscard]] std::optional<std::size_t> button_at(float x, float y) const noexcept;
-    [[nodiscard]] float panel_top() const noexcept;
-    /// The output, cut into lines that fit `width` (kept until it changes).
-    const std::vector<std::string>& wrapped(sq::gui::Painter& painter, float width) const;
+    void run(std::size_t action);
+    /// The widgets made again from what is known.
+    void show_actions();
+    void show_state();
 
     sq::Stage& stage_;
     Drawers drawers_;
+    sq::gui::Table* body_ = nullptr;
+    sq::gui::Label* title_label_ = nullptr;
+    sq::gui::Label* subtitle_label_ = nullptr;
+    WrappingFlow* actions_ = nullptr;
+    sq::gui::Label* message_label_ = nullptr;
+    sq::gui::Label* state_label_ = nullptr;
+    sq::gui::Label* command_label_ = nullptr;
+    OutputArea* output_area_ = nullptr;
+
     std::uint64_t home_sequence_ = 0;
     bool have_home_ = false;
     std::uint64_t output_sequence_ = 0;
@@ -93,7 +178,7 @@ private:
     std::string path_;
     std::string title_;
     std::string subtitle_;  ///< id, version, what it was made from
-    std::vector<Button> buttons_;
+    std::vector<Action> buttons_;
     std::vector<std::string> ran_;  ///< "ran: square ..." lines, from opening it
     std::string message_;           ///< opening, or square's error
     std::string key_path_;          ///< where an Android app's signing key goes; empty: none needed
@@ -103,25 +188,7 @@ private:
     std::string run_command_;
     std::string run_state_;  ///< "" (none yet), running, done, failed, stopped
     int run_status_ = 0;
-    std::string output_;
-    std::uint64_t output_change_ = 0;  ///< counts changes, for the wrap's cache
-
-    float back_ = 0.0F;  ///< how far the output is dragged back from its end
-    std::optional<std::size_t> pressed_;
-    bool in_panel_ = false;
-    float last_y_ = 0.0F;
-
-    mutable std::vector<std::string> lines_;
-    /// Each wrapped line's problem (an index into problems_), or -1.
-    mutable std::vector<int> line_problem_;
-    mutable std::vector<Problem> problems_;
-    /// The lines the panel shows: the first, and where it starts (local y).
-    mutable std::size_t shown_first_ = 0;
-    mutable float shown_top_ = 0.0F;
-    bool panel_moved_ = false;
-    float press_y_ = 0.0F;
-    mutable std::uint64_t lines_change_ = ~std::uint64_t{0};
-    mutable float lines_width_ = 0.0F;
+    OutputLines output_;
 };
 
 /// The screen: over Workspaces, once one is open.
