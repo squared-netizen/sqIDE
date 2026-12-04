@@ -15,11 +15,6 @@ namespace sqide {
 namespace {
 
 constexpr float margin = 16.0F;
-constexpr float line = 26.0F;
-constexpr float buttons_top = 112.0F;
-constexpr float button_height = 48.0F;
-constexpr float gap = 10.0F;
-constexpr std::size_t columns = 2;
 /// A finger that moves this far is scrolling, not tapping.
 constexpr float drag_slop = 10.0F;
 
@@ -40,23 +35,11 @@ std::string label_of(std::string_view verb) {
     return std::string(verb);
 }
 
-/// `text`, cut to fit `width` with an ellipsis.
-std::string fit(sq::gui::Painter& painter, std::string text, float width) {
-    if (painter.measure_text(text).width <= width) {
-        return text;
-    }
-    while (!text.empty() && painter.measure_text(text + "...").width > width) {
-        text.pop_back();
-        while (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0U) == 0x80U) {
-            text.pop_back();
-        }
-    }
-    return text + "...";
+std::unique_ptr<sq::gui::Label> muted(std::string text) {
+    auto label = std::make_unique<sq::gui::Label>(std::move(text));
+    label->set_muted(true);
+    return label;
 }
-
-}  // namespace
-
-namespace {
 
 /// "src/main.cpp:12:5: error: ..." (clang's, lld's): the file and line.
 std::optional<std::pair<std::string, std::int64_t>> problem_in(std::string_view l) {
@@ -83,7 +66,187 @@ std::optional<std::pair<std::string, std::int64_t>> problem_in(std::string_view 
 
 }  // namespace
 
+// ---- the output ---------------------------------------------------------------------------------
+
+void OutputLines::set(std::string_view text) {
+    lines_.clear();
+    line_problem_.clear();
+    problems_.clear();
+    ++version_;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string_view::npos) {
+            end = text.size();
+        }
+        std::string_view l = text.substr(start, end - start);
+        if (l.ends_with('\r')) {
+            l.remove_suffix(1);
+        }
+        int problem = -1;
+        if (auto found = problem_in(l)) {
+            problem = static_cast<int>(problems_.size());
+            problems_.push_back({std::move(found->first), found->second});
+        }
+        lines_.emplace_back(l);
+        line_problem_.push_back(problem);
+        start = end + 1;
+    }
+    while (lines_.size() > 1 && lines_.back().empty()) {
+        lines_.pop_back();
+        line_problem_.pop_back();
+    }
+}
+
+const Problem* OutputLines::problem(std::size_t index) const noexcept {
+    if (index >= line_problem_.size() || line_problem_[index] < 0) {
+        return nullptr;
+    }
+    return &problems_[static_cast<std::size_t>(line_problem_[index])];
+}
+
+bool OutputArea::pointer_event(const sq::gui::PointerEvent& event) {
+    using sq::gui::PointerAction;
+    if (event.action == PointerAction::down) {
+        down_y_ = event.y;
+        dragged_ = false;
+    } else if (event.action == PointerAction::move && std::abs(event.y - down_y_) > drag_slop) {
+        dragged_ = true;
+        moved_ = true;  // dragged back: it stops following
+    } else if (event.action == PointerAction::up && !dragged_) {
+        tapped_now_ = true;  // its line is known at the next layout
+    }
+    return sq::gui::TextArea::pointer_event(event);
+}
+
+void OutputArea::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    sq::gui::TextArea::layout(painter, skin);
+    if (tapped_now_) {
+        tapped_now_ = false;
+        if (tapped_ != nullptr) {
+            tapped_(context_, caret().line);
+        }
+    }
+}
+
+void OutputArea::follow() noexcept {
+    moved_ = false;
+    set_caret({model().line_count() - 1, 0});
+}
+
+bool OutputArea::at_end() const noexcept {
+    const float content = static_cast<float>(model().line_count()) * line_height();
+    return scroll_y() + height() >= content;
+}
+
+WrappingFlow::WrappingFlow() noexcept {
+    auto flow = std::make_unique<sq::gui::Flow>();
+    flow->set_spacing(8.0F);
+    flow_ = &static_cast<sq::gui::Flow&>(add_actor(std::move(flow)));
+}
+
+void WrappingFlow::set(std::vector<std::unique_ptr<sq::gui::Widget>> widgets) {
+    while (flow_->child_count() > 0) {
+        static_cast<void>(flow_->remove_actor(*flow_->child_at(flow_->child_count() - 1)));
+    }
+    widgets_.clear();
+    for (auto& w : widgets) {
+        if (sq::gui::Widget* added = flow_->add(std::move(w))) {
+            widgets_.push_back(added);
+        }
+    }
+    invalidate_layout();
+}
+
+sq::gui::Size WrappingFlow::minimum_size(sq::gui::Painter& painter,
+                                         const sq::gui::Skin& skin) const {
+    return {flow_->minimum_size(painter, skin).width, preferred_size(painter, skin).height};
+}
+
+sq::gui::Size WrappingFlow::preferred_size(sq::gui::Painter& painter,
+                                           const sq::gui::Skin& skin) const {
+    const sq::gui::Size one_line = flow_->preferred_size(painter, skin);
+    if (width() <= 0.0F) {
+        return one_line;  // not laid out yet: one line, until its width is known
+    }
+    // As Flow lays them out: as many as fit, then the next line.
+    float along = 0.0F;
+    float line_size = 0.0F;
+    float height = 0.0F;
+    bool first = true;
+    for (const sq::gui::Widget* w : widgets_) {
+        const sq::gui::Size size = w->preferred_size(painter, skin);
+        if (!first && along > 0.0F && along + size.width > width()) {
+            height += line_size + flow_->spacing();
+            along = 0.0F;
+            line_size = 0.0F;
+        }
+        first = false;
+        along += size.width + flow_->spacing();
+        line_size = std::max(line_size, size.height);
+    }
+    return {one_line.width, height + line_size};
+}
+
+void WrappingFlow::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    flow_->set_bounds(0.0F, 0.0F, width(), height());
+    flow_->invalidate_layout();
+    flow_->validate_layout(painter, skin);
+    sq::gui::Widget::layout(painter, skin);
+    // Its width known only now: if that makes more lines (or fewer), its
+    // parent lays it out again (not from here: this layout would undo it).
+    relayout_ = preferred_size(painter, skin).height != height();
+}
+
+void WrappingFlow::act(double delta_seconds) {
+    sq::gui::Widget::act(delta_seconds);
+    if (relayout_) {
+        relayout_ = false;
+        invalidate_layout();
+    }
+}
+
+// ---- Home ---------------------------------------------------------------------------------------
+
 HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
+    // What it is; what it can do; what the last run said, then its output.
+    auto body = std::make_unique<sq::gui::Table>();
+    auto title = std::make_unique<sq::gui::Label>("Home");
+    title_label_ = title.get();
+    body->add(std::move(title))
+        .fill_x()
+        .grow_x()
+        .pad(sq::gui::Insets{.left = margin, .top = margin, .right = margin});
+    body->row();
+    const sq::gui::Insets sides{.left = margin, .right = margin};
+    auto subtitle = muted({});
+    subtitle_label_ = subtitle.get();
+    body->add(std::move(subtitle)).fill_x().grow_x().pad(sides);
+    body->row();
+    auto actions = std::make_unique<WrappingFlow>();
+    actions_ = actions.get();
+    body->add(std::move(actions)).fill_x().grow_x().pad(margin);
+    body->row();
+    auto message = std::make_unique<sq::gui::Label>();
+    message_label_ = message.get();
+    body->add(std::move(message)).fill_x().grow_x().pad(sides);
+    body->row();
+    auto state = std::make_unique<sq::gui::Label>();
+    state_label_ = state.get();
+    body->add(std::move(state)).fill_x().grow_x().pad(sides);
+    body->row();
+    auto command = muted({});
+    command_label_ = command.get();
+    body->add(std::move(command)).fill_x().grow_x().pad(sides);
+    body->row();
+    auto output = std::make_unique<OutputArea>(&HomeView::line_tapped, this);
+    output->set_model(&output_);
+    output_area_ = output.get();
+    body->add(std::move(output)).fill().grow().pad(sq::gui::Insets{.top = 8.0F});
+    body_ = &static_cast<sq::gui::Table&>(add_actor(std::move(body)));
+    show_actions();
+    show_state();
+
     drawers_.set(screen_items(stage_),
                  {{"Stop", [this] { static_cast<void>(stage_.telegraph().do_(addresses::stop)); }},
                   {"Terminal here",
@@ -106,6 +269,14 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
 }
 
 void HomeView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    body_->set_bounds(0.0F, 0.0F, width(), height());
+    body_->invalidate_layout();
+    body_->validate_layout(painter, skin);
+    // The buttons' lines are known once their width is: again, if they wrapped.
+    if (actions_->height() != actions_->preferred_size(painter, skin).height) {
+        body_->invalidate_layout();
+        body_->validate_layout(painter, skin);
+    }
     drawers_.place(width(), height(), painter, skin);
     sq::gui::Widget::layout(painter, skin);
 }
@@ -133,6 +304,12 @@ void HomeView::act(double delta_seconds) {
 }
 
 void HomeView::read_home(std::string_view json) {
+    read_home_json(json);
+    show_actions();
+    show_state();
+}
+
+void HomeView::read_home_json(std::string_view json) {
     buttons_.clear();
     ran_.clear();
     message_.clear();
@@ -175,10 +352,10 @@ void HomeView::read_home(std::string_view json) {
         }
     }
     if (!path_.empty()) {
-        buttons_.push_back({.label = "Code", .argv = {}, .does = Button::Does::code});
+        buttons_.push_back({.label = "Code", .argv = {}, .does = Action::Does::code});
     }
     if (has_layouts(path_)) {
-        buttons_.push_back({.label = "GUI editor", .argv = {}, .does = Button::Does::editor});
+        buttons_.push_back({.label = "GUI editor", .argv = {}, .does = Action::Does::editor});
     }
     if (const sq::data::JsonValue* verbs = home.find("verbs");
         verbs != nullptr && verbs->array_if() != nullptr) {
@@ -207,9 +384,52 @@ void HomeView::read_home(std::string_view json) {
     }
 }
 
+void HomeView::show_actions() {
+    std::vector<std::unique_ptr<sq::gui::Widget>> widgets;
+    for (std::size_t i = 0; i < buttons_.size(); ++i) {
+        auto b = std::make_unique<sq::gui::Button>(buttons_[i].label, [this, i] { run(i); });
+        buttons_[i].button = b.get();
+        widgets.push_back(std::move(b));
+    }
+    actions_->set(std::move(widgets));
+    show_state();
+}
+
+void HomeView::show_state() {
+    title_label_->set_text(title_.empty() ? std::string_view("Home") : std::string_view(title_));
+    subtitle_label_->set_text(subtitle_);
+    message_label_->set_text(message_);
+    const bool running = run_state_ == "running";
+    for (const Action& a : buttons_) {
+        if (a.button != nullptr) {
+            a.button->set_enabled(!(running && a.runs()));
+        }
+    }
+    if (run_state_.empty()) {
+        // Before a run: how Home was opened.
+        std::string ran;
+        for (const std::string& r : ran_) {
+            ran += (ran.empty() ? "" : "  ·  ") + r;
+        }
+        state_label_->set_text({});
+        command_label_->set_text(ran);
+    } else {
+        const bool plain = running || run_state_ == "done" || run_state_ == "stopped";
+        std::string said =
+            plain ? run_state_ : "failed (" + std::to_string(run_status_) + ")";
+        if (const std::size_t n = output_.problem_count(); n > 0 && !running) {
+            said += "  ·  " + std::to_string(n) + (n == 1 ? " problem" : " problems") +
+                    ": tap one to open it";
+        }
+        state_label_->set_text(run_title_ + "  |  " + said);
+        command_label_->set_text("ran: " + run_command_);
+    }
+    invalidate_layout();
+}
+
 void HomeView::key_buttons() {
-    std::erase_if(buttons_, [](const Button& b) {
-        return b.does == Button::Does::import_key || b.does == Button::Does::new_key;
+    std::erase_if(buttons_, [](const Action& b) {
+        return b.does == Action::Does::import_key || b.does == Action::Does::new_key;
     });
     std::error_code error;
     if (key_path_.empty() || std::filesystem::exists(key_path_, error)) {
@@ -220,10 +440,10 @@ void HomeView::key_buttons() {
     }
     message_ = "No signing key (" + key_path_ +
                "): Import key (yours, from shared storage) or New key (a new one)";
-    buttons_.push_back({.label = "Import key", .argv = {}, .does = Button::Does::import_key});
+    buttons_.push_back({.label = "Import key", .argv = {}, .does = Action::Does::import_key});
     buttons_.push_back({.label = "New key",
                         .argv = {"apkpack", "keygen", key_path_},
-                        .does = Button::Does::new_key});
+                        .does = Action::Does::new_key});
 }
 
 void HomeView::import_key() {
@@ -279,6 +499,8 @@ void HomeView::key_chosen(void* context, std::string_view path) noexcept {
     if (self->message_.starts_with("No signing key")) {
         self->message_ = self->key_said_;  // why it is still missing
     }
+    self->show_actions();
+    self->show_state();
 }
 
 void HomeView::read_output(std::string_view json) {
@@ -297,10 +519,28 @@ void HomeView::read_output(std::string_view json) {
             run_status_ = static_cast<int>(*u);
         }
     }
-    output_ = text_of(o.find("output"));
-    ++output_change_;
+    // Following its end unless a finger moved it back; there again, following.
+    const bool follow = !output_area_->moved() || output_area_->at_end();
+    output_.set(text_of(o.find("output")));
+    if (follow) {
+        output_area_->follow();
+    }
+    output_area_->invalidate_layout();
     if (run_state_ != "running" && !key_path_.empty()) {
         key_buttons();
+        show_actions();
+    }
+    show_state();
+}
+
+void HomeView::line_tapped(void* context, std::size_t line) noexcept {
+    auto* self = static_cast<HomeView*>(context);
+    if (const Problem* p = self->output_.problem(line)) {
+        const Problem at = *p;  // open_code may not keep it
+        try {
+            self->open_code(at.file, at.line);
+        } catch (...) {
+        }
     }
 }
 
@@ -336,21 +576,25 @@ void HomeView::open_code(std::string_view file, std::int64_t line) {
     go_terminal(stage_);
 }
 
-void HomeView::run(const Button& b) {
-    if (b.does == Button::Does::code) {
+void HomeView::run(std::size_t action) {
+    if (action >= buttons_.size()) {
+        return;
+    }
+    const Action b = buttons_[action];  // a copy: showing again replaces them
+    if (b.does == Action::Does::code) {
         open_code();
         return;
     }
-    if (b.does == Button::Does::editor) {
+    if (b.does == Action::Does::editor) {
         set_editor_workspace(path_);
         go_editor(stage_);
         return;
     }
-    if (b.does == Button::Does::import_key) {
+    if (b.does == Action::Does::import_key) {
         import_key();
         return;
     }
-    if (b.does == Button::Does::new_key) {
+    if (b.does == Action::Does::new_key) {
         // apkpack writes the key; its folder is made here, private.
         std::error_code error;
         const std::filesystem::path folder = std::filesystem::path(key_path_).parent_path();
@@ -367,207 +611,15 @@ void HomeView::run(const Button& b) {
     argv += "]";
     const std::string request = "{\"cwd\": " + json_string(path_) + ", \"argv\": " + argv +
                                 ", \"title\": " + json_string(b.label) + "}";
-    back_ = 0.0F;  // to the end of what it writes
+    if (output_area_ != nullptr) {
+        output_area_->follow();  // to the end of what it writes
+    }
     static_cast<void>(stage_.telegraph().do_(addresses::run, std::string_view(request)));
 }
-
-// ---- where things are
-// -----------------------------------------------------------------------------
-
-sq::gui::Rectangle HomeView::button(std::size_t i) const noexcept {
-    const float w = (width() - (margin * 2.0F) - (gap * static_cast<float>(columns - 1))) /
-                    static_cast<float>(columns);
-    const auto row = static_cast<float>(i / columns);
-    const auto column = static_cast<float>(i % columns);
-    return {margin + (column * (w + gap)), buttons_top + (row * (button_height + gap)), w,
-            button_height};
-}
-
-std::optional<std::size_t> HomeView::button_at(float x, float y) const noexcept {
-    for (std::size_t i = 0; i < buttons_.size(); ++i) {
-        if (inside(button(i), x, y)) {
-            return i;
-        }
-    }
-    return std::nullopt;
-}
-
-float HomeView::panel_top() const noexcept {
-    const std::size_t rows = (buttons_.size() + columns - 1) / columns;
-    return buttons_top + (static_cast<float>(rows) * (button_height + gap)) + gap;
-}
-
-const std::vector<std::string>& HomeView::wrapped(sq::gui::Painter& painter, float width) const {
-    if (lines_change_ == output_change_ && lines_width_ == width) {
-        return lines_;
-    }
-    lines_.clear();
-    line_problem_.clear();
-    problems_.clear();
-    lines_change_ = output_change_;
-    lines_width_ = width;
-    // The panel's font is the app's (monospaced): a character's width, once.
-    const float each = std::max(1.0F, painter.measure_text("MMMMMMMMMM").width / 10.0F);
-    const auto most = static_cast<std::size_t>(std::max(8.0F, width / each));
-    std::size_t start = 0;
-    while (start <= output_.size()) {
-        std::size_t end = output_.find('\n', start);
-        if (end == std::string::npos) {
-            end = output_.size();
-        }
-        std::string_view rest(output_.data() + start, end - start);
-        int problem = -1;
-        if (auto found = problem_in(rest)) {
-            problem = static_cast<int>(problems_.size());
-            problems_.push_back({std::move(found->first), found->second});
-        }
-        do {
-            std::size_t cut = std::min(most, rest.size());
-            while (cut < rest.size() && cut > 0 &&
-                   (static_cast<unsigned char>(rest[cut]) & 0xC0U) == 0x80U) {
-                --cut;  // not inside a UTF-8 character
-            }
-            lines_.emplace_back(rest.substr(0, cut));
-            line_problem_.push_back(problem);
-            rest.remove_prefix(cut);
-        } while (!rest.empty());
-        start = end + 1;
-    }
-    while (!lines_.empty() && lines_.back().empty()) {
-        lines_.pop_back();
-        line_problem_.pop_back();
-    }
-    return lines_;
-}
-
-// ---- drawing
-// --------------------------------------------------------------------------------------
 
 void HomeView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, float stage_x,
                      float stage_y) const {
     painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::background);
-    const float x = stage_x + margin;
-    const float text_width = width() - (margin * 2.0F);
-    painter.draw_text("Home", x, stage_y + margin, colour::cyan);
-    painter.draw_text(fit(painter, title_, text_width), x, stage_y + margin + 30.0F, colour::text);
-    painter.draw_text(fit(painter, subtitle_, text_width), x, stage_y + margin + 56.0F,
-                      colour::dim);
-
-    const bool running = run_state_ == "running";
-    for (std::size_t i = 0; i < buttons_.size(); ++i) {
-        const sq::gui::Rectangle r = button(i);
-        const bool held = pressed_ == i;
-        // While one runs, the other runs wait; Code and the GUI editor do not.
-        const bool off = running && (buttons_[i].does == Button::Does::run ||
-                                     buttons_[i].does == Button::Does::new_key);
-        painter.fill_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
-                               held ? colour::pressed : colour::card);
-        painter.fill_rectangle({stage_x + r.x, stage_y + r.y + r.height - 3.0F, r.width, 3.0F},
-                               off ? colour::dim : colour::cyan);
-        const std::string label = fit(painter, buttons_[i].label, r.width - 16.0F);
-        const sq::gui::Size size = painter.measure_text(label);
-        painter.draw_text(label, stage_x + r.x + ((r.width - size.width) * 0.5F),
-                          stage_y + r.y + ((r.height - size.height) * 0.5F),
-                          off ? colour::dim : colour::text);
-    }
-
-    // The panel: the last run's state and output; before one, how Home was
-    // opened.
-    const float top = panel_top();
-    painter.fill_rectangle({stage_x, stage_y + top, width(), height() - top}, colour::card);
-    float y = stage_y + top + 8.0F;
-    if (!message_.empty()) {
-        painter.draw_text(fit(painter, message_, text_width), x, y, colour::magenta);
-        y += line;
-    }
-    if (run_state_.empty()) {
-        for (const std::string& r : ran_) {
-            painter.draw_text(fit(painter, r, text_width), x, y, colour::dim);
-            y += line;
-        }
-    } else {
-        const std::string said = run_state_ == "running" ? "running"
-                                 : run_state_ == "done"  ? "done"
-                                 : run_state_ == "stopped"
-                                     ? "stopped"
-                                     : "failed (" + std::to_string(run_status_) + ")";
-        const sq::graphics::Color c = run_state_ == "done"      ? colour::cyan
-                                      : run_state_ == "running" ? colour::text
-                                                                : colour::magenta;
-        painter.draw_text(fit(painter, run_title_ + "  |  " + said, text_width), x, y, c);
-        y += line;
-        painter.draw_text(fit(painter, "ran: " + run_command_, text_width), x, y, colour::dim);
-        y += line;
-        const std::vector<std::string>& lines = wrapped(painter, text_width);
-        const float room = (stage_y + height()) - y - 8.0F;
-        const auto fits = static_cast<std::size_t>(std::max(0.0F, room / line));
-        const auto back = static_cast<std::size_t>(back_ / line);
-        const std::size_t last = lines.size() > back ? lines.size() - back : 0;
-        const std::size_t first = last > fits ? last - fits : 0;
-        shown_first_ = first;
-        shown_top_ = y - stage_y;
-        for (std::size_t i = first; i < last; ++i) {
-            // A problem's lines: a tap opens its file at its line (Code).
-            const bool problem = i < line_problem_.size() && line_problem_[i] >= 0;
-            painter.draw_text(lines[i], x, y, problem ? colour::magenta : colour::text);
-            y += line;
-        }
-    }
-}
-
-// ---- touches
-// --------------------------------------------------------------------------------------
-
-bool HomeView::pointer_event(const sq::gui::PointerEvent& event) {
-    using sq::gui::PointerAction;
-    switch (event.action) {
-        case PointerAction::down:
-            pressed_ = button_at(event.x, event.y);
-            if (pressed_ && run_state_ == "running" &&
-                (buttons_[*pressed_].does == Button::Does::run ||
-                 buttons_[*pressed_].does == Button::Does::new_key)) {
-                pressed_.reset();  // one run at a time; Code and the GUI editor run nothing
-            }
-            in_panel_ = event.y >= panel_top();
-            last_y_ = event.y;
-            press_y_ = event.y;
-            panel_moved_ = false;
-            return true;
-        case PointerAction::move:
-            if (pressed_ && std::abs(event.y - last_y_) > drag_slop) {
-                pressed_.reset();
-            }
-            if (in_panel_ && std::abs(event.y - press_y_) > drag_slop) {
-                panel_moved_ = true;
-            }
-            if (in_panel_) {
-                // Dragged down: back through what it wrote; up: to its end.
-                const float most = static_cast<float>(lines_.size()) * line;
-                back_ = std::clamp(back_ + (event.y - last_y_), 0.0F, std::max(0.0F, most));
-                last_y_ = event.y;
-            }
-            return true;
-        case PointerAction::up:
-            if (pressed_ && button_at(event.x, event.y) == pressed_) {
-                run(buttons_[*pressed_]);
-            } else if (in_panel_ && !panel_moved_ && event.y >= shown_top_) {
-                // A problem's line tapped: its file, at its line, in Code.
-                const auto i =
-                    shown_first_ + static_cast<std::size_t>((event.y - shown_top_) / line);
-                if (i < line_problem_.size() && line_problem_[i] >= 0) {
-                    const Problem& p = problems_[static_cast<std::size_t>(line_problem_[i])];
-                    open_code(p.file, p.line);
-                }
-            }
-            pressed_.reset();
-            in_panel_ = false;
-            return true;
-        case PointerAction::cancel:
-            pressed_.reset();
-            in_panel_ = false;
-            return true;
-    }
-    return false;
 }
 
 void HomeScreen::build(sq::gui::LayoutWriter& root) {
