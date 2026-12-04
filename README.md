@@ -2,8 +2,7 @@
 
 A terminal for Android, written as a [squared](https://github.com/squared-netizen/squared)
 app: a shell in a pseudo-terminal, drawn by squared, with no Java of its own.
-Inspired by Termux. Side-loaded (target SDK 28, minimum 22), never on Google
-Play.
+Inspired by Termux. Side-loaded (target SDK 28, minimum 22)
 
 Where it stands (Sprint 12 of the squared plan):
 
