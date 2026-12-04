@@ -3,12 +3,11 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 //
-// FROZEN (sqIDE rebuild, Sprint 0): Drawers paints and hit-tests by hand, and
-// is replaced by squared widgets in Sprint 2 (the design doc "sqIDE rebuild:
-// real widgets, adaptive layout, CodeEditor"). Fixes only; no new features.
+// The drawers are squared's Drawer widgets since the rebuild's Sprint 2 (the
+// design doc "sqIDE rebuild: real widgets, adaptive layout, CodeEditor").
 //
 //   The left drawer, on every screen, moves between screens: Workspaces,
-//   Home (once a workspace is open), Terminal. A swipe in from the left edge.
+//   Home (once a workspace is open), Terminal. A tap or a pull on its tag.
 //   The right drawer holds what the screen itself does (New, Refresh;
 //   Terminal here, Build, Run). A swipe in from the right edge.
 //
@@ -74,48 +73,42 @@ struct Item {
 /// The left drawer of sqIDE's own screens: Workspaces, Home, Terminal.
 [[nodiscard]] std::vector<Item> screen_items(sq::Stage& stage);
 
-/// The two drawers of a screen: painted over it, and taking the touches
-/// that open, use and close them. A widget owns one, and asks it first.
+/// The two drawers of a screen, squared's `Drawer`s, each behind a small tag
+/// on its edge: the left one the screens (Workspaces, Home, Terminal,
+/// Settings) with Keyboard and Exit along its foot, in a thumb's reach; the
+/// right one this screen's own items. Nothing opens by an edge swipe, so
+/// Android's back gesture is left alone.
 ///
-/// The left drawer ends, along its bottom, with Keyboard (as Termux's
-/// does) and Exit (every exit is at the bottom, in a thumb's reach), on
-/// every screen; two fingers tapped anywhere do the same, as on
-/// the terminal. The widget that owns the drawers says it takes text
-/// (wants_text_input), or the keyboard is not shown for it.
+/// A screen's widget makes them its last children (`attach`, in its
+/// constructor), places them over its whole size in its layout (`place`),
+/// and is quiet otherwise: they draw and take their own touches. Two
+/// fingers tapped anywhere bring the keyboard up or away, as on the terminal
+/// (`pinch`); the widget says it takes text (wants_text_input), or the
+/// keyboard is not shown for it.
 class Drawers {
 public:
     explicit Drawers(sq::Stage& stage) noexcept : stage_(stage) {}
 
     /// The left drawer's items (the screens), and the right's (this screen's).
     void set(std::vector<Item> left, std::vector<Item> right);
-
-    /// A touch the drawers take: true when they did (the widget ignores it).
-    bool pointer(const sq::gui::PointerEvent& event, float width, float height);
+    /// The two drawers, made from the items, as `owner`'s last children.
+    void attach(sq::gui::Widget& owner);
+    /// Over the whole of the owner, `width` by `height`.
+    void place(float width, float height, sq::gui::Painter& painter, const sq::gui::Skin& skin);
     /// Two fingers: tapped, the keyboard up or away. True when it was a tap.
     bool pinch(const sq::gui::PinchEvent& event);
-    void paint(sq::gui::Painter& painter, float x0, float y0, float width, float height) const;
-    [[nodiscard]] bool open() const noexcept { return side_ != Side::none; }
+    [[nodiscard]] bool open() const noexcept;
 
 private:
-    enum class Side : std::uint8_t { none, left, right };
-    [[nodiscard]] sq::gui::Rectangle pane(Side side, float width, float height) const noexcept;
-    [[nodiscard]] sq::gui::Rectangle item(Side side, std::size_t i, float width,
-                                          float height) const noexcept;
-    [[nodiscard]] const std::vector<Item>& items(Side side) const noexcept;
-    /// The left drawer's Keyboard button, at its bottom left.
-    [[nodiscard]] sq::gui::Rectangle keyboard(float width, float height) const noexcept;
-    /// The left drawer's Exit button, beside Keyboard: the app quits.
-    [[nodiscard]] sq::gui::Rectangle exit(float width, float height) const noexcept;
+    enum class Side : std::uint8_t { left, right };
+    [[nodiscard]] std::unique_ptr<sq::gui::Drawer> make(Side side);
 
     sq::Stage& stage_;
     std::vector<Item> left_;
     std::vector<Item> right_;
-    Side side_ = Side::none;
-    Side edge_ = Side::none;  ///< a press by an edge: may swipe that drawer in
-    float press_x_ = 0.0F;
-    std::optional<std::size_t> held_;
-    bool held_keyboard_ = false;
-    bool held_exit_ = false;
+    sq::gui::Drawer* left_drawer_ = nullptr;
+    sq::gui::Drawer* right_drawer_ = nullptr;
+    sq::gui::Button* keyboard_ = nullptr;
     std::chrono::steady_clock::time_point pinch_began_{};
     bool pinch_moved_ = false;
 };

@@ -323,8 +323,14 @@ WorkspacesView::WorkspacesView(sq::Stage& stage) noexcept : stage_(stage), drawe
         screen_items(stage_),
         {{"New workspace", [this] { static_cast<void>(stage_.push<NewScreen>()); }},
          {"Refresh", [this] { static_cast<void>(stage_.telegraph().do_(addresses::refresh)); }}});
+    drawers_.attach(*this);  // over this screen, behind their tags
     // Shown again (back from Home): the cards as they are now.
     static_cast<void>(stage_.telegraph().do_(addresses::refresh));
+}
+
+void WorkspacesView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    drawers_.place(width(), height(), painter, skin);
+    sq::gui::Widget::layout(painter, skin);
 }
 
 sq::gui::Size WorkspacesView::preferred_size(sq::gui::Painter& /*painter*/,
@@ -421,15 +427,10 @@ void WorkspacesView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*ski
     // The title over the cards that scroll under it.
     painter.fill_rectangle({stage_x, stage_y, width(), cards_top - 4.0F}, colour::background);
     painter.draw_text("Workspaces", stage_x + margin, stage_y + margin, colour::cyan);
-    drawers_.paint(painter, stage_x, stage_y, width(), height());
 }
 
 bool WorkspacesView::pointer_event(const sq::gui::PointerEvent& event) {
     using sq::gui::PointerAction;
-    if (drawers_.pointer(event, width(), height())) {
-        pressed_.reset();
-        return true;
-    }
     switch (event.action) {
         case PointerAction::down:
             pressed_ = card_at(event.x, event.y);

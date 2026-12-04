@@ -12,12 +12,7 @@ namespace sqide {
 
 namespace {
 
-constexpr float drawer_width = 280.0F;
 constexpr float margin = 16.0F;
-constexpr float item_height = 52.0F;
-/// A press this near an edge may swipe that edge's drawer in, this far.
-constexpr float edge = 32.0F;
-constexpr float swipe = 40.0F;
 
 bool open_workspace = false;
 
@@ -109,36 +104,97 @@ std::vector<Item> screen_items(sq::Stage& stage) {
 
 // ---- the drawers --------------------------------------------------------------------------------
 
+std::unique_ptr<sq::gui::Drawer> Drawers::make(Side side) {
+    const bool left = side == Side::left;
+    auto drawer = std::make_unique<sq::gui::Drawer>(left ? sq::gui::Drawer::Edge::left
+                                                         : sq::gui::Drawer::Edge::right);
+    sq::gui::Drawer* made = drawer.get();
+    auto table = std::make_unique<sq::gui::Table>();
+    table->add(std::make_unique<sq::gui::Label>(left ? "sqIDE" : "Here"))
+        .align(sq::gui::Alignment::start)
+        .pad(margin);
+    table->row();
+    for (const Item& item : left ? left_ : right_) {
+        // The drawer closes, then the item runs: it may leave this screen.
+        const std::function<void()> tap = item.tap;
+        table
+            ->add(std::make_unique<sq::gui::Button>(item.label,
+                                                    [made, tap] {
+                                                        made->close();
+                                                        if (tap) {
+                                                            tap();
+                                                        }
+                                                    }))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+        table->row();
+    }
+    table->add(std::make_unique<sq::gui::Space>()).grow_y();  // the rest above the foot
+    table->row();
+    if (left) {
+        // Along the foot, in a thumb's reach: Keyboard and Exit.
+        auto foot = std::make_unique<sq::gui::Table>();
+        auto keyboard = std::make_unique<sq::gui::Button>("Keyboard", [this, made] {
+            made->close();
+            stage_.toggle_keyboard();
+        });
+        keyboard_ = keyboard.get();
+        foot->add(std::move(keyboard)).fill_x().grow_x().pad(4.0F);
+        foot->add(std::make_unique<sq::gui::Button>(
+                      "Exit",
+                      [made] {
+                          made->close();
+                          sqterm::quit_app();  // the model saves and stops; the app closes
+                      }))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+        table->add(std::move(foot)).fill_x().grow_x();
+        // Opened: Keyboard says what a tap on it will do.
+        made->set_on_change(
+            [](void* context, sq::gui::Drawer&, bool open) noexcept {
+                auto& self = *static_cast<Drawers*>(context);
+                if (open && self.keyboard_ != nullptr) {
+                    self.keyboard_->set_text(self.stage_.keyboard_shown() ? "Hide keyboard"
+                                                                          : "Keyboard");
+                }
+            },
+            this);
+    }
+    static_cast<void>(drawer->set_content(std::move(table)));
+    return drawer;
+}
+
 void Drawers::set(std::vector<Item> left, std::vector<Item> right) {
     left_ = std::move(left);
     right_ = std::move(right);
 }
 
-const std::vector<Item>& Drawers::items(Side side) const noexcept {
-    return side == Side::right ? right_ : left_;
+void Drawers::attach(sq::gui::Widget& owner) {
+    // Its last children, so over everything else it draws and first to be touched.
+    if (!left_.empty()) {
+        left_drawer_ = &static_cast<sq::gui::Drawer&>(owner.add_actor(make(Side::left)));
+    }
+    if (!right_.empty()) {
+        right_drawer_ = &static_cast<sq::gui::Drawer&>(owner.add_actor(make(Side::right)));
+    }
 }
 
-sq::gui::Rectangle Drawers::pane(Side side, float width, float height) const noexcept {
-    const float w = std::min(width * 0.75F, drawer_width);
-    return {side == Side::right ? width - w : 0.0F, 0.0F, w, height};
+void Drawers::place(float width, float height, sq::gui::Painter& painter,
+                    const sq::gui::Skin& skin) {
+    for (sq::gui::Drawer* drawer : {left_drawer_, right_drawer_}) {
+        if (drawer != nullptr) {
+            drawer->set_bounds(0.0F, 0.0F, width, height);
+            drawer->invalidate_layout();
+            drawer->validate_layout(painter, skin);
+        }
+    }
 }
 
-sq::gui::Rectangle Drawers::item(Side side, std::size_t i, float width,
-                                 float height) const noexcept {
-    const sq::gui::Rectangle p = pane(side, width, height);
-    return {p.x + margin, (margin * 4.0F) + (static_cast<float>(i) * (item_height + margin)),
-            p.width - (margin * 2.0F), item_height};
-}
-
-sq::gui::Rectangle Drawers::keyboard(float width, float height) const noexcept {
-    const sq::gui::Rectangle p = pane(Side::left, width, height);
-    return {p.x + margin, p.height - margin - item_height, (p.width - (margin * 3.0F)) * 0.5F,
-            item_height};
-}
-
-sq::gui::Rectangle Drawers::exit(float width, float height) const noexcept {
-    const sq::gui::Rectangle k = keyboard(width, height);
-    return {k.x + k.width + margin, k.y, k.width, k.height};
+bool Drawers::open() const noexcept {
+    return (left_drawer_ != nullptr && left_drawer_->is_open()) ||
+           (right_drawer_ != nullptr && right_drawer_->is_open());
 }
 
 bool Drawers::pinch(const sq::gui::PinchEvent& event) {
@@ -159,125 +215,6 @@ bool Drawers::pinch(const sq::gui::PinchEvent& event) {
         stage_.toggle_keyboard();
     }
     return true;
-}
-
-bool Drawers::pointer(const sq::gui::PointerEvent& event, float width, float height) {
-    using sq::gui::PointerAction;
-    const auto item_at = [&](float x, float y) -> std::optional<std::size_t> {
-        for (std::size_t i = 0; i < items(side_).size(); ++i) {
-            if (inside(item(side_, i, width, height), x, y)) {
-                return i;
-            }
-        }
-        return std::nullopt;
-    };
-    if (side_ != Side::none) {
-        switch (event.action) {
-            case PointerAction::down:
-                press_x_ = event.x;
-                held_ = item_at(event.x, event.y);
-                held_keyboard_ =
-                    side_ == Side::left && inside(keyboard(width, height), event.x, event.y);
-                held_exit_ = side_ == Side::left && inside(exit(width, height), event.x, event.y);
-                break;
-            case PointerAction::move:
-                // Swiped back out, the way it came in.
-                if ((side_ == Side::left && event.x - press_x_ < -swipe) ||
-                    (side_ == Side::right && event.x - press_x_ > swipe)) {
-                    side_ = Side::none;
-                    held_.reset();
-                } else if (held_ && item_at(event.x, event.y) != held_) {
-                    held_.reset();
-                }
-                break;
-            case PointerAction::up:
-                if (held_keyboard_ && inside(keyboard(width, height), event.x, event.y)) {
-                    side_ = Side::none;
-                    held_keyboard_ = false;
-                    stage_.toggle_keyboard();
-                } else if (held_exit_ && inside(exit(width, height), event.x, event.y)) {
-                    side_ = Side::none;
-                    held_exit_ = false;
-                    sqterm::quit_app();  // the model saves and stops; the app closes
-                } else if (held_ && item_at(event.x, event.y) == held_) {
-                    const std::function<void()> tap = items(side_)[*held_].tap;
-                    side_ = Side::none;
-                    held_.reset();
-                    if (tap) {
-                        tap();
-                    }
-                } else if (!inside(pane(side_, width, height), event.x, event.y)) {
-                    side_ = Side::none;  // a tap beside it puts it away
-                }
-                held_.reset();
-                held_exit_ = false;
-                break;
-            case PointerAction::cancel:
-                held_.reset();
-                held_keyboard_ = false;
-                held_exit_ = false;
-                break;
-        }
-        return true;
-    }
-    switch (event.action) {
-        case PointerAction::down:
-            press_x_ = event.x;
-            edge_ = event.x < edge ? Side::left : event.x > width - edge ? Side::right : Side::none;
-            return false;
-        case PointerAction::move:
-            if (edge_ == Side::left && event.x - press_x_ > swipe && !left_.empty()) {
-                side_ = Side::left;
-            } else if (edge_ == Side::right && press_x_ - event.x > swipe && !right_.empty()) {
-                side_ = Side::right;
-            }
-            if (side_ != Side::none) {
-                edge_ = Side::none;
-                return true;
-            }
-            return edge_ != Side::none;  // a swipe in from an edge is the drawers'
-        case PointerAction::up:
-        case PointerAction::cancel:
-            edge_ = Side::none;
-            return false;
-    }
-    return false;
-}
-
-void Drawers::paint(sq::gui::Painter& painter, float x0, float y0, float width,
-                    float height) const {
-    if (side_ == Side::none) {
-        return;
-    }
-    painter.fill_rectangle({x0, y0, width, height}, colour::shade);
-    const sq::gui::Rectangle p = pane(side_, width, height);
-    painter.fill_rectangle({x0 + p.x, y0 + p.y, p.width, p.height}, colour::card);
-    painter.draw_text(side_ == Side::left ? "sqIDE" : "Here", x0 + p.x + margin, y0 + margin,
-                      colour::cyan);
-    const std::vector<Item>& list = items(side_);
-    for (std::size_t i = 0; i < list.size(); ++i) {
-        const sq::gui::Rectangle r = item(side_, i, width, height);
-        painter.fill_rectangle({x0 + r.x, y0 + r.y, r.width, r.height},
-                               held_ == i ? colour::pressed : colour::background);
-        const sq::gui::Size size = painter.measure_text(list[i].label);
-        painter.draw_text(list[i].label, x0 + r.x + 14.0F,
-                          y0 + r.y + ((r.height - size.height) * 0.5F), colour::text);
-    }
-    if (side_ == Side::left) {
-        const sq::gui::Rectangle k = keyboard(width, height);
-        painter.fill_rectangle({x0 + k.x, y0 + k.y, k.width, k.height},
-                               held_keyboard_ ? colour::pressed : colour::background);
-        const std::string_view label = stage_.keyboard_shown() ? "Hide keyboard" : "Keyboard";
-        const sq::gui::Size size = painter.measure_text(label);
-        painter.draw_text(label, x0 + k.x + ((k.width - size.width) * 0.5F),
-                          y0 + k.y + ((k.height - size.height) * 0.5F), colour::cyan);
-        const sq::gui::Rectangle e = exit(width, height);
-        painter.fill_rectangle({x0 + e.x, y0 + e.y, e.width, e.height},
-                               held_exit_ ? colour::pressed : colour::background);
-        const sq::gui::Size exit_size = painter.measure_text("Exit");
-        painter.draw_text("Exit", x0 + e.x + ((e.width - exit_size.width) * 0.5F),
-                          y0 + e.y + ((e.height - exit_size.height) * 0.5F), colour::cyan);
-    }
 }
 
 }  // namespace sqide

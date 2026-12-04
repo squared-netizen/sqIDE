@@ -102,6 +102,12 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
                                stage_.telegraph().do_(addresses::open, std::string_view(path_)));
                        }
                    }}});
+    drawers_.attach(*this);  // over this screen, behind their tags
+}
+
+void HomeView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    drawers_.place(width(), height(), painter, skin);
+    sq::gui::Widget::layout(painter, skin);
 }
 
 sq::gui::Size HomeView::preferred_size(sq::gui::Painter& /*painter*/,
@@ -507,7 +513,6 @@ void HomeView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, f
             y += line;
         }
     }
-    drawers_.paint(painter, stage_x, stage_y, width(), height());
 }
 
 // ---- touches
@@ -515,10 +520,6 @@ void HomeView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, f
 
 bool HomeView::pointer_event(const sq::gui::PointerEvent& event) {
     using sq::gui::PointerAction;
-    if (drawers_.pointer(event, width(), height())) {
-        pressed_.reset();
-        return true;
-    }
     switch (event.action) {
         case PointerAction::down:
             pressed_ = button_at(event.x, event.y);

@@ -714,6 +714,7 @@ EditorView::EditorView(sq::Stage& stage)
                        tree_open_ = layout_.has_value();
                        tree_scroll_ = 0.0F;
                    }}});
+    drawers_.attach(*this);  // over this screen, behind their tags
     read_again();
 }
 
@@ -769,6 +770,7 @@ sq::gui::Size EditorView::preferred_size(sq::gui::Painter& /*painter*/,
 }
 
 void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    drawers_.place(width(), height(), painter, skin);
     if (show_pending_) {
         show_pending_ = false;
         if (layout_) {
@@ -1209,7 +1211,6 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     }
     paint_tree_sheet(painter, stage_x, stage_y);
     paint_model_sheet(painter, stage_x, stage_y);
-    drawers_.paint(painter, stage_x, stage_y, width(), height());
 }
 
 // ---- editing
@@ -2652,18 +2653,6 @@ sq::gui::Widget* EditorView::part_at(float x, float y) const noexcept {
 
 bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
     using sq::gui::PointerAction;
-    if (drawers_.pointer(event, width(), height())) {
-        // The drawers took it: a part holding this finger lets it go.
-        for (auto& [id, part] : held_) {
-            if (id == event.pointer_id) {
-                sq::gui::PointerEvent cancel = inside_of(*part, event);
-                cancel.action = PointerAction::cancel;
-                static_cast<void>(part->pointer_event(cancel));
-            }
-        }
-        std::erase_if(held_, [&](const auto& h) { return h.first == event.pointer_id; });
-        return true;
-    }
     if (tree_open_) {
         return tree_pointer(event);
     }
