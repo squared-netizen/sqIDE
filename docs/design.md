@@ -91,9 +91,15 @@ Back, on any screen ─► the screen beneath; on Workspaces, Android's Back
 
 ## The two drawers
 
-- **The left drawer, on every screen** (a swipe from the left edge, as
-  sqterm's now): Workspaces, this workspace's Home, Settings, Terminal,
-  Keyboard.
+Both are squared's `Drawer`: closed, each is only a small tag (an arrow) at
+its edge; a tap or a pull on the tag opens it and the tag is gone; a tap
+beside it or a swipe back toward its edge closes it. Nothing opens by an edge
+swipe, so Android's back gesture is left alone (the tags are kept out of it
+with system gesture exclusion). On a wide screen a drawer can stay pinned
+open beside the work (`set_pin_from`).
+
+- **The left drawer, on every screen**: Workspaces, this workspace's Home,
+  Settings, Terminal; Keyboard and Exit along its foot, in a thumb's reach.
 - **The right drawer, on the Code screen**: a tree of buttons:
 
   ```
@@ -136,8 +142,8 @@ In two stages:
 nvim in a session of its own (sqterm's `term.open_session`, named
 `code:PATH`): shown again on the next tap while it runs, run again if it was
 quit, listed in the left drawer as "Code · NAME". Touches scroll the file,
-not the shell (sqterm's ProgramPane). Its right drawer (swiped in from the
-right edge) has the actions: Build, Run, Test, Problems, Next problem, Go
+not the shell (sqterm's ProgramPane). Its right drawer (behind its
+tag at the right edge) has the actions: Build, Run, Test, Problems, Next problem, Go
 to definition, Save all, File tree, Git status, All actions; each types nvim-sqide's `:SqAction Group/name`, so a
 button and the command are one thing. nvim-sqide (`pkg install
 nvim-sqide`, a plugin package nvim-sq loads; the plugin this design called
