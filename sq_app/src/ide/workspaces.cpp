@@ -16,11 +16,7 @@ namespace sqide {
 namespace {
 
 constexpr float margin = 16.0F;
-constexpr float cards_top = 56.0F;
-constexpr float card_height = 84.0F;
 constexpr float card_gap = 10.0F;
-/// A finger that moves this far is scrolling, not tapping.
-constexpr float drag_slop = 10.0F;
 
 }  // namespace
 
@@ -319,6 +315,16 @@ void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
 // ---- the widget ---------------------------------------------------------------------------------
 
 WorkspacesView::WorkspacesView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
+    // The title, then the cards in a list that scrolls under it.
+    auto body = std::make_unique<sq::gui::Table>();
+    body->add(std::make_unique<sq::gui::Label>("Workspaces")).fill_x().grow_x().pad(margin);
+    body->row();
+    auto scroll = std::make_unique<sq::gui::ScrollPane>();
+    scroll_ = scroll.get();
+    body->add(std::move(scroll)).fill_x().fill_y().grow_x().grow_y();
+    body_ = &static_cast<sq::gui::Table&>(add_actor(std::move(body)));
+    show_cards();
+
     drawers_.set(
         screen_items(stage_),
         {{"New workspace", [this] { static_cast<void>(stage_.push<NewScreen>()); }},
@@ -329,6 +335,9 @@ WorkspacesView::WorkspacesView(sq::Stage& stage) noexcept : stage_(stage), drawe
 }
 
 void WorkspacesView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    body_->set_bounds(0.0F, 0.0F, width(), height());
+    body_->invalidate_layout();
+    body_->validate_layout(painter, skin);
     drawers_.place(width(), height(), painter, skin);
     sq::gui::Widget::layout(painter, skin);
 }
@@ -345,6 +354,7 @@ void WorkspacesView::act(double delta_seconds) {
         sequence_ = shot->sequence;
         have_cards_ = true;
         read_cards({reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
+        show_cards();
     }
 }
 
@@ -372,100 +382,60 @@ void WorkspacesView::read_cards(std::string_view json) {
         }
     }
     if (cards_.empty()) {
-        message_ = "No workspaces yet. Swipe in from the right: New workspace.";
+        message_ = "No workspaces yet. The right drawer's tag: New workspace.";
     }
 }
 
-sq::gui::Rectangle WorkspacesView::card(std::size_t i) const noexcept {
-    return {margin, cards_top + scroll_ + (static_cast<float>(i) * (card_height + card_gap)),
-            width() - (margin * 2.0F), card_height};
-}
-
-std::optional<std::size_t> WorkspacesView::card_at(float x, float y) const noexcept {
-    if (y < cards_top) {
-        return std::nullopt;
+void WorkspacesView::show_cards() {
+    // Each card: its title as a button that opens it, then what it is, quiet.
+    auto list = std::make_unique<sq::gui::Table>();
+    if (!have_cards_) {
+        list->add(std::make_unique<sq::gui::Label>("Looking for workspaces...")).pad(margin);
+    } else if (!message_.empty()) {
+        list->add(std::make_unique<sq::gui::Label>(message_)).pad(margin);
     }
-    for (std::size_t i = 0; i < cards_.size(); ++i) {
-        if (inside(card(i), x, y)) {
-            return i;
+    for (const Card& c : cards_) {
+        list->row();
+        const std::string path = c.path;
+        list->add(std::make_unique<sq::gui::Button>(c.title.empty() ? c.id : c.title,
+                                                    [this, path] { open(path); }))
+            .fill_x()
+            .grow_x()
+            .pad(sq::gui::Insets{.left = margin, .top = card_gap, .right = margin, .bottom = 2.0F});
+        std::string what = c.id + "  " + c.version;
+        if (!c.template_id.empty()) {
+            what += "  ·  " + c.template_id;
+        }
+        if (c.form == "compressed") {
+            what += "  ·  .sq";
+        }
+        // What it is, and where, quiet under it (a label is one line).
+        for (std::string line : {std::move(what), c.path}) {
+            list->row();
+            auto detail = std::make_unique<sq::gui::Label>(std::move(line));
+            detail->set_muted(true);
+            list->add(std::move(detail))
+                .fill_x()
+                .grow_x()
+                .pad(sq::gui::Insets{.left = margin * 1.5F, .right = margin});
         }
     }
-    return std::nullopt;
+    list->row();
+    list->add(std::make_unique<sq::gui::Space>()).grow_y();
+    static_cast<void>(scroll_->set_content(std::move(list)));
+    invalidate_layout();
+}
+
+void WorkspacesView::open(const std::string& path) {
+    // The model opens it (exploding a .sq first); Home shows it.
+    static_cast<void>(stage_.telegraph().do_(addresses::open, std::string_view(path)));
+    set_workspace_open(true);
+    static_cast<void>(stage_.push<HomeScreen>());
 }
 
 void WorkspacesView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, float stage_x,
                            float stage_y) const {
     painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::background);
-    for (std::size_t i = 0; i < cards_.size(); ++i) {
-        const sq::gui::Rectangle r = card(i);
-        if (r.y + r.height < cards_top || r.y > height()) {
-            continue;
-        }
-        const Card& c = cards_[i];
-        const bool held = pressed_ == i && !dragging_;
-        painter.fill_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
-                               held ? colour::pressed : colour::card);
-        // A stripe: cyan for a folder, magenta for a .sq (exploded when opened).
-        painter.fill_rectangle({stage_x + r.x, stage_y + r.y, 4.0F, r.height},
-                               c.form == "compressed" ? colour::magenta : colour::cyan);
-        const float x = stage_x + r.x + 14.0F;
-        const float y = stage_y + r.y + 10.0F;
-        painter.draw_text(c.title.empty() ? c.id : c.title, x, y, colour::text);
-        std::string second = c.id + "  " + c.version;
-        if (!c.template_id.empty()) {
-            second += "  |  " + c.template_id;
-        }
-        if (c.form == "compressed") {
-            second += "  |  .sq";
-        }
-        painter.draw_text(second, x, y + 24.0F, colour::dim);
-        painter.draw_text(c.path, x, y + 48.0F, colour::dim);
-    }
-    if (!message_.empty()) {
-        painter.draw_text(message_, stage_x + margin, stage_y + cards_top + margin, colour::dim);
-    }
-    // The title over the cards that scroll under it.
-    painter.fill_rectangle({stage_x, stage_y, width(), cards_top - 4.0F}, colour::background);
-    painter.draw_text("Workspaces", stage_x + margin, stage_y + margin, colour::cyan);
-}
-
-bool WorkspacesView::pointer_event(const sq::gui::PointerEvent& event) {
-    using sq::gui::PointerAction;
-    switch (event.action) {
-        case PointerAction::down:
-            pressed_ = card_at(event.x, event.y);
-            press_y_ = last_y_ = event.y;
-            dragging_ = false;
-            return true;
-        case PointerAction::move: {
-            if (!dragging_ && std::abs(event.y - press_y_) > drag_slop) {
-                dragging_ = true;
-            }
-            if (dragging_) {
-                const float content = static_cast<float>(cards_.size()) * (card_height + card_gap);
-                const float lowest = std::min(0.0F, height() - cards_top - content - margin);
-                scroll_ = std::clamp(scroll_ + (event.y - last_y_), lowest, 0.0F);
-            }
-            last_y_ = event.y;
-            return true;
-        }
-        case PointerAction::up:
-            if (!dragging_ && pressed_ && card_at(event.x, event.y) == pressed_) {
-                // The model opens it (exploding a .sq first); Home shows it.
-                static_cast<void>(stage_.telegraph().do_(addresses::open,
-                                                         std::string_view(cards_[*pressed_].path)));
-                set_workspace_open(true);
-                static_cast<void>(stage_.push<HomeScreen>());
-            }
-            pressed_.reset();
-            dragging_ = false;
-            return true;
-        case PointerAction::cancel:
-            pressed_.reset();
-            dragging_ = false;
-            return true;
-    }
-    return false;
 }
 
 // ---- the screen ---------------------------------------------------------------------------------

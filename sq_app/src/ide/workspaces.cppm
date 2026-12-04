@@ -12,7 +12,8 @@
 //                   the templates sqpg knows (ws.templates, each with its
 //                   parameters), and `sqpg new` (ws.create), which opens the
 //                   workspace it made.
-//   WorkspacesView  the widget: the cards; a tap opens one and shows Home.
+//   WorkspacesView  the widget: the cards as buttons in a list that scrolls;
+//                   a tap opens one and shows Home.
 //                   The left drawer moves between screens, the right one has
 //                   this screen's: New, Refresh.
 //   WorkspacesScreen  the screen: the root of sqIDE's stack.
@@ -81,7 +82,8 @@ private:
     sqterm::Places places_;
 };
 
-/// The cards, drawn; a tap on one opens it. UI thread only.
+/// The cards, as squared's widgets: a title, then a list that scrolls, each
+/// card a button (a tap opens it) over a quiet label. UI thread only.
 class WorkspacesView final : public sq::gui::Widget {
 public:
     explicit WorkspacesView(sq::Stage& stage) noexcept;
@@ -93,7 +95,6 @@ public:
     void act(double delta_seconds) override;
     void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                float stage_y) const override;
-    bool pointer_event(const sq::gui::PointerEvent& event) override;
     /// Two fingers tapped: the keyboard (the drawers' Keyboard button too).
     bool pinch(const sq::gui::PinchEvent& event) override { return drawers_.pinch(event); }
     /// Focusable and taking text, so the keyboard can be shown on it; it
@@ -113,20 +114,18 @@ private:
     };
 
     void read_cards(std::string_view json);
-    [[nodiscard]] sq::gui::Rectangle card(std::size_t i) const noexcept;
-    [[nodiscard]] std::optional<std::size_t> card_at(float x, float y) const noexcept;
+    /// The list made again from the cards (or the message).
+    void show_cards();
+    void open(const std::string& path);
 
     sq::Stage& stage_;
     Drawers drawers_;
+    sq::gui::Table* body_ = nullptr;
+    sq::gui::ScrollPane* scroll_ = nullptr;
     std::uint64_t sequence_ = 0;
     bool have_cards_ = false;
     std::vector<Card> cards_;
     std::string message_;  ///< square's error, or "no workspaces"
-    float scroll_ = 0.0F;
-    std::optional<std::size_t> pressed_;
-    float press_y_ = 0.0F;
-    float last_y_ = 0.0F;
-    bool dragging_ = false;
 };
 
 /// The screen: the root of sqIDE's stack.
