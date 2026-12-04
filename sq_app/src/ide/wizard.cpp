@@ -45,6 +45,7 @@ NewView::NewView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
         screen_items(stage_),
         {{"Templates", [this] { to(Step::pick); }},
          {"Refresh", [this] { static_cast<void>(stage_.telegraph().do_(addresses::templates)); }}});
+    drawers_.attach(*this);  // over this screen, behind their tags
     // An answer from before this wizard opened is not this one's.
     if (const auto shot = stage_.telegraph().snapshot(addresses::created)) {
         created_sequence_ = shot->sequence;
@@ -52,6 +53,11 @@ NewView::NewView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     }
     static_cast<void>(stage_.telegraph().do_(addresses::templates));
     message_ = "Asking sqpg for the templates ...";
+}
+
+void NewView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    drawers_.place(width(), height(), painter, skin);
+    sq::gui::Widget::layout(painter, skin);
 }
 
 sq::gui::Size NewView::preferred_size(sq::gui::Painter& /*painter*/,
@@ -352,7 +358,6 @@ void NewView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, fl
                                                             : templates_[*chosen_].title);
     painter.draw_text(fit(painter, title, width() - (margin * 2.0F)), stage_x + margin,
                       stage_y + margin, colour::cyan);
-    drawers_.paint(painter, stage_x, stage_y, width(), height());
 }
 
 // ---- touches and keys
@@ -360,11 +365,6 @@ void NewView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, fl
 
 bool NewView::pointer_event(const sq::gui::PointerEvent& event) {
     using sq::gui::PointerAction;
-    if (drawers_.pointer(event, width(), height())) {
-        pressed_.reset();
-        pressed_create_ = false;
-        return true;
-    }
     switch (event.action) {
         case PointerAction::down:
             press_y_ = last_y_ = event.y;

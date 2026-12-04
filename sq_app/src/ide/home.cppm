@@ -34,6 +34,8 @@ public:
 
     [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
                                                const sq::gui::Skin& skin) const override;
+    /// Its drawers over the whole of it.
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
     void act(double delta_seconds) override;
     void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                float stage_y) const override;
