@@ -91,13 +91,6 @@ constexpr float handle_reach_units = 40.0F;
 constexpr float button_width_units = 110.0F;
 constexpr float button_height_units = 52.0F;
 constexpr float bar_gap_units = 10.0F;
-/// The drawer: a swipe from this near the left edge brings it in (wider than
-/// the strip gesture navigation keeps for Back), this far to count, and how
-/// wide it is at most.
-constexpr float drawer_edge_units = 48.0F;
-constexpr float drawer_swipe_units = 40.0F;
-constexpr float drawer_width_units = 280.0F;
-constexpr float drawer_margin_units = 16.0F;
 /// A handle at the edge scrolls a line this often.
 constexpr double edge_scroll_seconds = 0.06;
 /// The most a paste sends in one telegram (a quarter of the data ring is
@@ -110,13 +103,6 @@ constexpr sq::graphics::Color bar_color{
     .red = 0.20F, .green = 0.20F, .blue = 0.22F, .alpha = 0.96F};
 constexpr sq::graphics::Color bar_pressed_color{
     .red = 0.30F, .green = 0.30F, .blue = 0.34F, .alpha = 1.0F};
-constexpr sq::graphics::Color drawer_shade_color{
-    .red = 0.0F, .green = 0.0F, .blue = 0.0F, .alpha = 0.45F};
-/// The drawer's own buttons, before the app's and the sessions: Keyboard,
-/// New session, Exit.
-constexpr std::size_t drawer_fixed = 3;
-constexpr sq::graphics::Color drawer_button_color{
-    .red = 0.26F, .green = 0.26F, .blue = 0.29F, .alpha = 1.0F};
 constexpr sq::graphics::Color bar_text_color{
     .red = 0.95F, .green = 0.95F, .blue = 0.95F, .alpha = 1.0F};
 
@@ -244,6 +230,22 @@ TerminalView::TerminalView(sq::Stage& stage, Glyphs& glyphs) noexcept
     if (const auto copied = stage_.telegraph().snapshot(addresses::copied)) {
         copied_sequence_ = copied->sequence;
     }
+    // The drawers, squared's, behind their tags: filled in act (fill_drawers).
+    auto left = std::make_unique<sq::gui::Drawer>(sq::gui::Drawer::Edge::left);
+    // Opened: Keyboard says what a tap on it will do.
+    left->set_on_change(
+        [](void* context, sq::gui::Drawer& /*drawer*/, bool open) noexcept {
+            auto& self = *static_cast<TerminalView*>(context);
+            if (open && self.keyboard_ != nullptr) {
+                self.keyboard_->set_text(self.stage_.keyboard_shown() ? "Hide keyboard"
+                                                                      : "Keyboard");
+            }
+        },
+        this);
+    left_ = &static_cast<sq::gui::Drawer&>(add_actor(std::move(left)));
+    auto right = std::make_unique<sq::gui::Drawer>(sq::gui::Drawer::Edge::right);
+    right->set_visible(false);  // while the session shown has actions
+    right_ = &static_cast<sq::gui::Drawer&>(add_actor(std::move(right)));
 }
 
 TerminalView::~TerminalView() {
@@ -293,21 +295,17 @@ void TerminalView::fit() noexcept {
 void TerminalView::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
     fit();
-    // A session held in the drawer: its menu (name it, Ctrl-C, Ctrl-D, close).
-    const std::size_t apps = the_drawer().buttons.size();
-    if (drawer_open_ && drawer_press_ && drawer_held_ && *drawer_held_ >= drawer_fixed + apps &&
-        *drawer_held_ - drawer_fixed - apps < sessions_.size()) {
-        drawer_hold_ += delta_seconds;
-        if (drawer_hold_ >= long_press_seconds) {
-            menu_ = *drawer_held_ - drawer_fixed - apps;
-            renaming_ = false;
-            drawer_open_ = false;
-            drawer_press_ = false;
-            drawer_held_.reset();
-            drawer_hold_ = 0.0;
-        }
-    } else {
-        drawer_hold_ = 0.0;
+    // The drawers and the menu, made again here, never inside their own taps.
+    if (drawers_dirty_) {
+        drawers_dirty_ = false;
+        fill_drawers();
+    }
+    if (save_soon_) {
+        save_soon_ = false;
+        save_rename();
+    }
+    if (rename_soon_ && menu_ == nullptr) {
+        open_menu(*std::exchange(rename_soon_, std::nullopt), true);
     }
     // The Shell read theme.json again (term.theme): this end reads its part too.
     if (const std::int64_t generation =
@@ -326,6 +324,7 @@ void TerminalView::act(double delta_seconds) {
     if (const auto list = stage_.telegraph().snapshot(addresses::sessions);
         list && list->sequence != sessions_sequence_) {
         sessions_sequence_ = list->sequence;
+        drawers_dirty_ = true;  // their rows, and the right drawer's actions
         const std::string_view text(reinterpret_cast<const char*>(list->bytes.data()),
                                     list->bytes.size());
         sessions_.clear();
@@ -577,327 +576,276 @@ void TerminalView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*
 
     // 4. The handles and the bar, over everything; the drawer over those.
     paint_selection(painter, x0, y0);
-    paint_drawer(painter, x0, y0);
-    paint_actions(painter, x0, y0);
-    paint_menu(painter, x0, y0);
 }
 
-sq::gui::Rectangle TerminalView::drawer() const noexcept {
-    return {0.0F, 0.0F, std::min(width() * 0.75F, drawer_width_units), height()};
-}
-
-// The drawer's buttons: 0 Keyboard and 2 Exit along the bottom (every exit
-// is at the bottom, in a thumb's reach), 1 New session above them; then the
-// app's buttons (sqIDE's screens, sqterm's Settings) from the top; then the
-// sessions, one a row, the shown one lit.
-std::size_t TerminalView::drawer_count() const noexcept {
-    return drawer_fixed + the_drawer().buttons.size() + sessions_.size();
-}
-
-sq::gui::Rectangle TerminalView::drawer_button(std::size_t i) const noexcept {
-    const sq::gui::Rectangle pane = drawer();
-    const float half = (pane.width - (drawer_margin_units * 3.0F)) * 0.5F;
-    const float bottom = pane.height - drawer_margin_units - button_height_units;
-    const float step = button_height_units + drawer_margin_units;
-    if (i == 0) {
-        return {drawer_margin_units, bottom, half, button_height_units};
-    }
-    if (i == 2) {
-        return {(drawer_margin_units * 2.0F) + half, bottom, half, button_height_units};
-    }
-    if (i == 1) {
-        return {drawer_margin_units, bottom - step, pane.width - (drawer_margin_units * 2.0F),
-                button_height_units};
-    }
-    // The app's buttons, then the sessions, from the top.
-    return {drawer_margin_units,
-            (drawer_margin_units * 4.0F) + (static_cast<float>(i - drawer_fixed) * step),
-            pane.width - (drawer_margin_units * 2.0F), button_height_units};
-}
-
-std::optional<std::size_t> TerminalView::drawer_button_at(float x, float y) const noexcept {
-    for (std::size_t i = 0; i < drawer_count(); ++i) {
-        if (inside(drawer_button(i), x, y)) {
-            return i;
-        }
-    }
-    return std::nullopt;
-}
-
-void TerminalView::paint_drawer(sq::gui::Painter& painter, float x0, float y0) const {
-    if (!drawer_open_) {
-        return;
-    }
-    painter.fill_rectangle({x0, y0, width(), height()}, drawer_shade_color);
-    const sq::gui::Rectangle pane = drawer();
-    painter.fill_rectangle({x0 + pane.x, y0 + pane.y, pane.width, pane.height}, bar_color);
-    painter.draw_text(the_drawer().title, x0 + drawer_margin_units, y0 + drawer_margin_units,
-                      bar_text_color);
-    const std::size_t apps = the_drawer().buttons.size();
-    for (std::size_t i = 0; i < drawer_count(); ++i) {
-        const sq::gui::Rectangle button = drawer_button(i);
-        if (i >= drawer_fixed &&
-            button.y + button.height > drawer_button(1).y - drawer_margin_units) {
-            break;  // no room for more sessions above the bottom rows
-        }
-        const sq::gui::Rectangle at{x0 + button.x, y0 + button.y, button.width, button.height};
-        const bool session = i >= drawer_fixed + apps;
-        const bool lit = session && i - drawer_fixed - apps == shown_session_;
-        painter.fill_rectangle(at,
-                               drawer_held_ == i || lit ? bar_pressed_color : drawer_button_color);
-        std::string label;
-        if (i == 0) {
-            label = stage_.keyboard_shown() ? "Hide keyboard" : "Keyboard";
-        } else if (i == 1) {
-            label = "+ New session";
-        } else if (i == 2) {
-            label = "Exit";
-        } else if (!session) {
-            label = the_drawer().buttons[i - drawer_fixed].label;
-        } else {
-            const SessionRow& row = sessions_[i - drawer_fixed - apps];
-            label = std::to_string(i - drawer_fixed - apps + 1) + "  " + row.label +
-                    (row.ended ? "  (ended)" : "");
-        }
-        const sq::gui::Size size = painter.measure_text(label);
-        // A session's label from the left, the buttons' centred.
-        const float text_x = session ? at.x + 12.0F : at.x + ((at.width - size.width) * 0.5F);
-        painter.draw_text(label, text_x, at.y + ((at.height - size.height) * 0.5F), bar_text_color);
-    }
-}
-
-bool TerminalView::drawer_pointer(const sq::gui::PointerEvent& event) noexcept {
-    using sq::gui::PointerAction;
-    if (drawer_open_) {
-        switch (event.action) {
-            case PointerAction::down:
-                drawer_press_ = true;
-                drawer_x_ = event.x;
-                drawer_y_ = event.y;
-                drawer_held_ = drawer_button_at(event.x, event.y);
-                break;
-            case PointerAction::move:
-                if (drawer_press_ && event.x - drawer_x_ < -drawer_swipe_units) {
-                    drawer_open_ = false;  // swiped back out
-                    drawer_press_ = false;
-                    drawer_held_.reset();
-                } else if (drawer_held_ && drawer_button_at(event.x, event.y) != drawer_held_) {
-                    drawer_held_.reset();
-                }
-                break;
-            case PointerAction::up:
-            case PointerAction::cancel:
-                if (drawer_press_ && event.action == PointerAction::up) {
-                    if (drawer_held_ && drawer_button_at(event.x, event.y) == drawer_held_) {
-                        const std::size_t i = *drawer_held_;
-                        const std::size_t apps = the_drawer().buttons.size();
-                        drawer_open_ = false;
-                        if (i == 0) {
-                            stage_.toggle_keyboard();
-                        } else if (i == 1) {
-                            static_cast<void>(
-                                stage_.telegraph().do_(addresses::new_session, std::string_view{}));
-                        } else if (i == 2) {
-                            quit_app();  // the model saves and stops; the app closes
-                        } else if (i < drawer_fixed + apps) {
-                            if (const auto tap = the_drawer().buttons[i - drawer_fixed].tap) {
-                                tap(stage_);
-                            }
-                        } else {
-                            static_cast<void>(stage_.telegraph().do_(
-                                addresses::session,
-                                static_cast<std::int64_t>(i - drawer_fixed - apps)));
-                        }
-                    } else if (!inside(drawer(), event.x, event.y)) {
-                        drawer_open_ = false;  // a tap beside it puts it away
-                    }
-                }
-                drawer_press_ = false;
-                drawer_held_.reset();
-                break;
-        }
-        return true;
-    }
-    switch (event.action) {
-        case PointerAction::down:
-            edge_press_ = event.x < drawer_edge_units && !selecting_ && !bar_shown_;
-            drawer_x_ = event.x;
-            drawer_y_ = event.y;
-            return false;
-        case PointerAction::move: {
-            if (!edge_press_) {
-                return false;
-            }
-            const float dx = event.x - drawer_x_;
-            const float dy = event.y - drawer_y_;
-            if (dx > drawer_swipe_units && std::abs(dy) < dx) {
-                drawer_open_ = true;  // swiped in: the rest of this touch is the drawer's
-                edge_press_ = false;
-                pressing_ = false;
-                dragging_ = false;
-                moved_ = true;
-                return true;
-            }
-            if (std::abs(dy) > drawer_swipe_units || dx < -slop_units) {
-                edge_press_ = false;
-            }
-            return false;
-        }
-        case PointerAction::up:
-        case PointerAction::cancel:
-            edge_press_ = false;
-            return false;
-    }
-    return false;
-}
-
-// ---- a session's menu: a long press on it in the drawer -------------------
+// ---- the drawers: squared's, behind their tags, drawn by the skin -----------
 
 namespace {
 
-/// The menu's buttons; renaming, Save and Cancel under the field.
-constexpr std::array<std::string_view, 5> menu_labels{"Rename", "Ctrl-C", "Ctrl-D", "Close",
-                                                      "Cancel"};
-constexpr std::array<std::string_view, 2> rename_labels{"Save", "Cancel"};
+/// A popup's sheet: the skin's panel behind a table (a session's menu).
+class Sheet final : public sq::gui::Widget {
+public:
+    explicit Sheet(std::unique_ptr<sq::gui::Table> body)
+        : body_(&static_cast<sq::gui::Table&>(add_actor(std::move(body)))) {}
+
+    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
+                                               const sq::gui::Skin& skin) const override {
+        const sq::gui::Size size = body_->preferred_size(painter, skin);
+        return {size.width + (2.0F * pad), size.height + (2.0F * pad)};
+    }
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override {
+        body_->set_bounds(pad, pad, std::max(0.0F, width() - (2.0F * pad)),
+                          std::max(0.0F, height() - (2.0F * pad)));
+        body_->invalidate_layout();
+        body_->validate_layout(painter, skin);
+    }
+    void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float x,
+               float y) const override {
+        if (const sq::gui::DrawablePtr& panel = skin.panel_style("default").background) {
+            panel->draw(painter, {x, y, width(), height()});
+        }
+    }
+    /// A tap between its buttons stays on it.
+    bool pointer_event(const sq::gui::PointerEvent& /*event*/) override { return true; }
+
+private:
+    static constexpr float pad = 16.0F;
+    sq::gui::Table* body_;
+};
+
+std::unique_ptr<sq::gui::Label> quiet(std::string text) {
+    auto label = std::make_unique<sq::gui::Label>(std::move(text));
+    label->set_muted(true);
+    return label;
+}
 
 }  // namespace
 
-std::size_t TerminalView::menu_count() const noexcept {
-    return renaming_ ? rename_labels.size() : menu_labels.size();
-}
-
-sq::gui::Rectangle TerminalView::menu_pane() const noexcept {
-    const float w = std::min(width() * 0.85F, 360.0F);
-    const float rows = static_cast<float>(menu_count() + (renaming_ ? 1 : 0));
-    const float h =
-        (drawer_margin_units * 3.0F) + 24.0F + (rows * (button_height_units + drawer_margin_units));
-    // Renaming: high up, where the keyboard leaves it.
-    const float y = renaming_ ? drawer_margin_units * 2.0F : (height() - h) * 0.5F;
-    return {(width() - w) * 0.5F, std::max(0.0F, y), w, h};
-}
-
-sq::gui::Rectangle TerminalView::menu_button(std::size_t i) const noexcept {
-    const sq::gui::Rectangle pane = menu_pane();
-    const float step = button_height_units + drawer_margin_units;
-    const float first = pane.y + (drawer_margin_units * 2.0F) + 24.0F + (renaming_ ? step : 0.0F);
-    return {pane.x + drawer_margin_units, first + (static_cast<float>(i) * step),
-            pane.width - (drawer_margin_units * 2.0F), button_height_units};
-}
-
-void TerminalView::paint_menu(sq::gui::Painter& painter, float x0, float y0) const {
-    if (!menu_) {
-        return;
-    }
-    painter.fill_rectangle({x0, y0, width(), height()}, drawer_shade_color);
-    const sq::gui::Rectangle pane = menu_pane();
-    painter.fill_rectangle({x0 + pane.x, y0 + pane.y, pane.width, pane.height}, bar_color);
-    const std::string title = std::to_string(*menu_ + 1) + "  " +
-                              (*menu_ < sessions_.size() ? sessions_[*menu_].label : std::string());
-    painter.draw_text(title, x0 + pane.x + drawer_margin_units, y0 + pane.y + drawer_margin_units,
-                      bar_text_color);
-    if (renaming_) {
-        const sq::gui::Rectangle field = menu_button(0);
-        const float step = button_height_units + drawer_margin_units;
-        const sq::gui::Rectangle at{x0 + field.x, y0 + field.y - step, field.width, field.height};
-        painter.fill_rectangle(at, bar_pressed_color);
-        const std::string shown = rename_text_ + "_";
-        const sq::gui::Size size = painter.measure_text(shown);
-        painter.draw_text(shown, at.x + 12.0F, at.y + ((at.height - size.height) * 0.5F),
-                          bar_text_color);
-    }
-    for (std::size_t i = 0; i < menu_count(); ++i) {
-        const sq::gui::Rectangle b = menu_button(i);
-        const sq::gui::Rectangle at{x0 + b.x, y0 + b.y, b.width, b.height};
-        painter.fill_rectangle(at, menu_held_ == i ? bar_pressed_color : drawer_button_color);
-        const std::string_view label = renaming_ ? rename_labels[i] : menu_labels[i];
-        const sq::gui::Size size = painter.measure_text(label);
-        painter.draw_text(label, at.x + ((at.width - size.width) * 0.5F),
-                          at.y + ((at.height - size.height) * 0.5F), bar_text_color);
-    }
-}
-
-bool TerminalView::menu_pointer(const sq::gui::PointerEvent& event) noexcept {
-    using sq::gui::PointerAction;
-    const auto at = [&](float x, float y) -> std::optional<std::size_t> {
-        for (std::size_t i = 0; i < menu_count(); ++i) {
-            if (inside(menu_button(i), x, y)) {
-                return i;
-            }
+void TerminalView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    // The drawers over the whole of it, behind their tags.
+    for (sq::gui::Drawer* drawer : {left_, right_}) {
+        if (drawer != nullptr) {
+            drawer->set_bounds(0.0F, 0.0F, width(), height());
+            drawer->invalidate_layout();
+            drawer->validate_layout(painter, skin);
         }
-        return std::nullopt;
-    };
-    switch (event.action) {
-        case PointerAction::down:
-            // Only a press that starts here counts: the long press that
-            // opened the menu lifts after it, and is no tap on it.
-            menu_held_ = at(event.x, event.y);
-            if (!menu_held_ && !inside(menu_pane(), event.x, event.y)) {
-                close_menu();  // a tap beside it: as Cancel
-            }
-            break;
-        case PointerAction::move:
-            if (menu_held_ && at(event.x, event.y) != menu_held_) {
-                menu_held_.reset();
-            }
-            break;
-        case PointerAction::up:
-            if (menu_held_ && at(event.x, event.y) == menu_held_) {
-                const std::size_t button = *menu_held_;
-                menu_held_.reset();
-                menu_tap(button);
-            }
-            menu_held_.reset();
-            break;
-        case PointerAction::cancel:
-            menu_held_.reset();
-            break;
     }
-    return true;
+    sq::gui::Widget::layout(painter, skin);
 }
 
-void TerminalView::menu_tap(std::size_t button) noexcept {
-    if (!menu_) {
-        return;
-    }
-    const auto which = static_cast<std::int64_t>(*menu_);
+void TerminalView::fill_drawers() {
+    const Drawer& d = the_drawer();
     auto& telegraph = stage_.telegraph();
-    if (renaming_) {
-        if (button == 0) {
-            const std::string request = std::to_string(which) + "\t" + rename_text_;
-            static_cast<void>(telegraph.do_(addresses::rename_session, std::string_view(request)));
-        }
-        close_menu();
+    // The left: the app's buttons, the sessions (each with its menu), and at
+    // the foot, in a thumb's reach, New session, then Keyboard and Exit.
+    auto left = std::make_unique<sq::gui::Table>();
+    left->add(std::make_unique<sq::gui::Label>(d.title))
+        .align(sq::gui::Alignment::start)
+        .pad(sq::gui::Insets{.left = 12.0F, .top = 16.0F, .right = 12.0F, .bottom = 8.0F});
+    left->row();
+    const auto item = [this](sq::gui::Table& table, std::string label,
+                             std::function<void()> tap) {
+        table
+            .add(std::make_unique<sq::gui::Button>(std::move(label),
+                                                   [this, tap = std::move(tap)] {
+                                                       left_->close();  // then what it does
+                                                       tap();
+                                                   }))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+        table.row();
+    };
+    for (const DrawerButton& b : d.buttons) {
+        const auto tap = b.tap;
+        item(*left, b.label, [this, tap] {
+            if (tap != nullptr) {
+                tap(stage_);
+            }
+        });
+    }
+    if (!sessions_.empty()) {
+        left->add(quiet("Sessions"))
+            .align(sq::gui::Alignment::start)
+            .pad(sq::gui::Insets{.left = 12.0F, .top = 12.0F, .right = 12.0F, .bottom = 4.0F});
+        left->row();
+    }
+    for (std::size_t i = 0; i < sessions_.size(); ++i) {
+        const SessionRow& s = sessions_[i];
+        std::string label = (i == shown_session_ ? "> " : "") + std::to_string(i + 1) + "  " +
+                            s.label + (s.ended ? "  (ended)" : "");
+        auto row = std::make_unique<sq::gui::Table>();
+        row->add(std::make_unique<sq::gui::Button>(
+                     std::move(label),
+                     [this, i, &telegraph] {
+                         left_->close();
+                         static_cast<void>(
+                             telegraph.do_(addresses::session, static_cast<std::int64_t>(i)));
+                     }))
+            .fill_x()
+            .grow_x();
+        // Its menu: Rename, Ctrl-C, Ctrl-D, Close.
+        row->add(std::make_unique<sq::gui::Button>("...",
+                                                   [this, i] {
+                                                       left_->close();
+                                                       open_menu(i, false);
+                                                   }))
+            .pad(sq::gui::Insets{.left = 4.0F});
+        left->add(std::move(row)).fill_x().grow_x().pad(4.0F);
+        left->row();
+    }
+    left->add(std::make_unique<sq::gui::Space>()).grow_y();
+    left->row();
+    item(*left, "+ New session", [&telegraph] {
+        static_cast<void>(telegraph.do_(addresses::new_session, std::string_view{}));
+    });
+    auto foot = std::make_unique<sq::gui::Table>();
+    auto keyboard = std::make_unique<sq::gui::Button>(
+        stage_.keyboard_shown() ? "Hide keyboard" : "Keyboard", [this] {
+            left_->close();
+            stage_.toggle_keyboard();
+        });
+    keyboard_ = keyboard.get();
+    foot->add(std::move(keyboard)).fill_x().grow_x().pad(4.0F);
+    foot->add(std::make_unique<sq::gui::Button>("Exit",
+                                                [this] {
+                                                    left_->close();
+                                                    quit_app();  // the model saves and stops
+                                                }))
+        .fill_x()
+        .grow_x()
+        .pad(4.0F);
+    left->add(std::move(foot)).fill_x().grow_x().pad(sq::gui::Insets{.bottom = 8.0F});
+    static_cast<void>(left_->set_content(std::move(left)));
+
+    // The right: the shown session's actions, while it has them.
+    const bool actions = has_actions();
+    right_->set_visible(actions);
+    if (!actions) {
         return;
     }
-    switch (button) {
-        case 0:  // Rename: a field, the keyboard up
-            renaming_ = true;
-            rename_text_ = *menu_ < sessions_.size() ? sessions_[*menu_].label : std::string();
-            stage_.show_keyboard(true);
-            return;
-        case 1:  // Ctrl-C, to it: shown, then the byte
-        case 2:  // Ctrl-D
+    auto right = std::make_unique<sq::gui::Table>();
+    right->add(std::make_unique<sq::gui::Label>(sessions_[shown_session_].label))
+        .align(sq::gui::Alignment::start)
+        .pad(sq::gui::Insets{.left = 12.0F, .top = 16.0F, .right = 12.0F, .bottom = 8.0F});
+    right->row();
+    for (const SessionAction& action : d.actions) {
+        const std::string input = action.input;
+        right
+            ->add(std::make_unique<sq::gui::Button>(action.label,
+                                                    [this, input] {
+                                                        right_->close();
+                                                        send(input);
+                                                    }))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+        right->row();
+    }
+    right->add(std::make_unique<sq::gui::Space>()).grow_y();
+    static_cast<void>(right_->set_content(std::move(right)));
+}
+
+// ---- a session's menu: its "..." in the drawer ----------------------------
+
+void TerminalView::open_menu(std::size_t session, bool renaming) {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    if (popups == nullptr || session >= sessions_.size() || menu_ != nullptr) {
+        return;
+    }
+    menu_session_ = session;
+    auto& telegraph = stage_.telegraph();
+    const auto which = static_cast<std::int64_t>(session);
+    auto body = std::make_unique<sq::gui::Table>();
+    body->add(std::make_unique<sq::gui::Label>(std::to_string(session + 1) + "  " +
+                                               sessions_[session].label))
+        .align(sq::gui::Alignment::start)
+        .pad(sq::gui::Insets{.bottom = 8.0F});
+    body->row();
+    const auto item = [&body](std::string label, std::function<void()> tap) {
+        body->add(std::make_unique<sq::gui::Button>(std::move(label), std::move(tap)))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+        body->row();
+    };
+    if (renaming) {
+        auto field = std::make_unique<sq::gui::TextField>(sessions_[session].label);
+        field->set_on_commit(&TerminalView::rename_committed, this);
+        rename_field_ = field.get();
+        body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
+        body->row();
+        item("Save", [this] { save_rename(); });
+        item("Cancel", [this] { close_menu(); });
+    } else {
+        item("Rename", [this, session] {
+            rename_soon_ = session;  // its field, once this menu has gone
+            close_menu();
+        });
+        item("Ctrl-C", [this, which, &telegraph] {
+            static_cast<void>(telegraph.do_(addresses::session, which));  // shown, then the byte
+            static_cast<void>(telegraph.do_(addresses::input, std::string_view("\x03")));
+            close_menu();
+        });
+        item("Ctrl-D", [this, which, &telegraph] {
             static_cast<void>(telegraph.do_(addresses::session, which));
-            static_cast<void>(
-                telegraph.do_(addresses::input, std::string_view(button == 1 ? "\x03" : "\x04")));
-            break;
-        case 3:
+            static_cast<void>(telegraph.do_(addresses::input, std::string_view("\x04")));
+            close_menu();
+        });
+        item("Close", [this, which, &telegraph] {
             static_cast<void>(telegraph.do_(addresses::close_session, which));
-            break;
-        default:
-            break;
+            close_menu();
+        });
+        item("Cancel", [this] { close_menu(); });
+    }
+    // At the foot, in a thumb's reach; renaming, at the top, where the
+    // keyboard leaves it.
+    const sq::gui::Rectangle here = sq::gui::root_bounds(*this);
+    menu_ = renaming
+                ? popups->open(*this, std::make_unique<Sheet>(std::move(body)),
+                               {here.x, here.y, here.width, 0.0F}, sq::gui::PopupPlace::below,
+                               &TerminalView::menu_closed, this)
+                : popups->open(*this, std::make_unique<Sheet>(std::move(body)), here,
+                               sq::gui::PopupPlace::sheet, &TerminalView::menu_closed, this);
+    if (renaming && rename_field_ != nullptr) {
+        static_cast<void>(stage_.focus(*rename_field_));  // the keyboard comes with it
+    }
+}
+
+void TerminalView::close_menu() noexcept {
+    if (menu_ == nullptr) {
+        return;
+    }
+    if (rename_field_ != nullptr) {
+        stage_.show_keyboard(false);
+    }
+    if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
+        popups->close(*menu_);  // after a tap: the Ui waits; menu_closed forgets it
+    }
+}
+
+void TerminalView::menu_closed(void* context) noexcept {
+    auto& self = *static_cast<TerminalView*>(context);
+    self.menu_ = nullptr;
+    self.rename_field_ = nullptr;
+    self.menu_session_.reset();
+}
+
+void TerminalView::save_rename() {
+    if (rename_field_ != nullptr && menu_session_) {
+        const std::string request =
+            std::to_string(*menu_session_) + "\t" + std::string(rename_field_->text());
+        static_cast<void>(
+            stage_.telegraph().do_(addresses::rename_session, std::string_view(request)));
     }
     close_menu();
 }
 
-void TerminalView::close_menu() noexcept {
-    if (renaming_) {
-        stage_.show_keyboard(false);
+void TerminalView::rename_committed(void* context, sq::gui::TextField& field) noexcept {
+    auto& self = *static_cast<TerminalView*>(context);
+    if (field.focused()) {
+        self.save_soon_ = true;  // Enter: saved after this key, not inside it
     }
-    menu_.reset();
-    menu_held_.reset();
-    renaming_ = false;
-    rename_text_.clear();
 }
 
 // ---- the right drawer: an app's session's actions ----------------------------
@@ -908,134 +856,6 @@ bool TerminalView::has_actions() const noexcept {
         return false;
     }
     return sessions_[shown_session_].name.starts_with(d.actions_for);
-}
-
-sq::gui::Rectangle TerminalView::actions_pane() const noexcept {
-    const float w = std::min(width() * 0.75F, drawer_width_units);
-    return {width() - w, 0.0F, w, height()};
-}
-
-sq::gui::Rectangle TerminalView::action_button(std::size_t i) const noexcept {
-    const sq::gui::Rectangle pane = actions_pane();
-    const float step = button_height_units + drawer_margin_units;
-    return {pane.x + drawer_margin_units,
-            (drawer_margin_units * 4.0F) + (static_cast<float>(i) * step),
-            pane.width - (drawer_margin_units * 2.0F), button_height_units};
-}
-
-std::optional<std::size_t> TerminalView::action_at(float x, float y) const noexcept {
-    for (std::size_t i = 0; i < the_drawer().actions.size(); ++i) {
-        if (inside(action_button(i), x, y)) {
-            return i;
-        }
-    }
-    return std::nullopt;
-}
-
-void TerminalView::paint_actions(sq::gui::Painter& painter, float x0, float y0) const {
-    if (!actions_open_) {
-        return;
-    }
-    painter.fill_rectangle({x0, y0, width(), height()}, drawer_shade_color);
-    const sq::gui::Rectangle pane = actions_pane();
-    painter.fill_rectangle({x0 + pane.x, y0 + pane.y, pane.width, pane.height}, bar_color);
-    const std::string_view title = shown_session_ < sessions_.size()
-                                       ? std::string_view(sessions_[shown_session_].label)
-                                       : std::string_view("Actions");
-    painter.draw_text(title, x0 + pane.x + drawer_margin_units, y0 + drawer_margin_units,
-                      bar_text_color);
-    const auto& actions = the_drawer().actions;
-    for (std::size_t i = 0; i < actions.size(); ++i) {
-        const sq::gui::Rectangle button = action_button(i);
-        if (button.y + button.height > height() - drawer_margin_units) {
-            break;  // no room for more
-        }
-        const sq::gui::Rectangle at{x0 + button.x, y0 + button.y, button.width, button.height};
-        painter.fill_rectangle(at, action_held_ == i ? bar_pressed_color : drawer_button_color);
-        const sq::gui::Size size = painter.measure_text(actions[i].label);
-        painter.draw_text(actions[i].label, at.x + ((at.width - size.width) * 0.5F),
-                          at.y + ((at.height - size.height) * 0.5F), bar_text_color);
-    }
-}
-
-bool TerminalView::actions_pointer(const sq::gui::PointerEvent& event) noexcept {
-    using sq::gui::PointerAction;
-    if (actions_open_) {
-        switch (event.action) {
-            case PointerAction::down:
-                actions_press_ = true;
-                drawer_x_ = event.x;
-                drawer_y_ = event.y;
-                action_held_ = action_at(event.x, event.y);
-                break;
-            case PointerAction::move:
-                if (actions_press_ && event.x - drawer_x_ > drawer_swipe_units) {
-                    actions_open_ = false;  // swiped back out, to the right
-                    actions_press_ = false;
-                    action_held_.reset();
-                } else if (action_held_ && action_at(event.x, event.y) != action_held_) {
-                    action_held_.reset();
-                }
-                break;
-            case PointerAction::up:
-            case PointerAction::cancel:
-                if (actions_press_ && event.action == PointerAction::up) {
-                    if (action_held_ && action_at(event.x, event.y) == action_held_) {
-                        const auto& actions = the_drawer().actions;
-                        actions_open_ = false;
-                        if (*action_held_ < actions.size()) {
-                            send(actions[*action_held_].input);
-                        }
-                    } else if (!inside(actions_pane(), event.x, event.y)) {
-                        actions_open_ = false;  // a tap beside it puts it away
-                    }
-                }
-                actions_press_ = false;
-                action_held_.reset();
-                break;
-        }
-        return true;
-    }
-    if (drawer_open_ || !has_actions()) {
-        right_edge_press_ = false;
-        return false;
-    }
-    switch (event.action) {
-        case PointerAction::down:
-            right_edge_press_ = event.x > width() - drawer_edge_units && !selecting_ && !bar_shown_;
-            drawer_x_ = event.x;
-            drawer_y_ = event.y;
-            return false;
-        case PointerAction::move: {
-            if (!right_edge_press_) {
-                return false;
-            }
-            const float dx = drawer_x_ - event.x;
-            const float dy = event.y - drawer_y_;
-            if (dx > drawer_swipe_units && std::abs(dy) < dx) {
-                actions_open_ = true;  // swiped in: the rest of this touch is the drawer's
-                right_edge_press_ = false;
-                edge_press_ = false;
-                pressing_ = false;
-                dragging_ = false;
-                moved_ = true;
-                if (program_touch_) {
-                    program_.stop();
-                    program_touch_ = false;
-                }
-                return true;
-            }
-            if (std::abs(dy) > drawer_swipe_units || dx < -slop_units) {
-                right_edge_press_ = false;
-            }
-            return false;
-        }
-        case PointerAction::up:
-        case PointerAction::cancel:
-            right_edge_press_ = false;
-            return false;
-    }
-    return false;
 }
 
 void TerminalView::paint_selection(sq::gui::Painter& painter, float x0, float y0) const {
@@ -1075,12 +895,6 @@ void TerminalView::paint_selection(sq::gui::Painter& painter, float x0, float y0
 
 bool TerminalView::pointer_event(const sq::gui::PointerEvent& event) {
     using sq::gui::PointerAction;
-    if (menu_) {
-        return menu_pointer(event);
-    }
-    if (actions_pointer(event) || drawer_pointer(event)) {
-        return true;
-    }
     // A full-screen program's touch is the program pane's, from the press to
     // the lift (a program that starts or ends under the finger does not split
     // a touch between them).
@@ -1478,23 +1292,6 @@ void TerminalView::send_paste() noexcept {
 }
 
 bool TerminalView::key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) {
-    if (renaming_) {
-        using sq::app::Key;
-        if (key == Key::backspace) {
-            while (!rename_text_.empty() &&
-                   (static_cast<unsigned char>(rename_text_.back()) & 0xC0U) == 0x80U) {
-                rename_text_.pop_back();
-            }
-            if (!rename_text_.empty()) {
-                rename_text_.pop_back();
-            }
-        } else if (key == Key::enter) {
-            menu_tap(0);  // Save
-        } else if (key == Key::escape) {
-            close_menu();
-        }
-        return true;
-    }
     const sq::term::TerminalModes modes = view_ ? view_->modes() : sq::term::TerminalModes{};
     const sq::term::KeyBytes bytes = sq::term::key_bytes(key, modifiers, modes);
     if (bytes.empty()) {
@@ -1508,24 +1305,11 @@ bool TerminalView::text_input(std::string_view text) {
     if (text.empty()) {
         return false;
     }
-    if (renaming_) {
-        for (const char c : text) {
-            if (c == '\n' || c == '\r') {
-                menu_tap(0);  // Enter: Save
-                return true;
-            }
-        }
-        rename_text_ += text;
-        return true;
-    }
     send(text);
     return true;
 }
 
 bool TerminalView::key_text(std::string_view text, sq::app::KeyModifiers modifiers) {
-    if (renaming_) {
-        return text_input(text);
-    }
     const sq::term::KeyBytes bytes = sq::term::key_text_bytes(text, modifiers);
     if (bytes.empty()) {
         return false;

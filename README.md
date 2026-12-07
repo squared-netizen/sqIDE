@@ -32,9 +32,12 @@ Where it stands (Sprint 12 of the squared plan):
   away; touching the terminal (a scroll, a selection) never does. It comes
   back when sqterm comes back to the front if it was up, and put away with
   Back it stays away.
-- The drawer, as Termux's: a swipe right from the left edge brings it in,
-  with a Keyboard button; a swipe left or a tap beside it puts it away.
-  Settings will go in it.
+- The drawers, squared's, drawn by the skin, each behind a small tag on its
+  edge (no edge swipe: Android's back gesture is left alone). The left one:
+  the app's buttons (Settings), the sessions (a tap shows one; its `...`,
+  a menu: Rename, Ctrl-C, Ctrl-D, Close), and at its foot New session,
+  Keyboard and Exit. The right one, while an app's session is shown (sqIDE's
+  Code): that session's actions.
 - 12.5a, zsh: sqterm's own prefix (`files/usr`, Termux's way), filled from
   packages the APK carries. `sqmake packages` builds ncurses 6.6 and zsh 5.9.2
   for it on the phone, with the NDK, for API 22 (`packages/`); the app

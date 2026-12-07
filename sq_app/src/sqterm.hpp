@@ -427,15 +427,22 @@ private:
     void follow_finger(double delta_seconds) noexcept;
     void paint_selection(sq::gui::Painter& painter, float x0, float y0) const;
 
-    // The side pane, as Termux's drawer: swiped in from the left edge.
-    [[nodiscard]] sq::gui::Rectangle drawer() const noexcept;
-    /// The drawer's button `i`: 0 is Keyboard, then the app's (set_drawer).
-    [[nodiscard]] sq::gui::Rectangle drawer_button(std::size_t i) const noexcept;
-    /// The button under (x, y), or nothing.
-    [[nodiscard]] std::optional<std::size_t> drawer_button_at(float x, float y) const noexcept;
-    void paint_drawer(sq::gui::Painter& painter, float x0, float y0) const;
-    /// A touch the drawer takes (open, or swiped in now): true when it did.
-    bool drawer_pointer(const sq::gui::PointerEvent& event) noexcept;
+    // The drawers, squared's, each behind a small tag on its edge, drawn by
+    // the skin: the left one the app's buttons and the sessions (each with a
+    // menu: Rename, Ctrl-C, Ctrl-D, Close), New session, Keyboard and Exit
+    // at its foot; the right one the shown session's actions (Drawer::actions).
+    /// What they hold, made again: in act, never from inside one of their taps.
+    void fill_drawers();
+    /// A session's menu, a popup; renaming, a field for its name.
+    void open_menu(std::size_t session, bool renaming);
+    void close_menu() noexcept;
+    static void menu_closed(void* context) noexcept;
+    /// The name typed, sent (term.rename_session), the menu closed.
+    void save_rename();
+    static void rename_committed(void* context, sq::gui::TextField& field) noexcept;
+    std::optional<std::size_t> rename_soon_;  ///< Rename tapped: its field opens in act
+    bool save_soon_ = false;                  ///< Enter in the field: saved in act
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
 
     sq::Stage& stage_;
     Glyphs& glyphs_;
@@ -483,10 +490,13 @@ private:
     ProgramPane program_;         ///< a full-screen program's touch
     bool program_touch_ = false;  ///< the pane has this touch, from its press to its lift
     bool alternate_ = false;      ///< the snapshot's screen was the alternate one
-    bool drawer_open_ = false;
-    bool edge_press_ = false;                 ///< down by the left edge: may swipe the drawer in
-    bool drawer_press_ = false;               ///< down while it is open
-    std::optional<std::size_t> drawer_held_;  ///< the button held down
+    sq::gui::Drawer* left_ = nullptr;
+    sq::gui::Drawer* right_ = nullptr;
+    sq::gui::Button* keyboard_ = nullptr;  ///< says what a tap will do, the drawer opened
+    bool drawers_dirty_ = true;            ///< to be filled again (fill_drawers), in act
+    sq::gui::Widget* menu_ = nullptr;      ///< the open session menu (a popup)
+    std::optional<std::size_t> menu_session_;
+    sq::gui::TextField* rename_field_ = nullptr;  ///< the menu's, renaming
     /// The sessions (term.sessions): each one's label, the app's name for
     /// it, and whether it ended.
     struct SessionRow {
@@ -496,37 +506,10 @@ private:
     };
     /// The right drawer (Drawer::actions): whether the session shown has one.
     [[nodiscard]] bool has_actions() const noexcept;
-    [[nodiscard]] sq::gui::Rectangle actions_pane() const noexcept;
-    [[nodiscard]] sq::gui::Rectangle action_button(std::size_t i) const noexcept;
-    [[nodiscard]] std::optional<std::size_t> action_at(float x, float y) const noexcept;
-    void paint_actions(sq::gui::Painter& painter, float x0, float y0) const;
-    /// A touch the right drawer takes (open, or swiped in now): true when it did.
-    bool actions_pointer(const sq::gui::PointerEvent& event) noexcept;
-    /// A session's menu (a long press on it in the drawer): Rename, Ctrl-C,
-    /// Ctrl-D, Close, Cancel; renaming, a field for its name.
-    [[nodiscard]] sq::gui::Rectangle menu_pane() const noexcept;
-    [[nodiscard]] sq::gui::Rectangle menu_button(std::size_t i) const noexcept;
-    [[nodiscard]] std::size_t menu_count() const noexcept;
-    void paint_menu(sq::gui::Painter& painter, float x0, float y0) const;
-    bool menu_pointer(const sq::gui::PointerEvent& event) noexcept;
-    void menu_tap(std::size_t button) noexcept;
-    void close_menu() noexcept;
-    std::optional<std::size_t> menu_;       ///< the session the menu is for
-    std::optional<std::size_t> menu_held_;  ///< its button held down
-    bool renaming_ = false;
-    std::string rename_text_;
-    double drawer_hold_ = 0.0;  ///< how long a session row in the drawer has been held
-    bool actions_open_ = false;
-    bool right_edge_press_ = false;           ///< down by the right edge: may swipe it in
-    bool actions_press_ = false;              ///< down while it is open
-    std::optional<std::size_t> action_held_;  ///< the action held down
     std::vector<SessionRow> sessions_;
     std::size_t shown_session_ = 0;        ///< the one shown
     std::uint64_t sessions_sequence_ = 0;  ///< the list read
-    [[nodiscard]] std::size_t drawer_count() const noexcept;
     std::int64_t theme_generation_ = -1;  ///< the theme read: term.theme_generation's
-    float drawer_x_ = 0.0F;               ///< where that press went down
-    float drawer_y_ = 0.0F;
 };
 
 /// The one screen: the terminal, filling it.
