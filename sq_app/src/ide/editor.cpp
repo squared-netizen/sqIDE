@@ -45,9 +45,6 @@ constexpr float edge_speed = 360.0F;
 /// The camera pad's dead zone, a share of its radius: a press held still to
 /// lock it does not pan first.
 constexpr float camera_dead_zone = 0.35F;
-/// A tool's button in landscape: its icon over its words.
-constexpr float tool_width = 64.0F;
-constexpr float tool_height = 48.0F;
 /// The palette's and the tools' buttons: their height, and the gap between.
 constexpr float button_height = 40.0F;
 constexpr float gap = 6.0F;
@@ -177,7 +174,6 @@ std::string_view tap_address(std::string_view line) {
     }
     return {};
 }
-constexpr std::size_t tool_base = 100;  ///< a tool's place in button_held_
 
 /// "rows[1][0].nodes[2]" as "rows[1][0].nodes" and 2: the list it is in,
 /// and where; nothing when it is not in a list (a scroll's node, a list's row).
@@ -675,16 +671,320 @@ std::optional<Layout> LayoutBook::compile(std::size_t i) {
     return written;
 }
 
+// ---- the screen's widgets ----------------------------------------------------------------------
+
+class EditorView::Canvas final : public sq::gui::Widget {
+public:
+    explicit Canvas(EditorView& owner) noexcept : owner_(owner) {}
+
+    /// Every finger in it is its own: it hands each to a part (both pads at once).
+    [[nodiscard]] sq::gui::Actor* hit(float local_x, float local_y,
+                                      bool require_touchable) noexcept override {
+        if (!visible() || (require_touchable && !touchable()) || !contains(local_x, local_y)) {
+            return nullptr;
+        }
+        return this;
+    }
+    /// The preview over all of it; the pads, small, in its bottom corners.
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override {
+        EditorView& o = owner_;
+        o.view_->set_bounds(0.0F, 0.0F, width(), height());
+        const float side = std::min(pad_small, std::min(o.width(), o.height()) * 0.22F);
+        const float top = std::max(0.0F, height() - side - gap);
+        o.camera_->set_bounds(gap, top, side, side);
+        o.pad_->set_bounds(std::max(0.0F, width() - side - gap), top, side, side);
+        for (sq::gui::Widget* part : {static_cast<sq::gui::Widget*>(o.view_),
+                                      static_cast<sq::gui::Widget*>(o.camera_),
+                                      static_cast<sq::gui::Widget*>(o.pad_)}) {
+            part->invalidate_layout();
+            part->validate_layout(painter, skin);
+        }
+    }
+    bool pointer_event(const sq::gui::PointerEvent& event) override {
+        return owner_.canvas_pointer(event);
+    }
+    [[nodiscard]] bool keeps_fingers(float local_x, float local_y) const override {
+        return owner_.canvas_keeps_fingers(local_x, local_y);
+    }
+    bool pinch(const sq::gui::PinchEvent& event) override { return owner_.canvas_pinch(event); }
+
+private:
+    EditorView& owner_;
+};
+
+class EditorView::Overlay final : public sq::gui::Widget {
+public:
+    explicit Overlay(EditorView& owner) noexcept : owner_(owner) {}
+
+    /// Touched only while the tree or the model sheet is open.
+    [[nodiscard]] sq::gui::Actor* hit(float local_x, float local_y,
+                                      bool /*require_touchable*/) noexcept override {
+        return (owner_.tree_open_ || owner_.model_open_) && contains(local_x, local_y) ? this
+                                                                                       : nullptr;
+    }
+    void paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, float stage_x,
+               float stage_y) const override {
+        owner_.paint_overlay(painter, stage_x, stage_y);
+    }
+    bool pointer_event(const sq::gui::PointerEvent& event) override {
+        return owner_.overlay_pointer(event);
+    }
+
+private:
+    EditorView& owner_;
+};
+
+void EditorView::build_body(bool wide) {
+    built_wide_ = wide;
+    palette_buttons_.clear();
+    tool_buttons_.clear();
+    detail_labels_.clear();
+    shown_.clear();
+    auto body = std::make_unique<sq::gui::Table>();
+
+    auto title = std::make_unique<sq::gui::Label>();
+    title_ = title.get();
+    auto where = std::make_unique<sq::gui::Label>();
+    where->set_muted(true);
+    where_ = where.get();
+
+    // The palette: a button an entry, scrolled along; one dragged toward the
+    // canvas is put in where it is dropped.
+    auto strip = std::make_unique<Scroller>(wide ? Scroller::Axis::y : Scroller::Axis::x);
+    strip->set_on_drag_out(&EditorView::palette_dragged, this, wide ? -1.0F : 1.0F);
+    auto entries = std::make_unique<sq::gui::Table>();
+    const std::size_t count = palette_.entries.size() + (palette_.problems.empty() ? 0 : 1);
+    for (std::size_t i = 0; i < count; ++i) {
+        const bool problems = i == palette_.entries.size();
+        const std::string label =
+            problems ? std::format("! {}", palette_.problems.size())
+                     : palette_.entries[i].label + (palette_.entries[i].hand_made ? " *" : "");
+        auto b = std::make_unique<sq::gui::Button>(label, [this, i] { palette_tapped(i); });
+        if (!problems && !palette_.entries[i].icon.empty()) {
+            if (sq::gui::DrawablePtr icon = icon_for(&stage_, palette_.entries[i].icon)) {
+                b->set_icon(std::move(icon));
+            }
+        }
+        palette_buttons_.push_back(b.get());
+        if (wide) {
+            entries->add(std::move(b)).fill_x().grow_x().pad(sq::gui::Insets{.bottom = gap});
+            entries->row();
+        } else {
+            entries->add(std::move(b)).fill().grow_x().pad(sq::gui::Insets{.right = gap});
+        }
+    }
+    static_cast<void>(strip->set_content(std::move(entries)));
+    palette_strip_ = strip.get();
+
+    auto slot = std::make_unique<sq::gui::Space>();
+    canvas_slot_ = slot.get();
+
+    // What is selected, a line each (one in landscape), then the message.
+    auto details = std::make_unique<sq::gui::Table>();
+    for (std::size_t k = 0; k < (wide ? 1 : detail_lines); ++k) {
+        auto l = std::make_unique<sq::gui::Label>();
+        detail_labels_.push_back(l.get());
+        details->add(std::move(l)).fill_x().grow_x();
+        details->row();
+    }
+    auto message = std::make_unique<sq::gui::Label>();
+    message_label_ = message.get();
+    details->add(std::move(message)).fill_x().grow_x();
+
+    // The tools: a button each, in lines that wrap (columns in landscape).
+    auto tools = std::make_unique<sq::gui::Flow>(wide ? sq::gui::Flow::Direction::column
+                                                      : sq::gui::Flow::Direction::row);
+    tools->set_spacing(gap);
+    for (std::size_t i = 0; i < tool_entries.size(); ++i) {
+        auto b = std::make_unique<sq::gui::Button>(std::string(tool_entries[i].label),
+                                                   [this, i] { use(static_cast<Tool>(i)); });
+        if (sq::gui::DrawablePtr icon = icon_for(&stage_, tool_entries[i].icon)) {
+            b->set_icon(std::move(icon));
+        }
+        tool_buttons_.push_back(static_cast<sq::gui::Button*>(tools->add(std::move(b))));
+    }
+
+    if (!wide) {
+        // Portrait (the keyboard's way): the file and path, the palette, the
+        // canvas, what is selected, the tools along the bottom.
+        body->add(std::move(title))
+            .fill_x()
+            .grow_x()
+            .pad(sq::gui::Insets{.left = margin, .top = margin * 0.5F, .right = margin});
+        body->row();
+        body->add(std::move(where))
+            .fill_x()
+            .grow_x()
+            .pad(sq::gui::Insets{.left = margin, .right = margin});
+        body->row();
+        body->add(std::move(strip))
+            .fill_x()
+            .grow_x()
+            .pad(sq::gui::Insets{.left = margin, .top = gap, .right = margin, .bottom = gap});
+        body->row();
+        body->add(std::move(slot)).fill().grow();
+        body->row();
+        body->add(std::move(details))
+            .fill_x()
+            .grow_x()
+            .pad(sq::gui::Insets{.left = margin, .top = gap, .right = margin});
+        body->row();
+        body->add(std::move(tools))
+            .fill_x()
+            .grow_x()
+            .pad(sq::gui::Insets{.left = margin, .top = gap, .right = margin, .bottom = margin});
+    } else {
+        // Landscape, as Pixel Studio is: the file along the top; the tools
+        // down the left; the palette down the right; the canvas between,
+        // what is selected beneath it.
+        body->add(std::move(title))
+            .column_span(3)
+            .fill_x()
+            .grow_x()
+            .pad(sq::gui::Insets{.left = margin, .top = margin * 0.5F, .right = margin});
+        body->row();
+        body->add(std::move(where))
+            .column_span(3)
+            .fill_x()
+            .grow_x()
+            .pad(sq::gui::Insets{.left = margin, .right = margin});
+        body->row();
+        body->add(std::move(tools))
+            .fill_y()
+            .align(sq::gui::Alignment::start, sq::gui::Alignment::start)
+            .pad(sq::gui::Insets{.left = margin, .top = gap, .bottom = margin});
+        auto middle = std::make_unique<sq::gui::Table>();
+        middle->add(std::move(slot)).fill().grow();
+        middle->row();
+        middle->add(std::move(details)).fill_x().grow_x().pad(sq::gui::Insets{.top = gap});
+        body->add(std::move(middle))
+            .fill()
+            .grow()
+            .pad(sq::gui::Insets{.left = gap, .top = gap, .right = gap, .bottom = margin});
+        body->add(std::move(strip))
+            .fill_y()
+            .pad(sq::gui::Insets{.top = gap, .right = margin, .bottom = margin});
+    }
+    static_cast<void>(holder_->set_content(std::move(body)));
+}
+
+void EditorView::show_texts() {
+    if (title_ == nullptr) {
+        return;  // not made yet: the first layout makes them
+    }
+    std::vector<std::string> now;
+    std::string title = "GUI editor";
+    if (book_.size() > 0) {
+        title += "  |  " + book_.name(file_) + ".json  (" + std::to_string(file_ + 1) + "/" +
+                 std::to_string(book_.size()) + ")";
+    }
+    now.push_back(std::move(title));
+    now.push_back(path_.empty() ? "nothing selected" : path_);
+    const std::vector<std::string> lines = describe();
+    for (std::size_t k = 0; k < detail_labels_.size(); ++k) {
+        now.push_back(k < lines.size() ? lines[k] : std::string());
+    }
+    const bool bad = message_bad_ && !preview_;
+    now.push_back(preview_ ? std::string("Preview: as the app shows it. Back to edit.")
+                           : message_);
+    now.emplace_back(bad ? "bad" : "");
+    now.emplace_back(preview_ ? "preview" : "");
+    if (now == shown_) {
+        return;
+    }
+    shown_ = now;
+    title_->set_text(now[0]);
+    where_->set_text(now[1]);
+    for (std::size_t k = 0; k < detail_labels_.size(); ++k) {
+        detail_labels_[k]->set_text(now[2 + k]);
+    }
+    message_label_->set_text(now[2 + detail_labels_.size()]);
+    message_label_->set_muted(!bad);
+    const auto preview = static_cast<std::size_t>(Tool::preview);
+    if (preview < tool_buttons_.size()) {
+        tool_buttons_[preview]->set_text(preview_ ? "Back" : "Preview");
+    }
+}
+
+sq::gui::Rectangle EditorView::view_rect() const noexcept {
+    return {canvas_->x() + view_->x(), canvas_->y() + view_->y(), view_->width(),
+            view_->height()};
+}
+
+void EditorView::palette_tapped(std::size_t i) {
+    if (i < palette_.entries.size()) {
+        insert({palette_.entries[i].label, palette_.entries[i].json}, path_);
+    } else if (!palette_.problems.empty()) {
+        // The problems' entry: the first, and how many.
+        const PaletteProblem& p = palette_.problems.front();
+        message_ = p.where + ": " + p.what;
+        if (palette_.problems.size() > 1) {
+            message_ += std::format(" (and {} more)", palette_.problems.size() - 1);
+        }
+        message_bad_ = true;
+    }
+}
+
+void EditorView::palette_dragged(void* context, sq::gui::Widget& pressed, float stage_x,
+                                 float stage_y, Scroller::DragPhase phase) noexcept {
+    auto& self = *static_cast<EditorView*>(context);
+    const auto found = std::ranges::find(self.palette_buttons_, &pressed);
+    if (found == self.palette_buttons_.end()) {
+        return;
+    }
+    const auto i = static_cast<std::size_t>(std::distance(self.palette_buttons_.begin(), found));
+    const sq::gui::Rectangle mine = sq::gui::root_bounds(self);
+    const float x = stage_x - mine.x;
+    const float y = stage_y - mine.y;
+    using Phase = Scroller::DragPhase;
+    switch (phase) {
+        case Phase::begin:
+            if (i < self.palette_.entries.size()) {
+                self.dragged_ = i;
+                self.drag_x_ = x;
+                self.drag_y_ = y;
+            }
+            return;
+        case Phase::move:
+            self.drag_x_ = x;
+            self.drag_y_ = y;
+            return;
+        case Phase::drop:
+            if (self.dragged_) {
+                const std::size_t kind = *self.dragged_;
+                self.dragged_.reset();
+                // Put in after what it was dropped on (at the end, dropped on nothing).
+                if (self.layout_ && inside(self.view_rect(), x, y)) {
+                    self.drop({self.palette_.entries[kind].label, self.palette_.entries[kind].json},
+                              self.drop_at(x, y));
+                }
+            }
+            return;
+        case Phase::cancel:
+            self.dragged_.reset();
+            return;
+    }
+}
+
 // ---- the screen
 // -----------------------------------------------------------------------------------
 
 EditorView::EditorView(sq::Stage& stage)
     : stage_(stage),
       drawers_(stage),
-      workspace_(editor_workspace),
-      view_(std::make_unique<sq::gui::LayoutView>()),
-      camera_(std::make_unique<sq::gui::Joystick>()),
-      pad_(std::make_unique<sq::gui::TrackPad>()) {
+      workspace_(editor_workspace) {
+    // The Table, then the canvas over its slot, the overlay, the drawers.
+    holder_ = &static_cast<sq::gui::MarginContainer&>(
+        add_actor(std::make_unique<sq::gui::MarginContainer>()));
+    auto canvas = std::make_unique<Canvas>(*this);
+    view_ = &static_cast<sq::gui::LayoutView&>(
+        canvas->add_actor(std::make_unique<sq::gui::LayoutView>()));
+    camera_ = &static_cast<sq::gui::Joystick&>(
+        canvas->add_actor(std::make_unique<sq::gui::Joystick>()));
+    pad_ = &static_cast<sq::gui::TrackPad&>(
+        canvas->add_actor(std::make_unique<sq::gui::TrackPad>()));
+    canvas_ = &static_cast<Canvas&>(add_actor(std::move(canvas)));
+    overlay_ = &static_cast<Overlay&>(add_actor(std::make_unique<Overlay>(*this)));
     view_->set_on_select(&EditorView::selected, this);
     view_->set_on_grab(&EditorView::grabbed, this);
     view_->set_design_size(portrait);
@@ -723,11 +1023,7 @@ EditorView::~EditorView() = default;
 void EditorView::read_again() {
     book_.read(workspace_);
     palette_ = read_palette(workspace_);
-    palette_icons_.clear();
-    for (const PaletteEntry& e : palette_.entries) {
-        palette_icons_.push_back(e.icon.empty() ? nullptr : icon_for(&stage_, e.icon));
-    }
-    palette_scroll_ = std::clamp(palette_scroll_, 0.0F, palette_most_scroll());
+    built_wide_.reset();  // the palette's buttons made again
     open(file_);
 }
 
@@ -770,7 +1066,6 @@ sq::gui::Size EditorView::preferred_size(sq::gui::Painter& /*painter*/,
 }
 
 void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
-    drawers_.place(width(), height(), painter, skin);
     if (show_pending_) {
         show_pending_ = false;
         if (layout_) {
@@ -794,46 +1089,22 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
         }
         reselect_.clear();
     }
-    if (tool_icons_.empty()) {
-        for (const ToolEntry& t : tool_entries) {
-            tool_icons_.push_back(icon_for(&stage_, t.icon));
-        }
+    if (!built_wide_ || *built_wide_ != wide()) {
+        build_body(wide());
     }
-    // The pads: small, in the canvas's bottom corners, over it.
-    const float side = std::min(pad_small, std::min(width(), height()) * 0.22F);
-    if (wide()) {
-        // Landscape, as Pixel Studio is: the file along the top; the tools
-        // down the left; the palette down the right; the canvas between,
-        // what is selected in a strip beneath it.
-        const sq::gui::Rectangle tools = tools_area();
-        const sq::gui::Rectangle palette = palette_area();
-        palette_y_ = palette.y;
-        const float left = tools.x + tools.width + gap;
-        const float right = palette.x - gap;
-        const float details_height = (2.0F * line) + 4.0F;
-        details_ = {left, height() - margin - details_height, std::max(0.0F, right - left),
-                    details_height};
-        view_->set_bounds(left, top_bar, std::max(0.0F, right - left),
-                          std::max(0.0F, details_.y - gap - top_bar));
-    } else {
-        // Portrait (the keyboard's way): the file and path, the palette, the
-        // canvas, what is selected, the tools along the bottom.
-        palette_y_ = top_bar;
-        const sq::gui::Rectangle tools = tools_area();
-        const float details_height = static_cast<float>(detail_lines + 1) * line;
-        details_ = {0.0F, tools.y - gap - details_height, width(), details_height};
-        const float view_top = palette_y_ + button_height + gap;
-        view_->set_bounds(0.0F, view_top, width(), std::max(0.0F, details_.y - view_top));
-    }
-    const float pads_top = view_->y() + view_->height() - side - gap;
-    camera_->set_bounds(view_->x() + gap, pads_top, side, side);
-    pad_->set_bounds(view_->x() + view_->width() - side - gap, pads_top, side, side);
-    for (sq::gui::Widget* part :
-         {static_cast<sq::gui::Widget*>(view_.get()), static_cast<sq::gui::Widget*>(camera_.get()),
-          static_cast<sq::gui::Widget*>(pad_.get())}) {
-        part->invalidate_layout();
-        part->validate_layout(painter, skin);
-    }
+    show_texts();
+    holder_->set_bounds(0.0F, 0.0F, width(), height());
+    holder_->invalidate_layout();
+    holder_->validate_layout(painter, skin);
+    // The canvas over its slot.
+    const sq::gui::Rectangle mine = sq::gui::root_bounds(*this);
+    const sq::gui::Rectangle slot = sq::gui::root_bounds(*canvas_slot_);
+    canvas_->set_bounds(slot.x - mine.x, slot.y - mine.y, slot.width, slot.height);
+    canvas_->invalidate_layout();
+    canvas_->validate_layout(painter, skin);
+    overlay_->set_bounds(0.0F, 0.0F, width(), height());
+    drawers_.place(width(), height(), painter, skin);
+    sq::gui::Widget::layout(painter, skin);
 }
 
 void EditorView::act(double delta_seconds) {
@@ -866,16 +1137,14 @@ void EditorView::act(double delta_seconds) {
     if (!editor_show.empty()) {
         show_address(std::exchange(editor_show, {}));
     }
-    view_->act(delta_seconds);
-    camera_->act(delta_seconds);
-    pad_->act(delta_seconds);
     act_pads(delta_seconds);
     keep_camera();
+    show_texts();
 }
 
 void EditorView::watch_pad(const sq::gui::Widget& part, const sq::gui::PointerEvent& local) {
     using sq::gui::PointerAction;
-    if (&part == camera_.get()) {
+    if (&part == camera_) {
         if (local.action == PointerAction::down && !camera_finger_) {
             camera_finger_ = local.pointer_id;
             camera_down_x_ = local.x;
@@ -909,7 +1178,7 @@ void EditorView::watch_pad(const sq::gui::Widget& part, const sq::gui::PointerEv
         }
         return;
     }
-    if (&part == pad_.get()) {
+    if (&part == pad_) {
         if (local.action == PointerAction::down && !pad_finger_) {
             pad_finger_ = local.pointer_id;
         }
@@ -1032,96 +1301,18 @@ std::vector<std::string> EditorView::describe() const {
     return lines;
 }
 
-void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
+void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, float stage_x,
                        float stage_y) const {
     painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::background);
-    const float x = stage_x + margin;
-    const float text_width = width() - (margin * 2.0F);
+}
 
-    // The file, and where the selected widget is in it.
-    std::string title = "GUI editor";
-    if (book_.size() > 0) {
-        title += "  |  " + book_.name(file_) + ".json  (" + std::to_string(file_ + 1) + "/" +
-                 std::to_string(book_.size()) + ")";
-    }
-    painter.draw_text(fit(painter, title, text_width), x, stage_y + (margin * 0.5F), colour::cyan);
-    std::string where = path_.empty() ? "nothing selected" : path_;
-    painter.draw_text(fit(painter, where, text_width), x, stage_y + (margin * 0.5F) + line,
-                      colour::dim);
-
-    // The palette: a tap puts that widget in, after the selected one.
-    const auto button = [&](sq::gui::Rectangle r, std::string_view label, bool held) {
-        painter.fill_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
-                               held ? colour::pressed : colour::card);
-        const std::string fitted = fit(painter, std::string(label), r.width - 4.0F);
-        const sq::gui::Size size = painter.measure_text(fitted);
-        painter.draw_text(fitted, stage_x + r.x + ((r.width - size.width) * 0.5F),
-                          stage_y + r.y + ((r.height - size.height) * 0.5F), colour::text);
-    };
-    // Scrolled along, inside the margins; hand-made ones outlined; the
-    // problems' entry, when there are some, at the end.
-    const sq::gui::Rectangle area = palette_area();
-    painter.push_clip({stage_x + area.x, stage_y + area.y, area.width, area.height});
-    for (std::size_t i = 0; i < palette_count(); ++i) {
-        const sq::gui::Rectangle r = palette_button(i);
-        if (r.x + r.width < area.x || r.x > area.x + area.width || r.y + r.height < area.y ||
-            r.y > area.y + area.height) {
-            continue;
-        }
-        const bool held = button_held_ && button_held_->second == i;
-        if (i == palette_.entries.size()) {
-            button(r, std::format("! {}", palette_.problems.size()), held);
-            painter.stroke_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
-                                     colour::magenta, 2.0F);
-            continue;
-        }
-        const PaletteEntry& e = palette_.entries[i];
-        const sq::gui::DrawablePtr& icon = palette_icons_[i];
-        if (icon == nullptr) {
-            button(r, e.label, held);
-        } else {
-            painter.fill_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
-                                   held ? colour::pressed : colour::card);
-            constexpr float side = 18.0F;
-            icon->draw(painter, {stage_x + r.x + ((r.width - side) * 0.5F), stage_y + r.y + 2.0F,
-                                 side, side},
-                       colour::cyan);
-            const std::string fitted = fit(painter, e.label, r.width - 4.0F);
-            const sq::gui::Size size = painter.measure_text(fitted);
-            painter.draw_text(fitted, stage_x + r.x + ((r.width - size.width) * 0.5F),
-                              stage_y + r.y + r.height - size.height - 2.0F, colour::text);
-        }
-        if (e.hand_made) {
-            painter.stroke_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
-                                     colour::cyan, 1.0F);
-        }
-    }
-    painter.pop_clip();
-    // The tools: each its icon over its words; Preview lit while it is on.
-    for (std::size_t i = 0; i < tool_entries.size(); ++i) {
-        const sq::gui::Rectangle r = tool_button(i);
-        const bool lit = static_cast<Tool>(i) == Tool::preview && preview_;
-        const bool held = button_held_ && button_held_->second == tool_base + i;
-        painter.fill_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
-                               held ? colour::pressed : lit ? colour::cyan : colour::card);
-        constexpr float side = 20.0F;
-        if (i < tool_icons_.size() && tool_icons_[i] != nullptr) {
-            tool_icons_[i]->draw(painter,
-                                 {stage_x + r.x + ((r.width - side) * 0.5F), stage_y + r.y + 3.0F,
-                                  side, side},
-                                 lit ? colour::background : colour::cyan);
-        }
-        const std::string fitted = fit(painter, std::string(tool_entries[i].label), r.width - 4.0F);
-        const sq::gui::Size size = painter.measure_text(fitted);
-        painter.draw_text(fitted, stage_x + r.x + ((r.width - size.width) * 0.5F),
-                          stage_y + r.y + r.height - size.height - 2.0F,
-                          lit ? colour::background : colour::text);
-    }
-
-    // The preview; or, when the file did not read, why, in the build's words.
-    sq::gui::paint_tree(*view_, painter, skin, stage_x, stage_y);
+void EditorView::paint_overlay(sq::gui::Painter& painter, float stage_x, float stage_y) const {
+    const sq::gui::Rectangle preview = view_rect();
+    // When the file did not read: why, in the build's words, over the preview.
     if (!layout_) {
-        float y = stage_y + view_->y() + margin;
+        const float x = stage_x + preview.x + margin;
+        const float text_width = preview.width - (margin * 2.0F);
+        float y = stage_y + preview.y + margin;
         const auto& problems = book_.problems();
         if (book_.size() == 0 && problems.empty()) {
             painter.draw_text(fit(painter, "No layouts in sq_app/layouts/", text_width), x, y,
@@ -1134,37 +1325,11 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
         }
     }
 
-    // What the selected widget is.
-    // In landscape a strip of two lines under the canvas: the first of
-    // what it is, and the message.
-    painter.fill_rectangle({stage_x + details_.x, stage_y + details_.y, details_.width,
-                            details_.height},
-                           colour::card);
-    const float dx = stage_x + details_.x + margin;
-    const float detail_width = details_.width - (margin * 2.0F);
-    float y = stage_y + details_.y + 2.0F;
-    const std::vector<std::string> lines = describe();
-    const std::size_t shown_lines = wide() ? std::min<std::size_t>(1, lines.size()) : lines.size();
-    for (std::size_t i = 0; i < shown_lines; ++i) {
-        painter.draw_text(fit(painter, lines[i], detail_width), dx, y, colour::text);
-        y += line;
-    }
-    if (preview_ || !message_.empty()) {
-        const std::string said =
-            preview_ ? std::string("Preview: as the app shows it. Preview again to edit.")
-                     : message_;
-        const float message_y = wide() ? stage_y + details_.y + 2.0F + line
-                                       : stage_y + details_.y + 2.0F +
-                                             (static_cast<float>(detail_lines) * line);
-        painter.draw_text(fit(painter, said, detail_width), dx, message_y,
-                          message_bad_ && !preview_ ? colour::magenta : colour::cyan);
-    }
-
-    // The pads, each named.
-    sq::gui::paint_tree(*camera_, painter, skin, stage_x, stage_y);
-    sq::gui::paint_tree(*pad_, painter, skin, stage_x, stage_y);
-    // The camera pad's mode, in its colour: red locked, lighter zooming.
-    const sq::gui::Rectangle cam{stage_x + camera_->x(), stage_y + camera_->y(), camera_->width(),
+    // The pads, each named; the camera pad's mode in its colour: red
+    // locked, lighter zooming.
+    const float cx = stage_x + canvas_->x();
+    const float cy = stage_y + canvas_->y();
+    const sq::gui::Rectangle cam{cx + camera_->x(), cy + camera_->y(), camera_->width(),
                                  camera_->height()};
     if (camera_mode_ == CameraMode::locked) {
         painter.fill_rectangle(cam, {.red = 0.9F, .green = 0.1F, .blue = 0.1F, .alpha = 0.45F});
@@ -1174,18 +1339,17 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     const char* camera_name = camera_mode_ == CameraMode::locked ? "locked"
                               : camera_mode_ == CameraMode::zoom ? "zoom"
                                                                  : "camera";
-    painter.draw_text(camera_name, stage_x + camera_->x() + 6.0F, stage_y + camera_->y() + 4.0F,
+    painter.draw_text(camera_name, cam.x + 6.0F, cam.y + 4.0F,
                       camera_mode_ == CameraMode::pan ? colour::dim : colour::text);
-    painter.draw_text("pointer", stage_x + pad_->x() + 6.0F, stage_y + pad_->y() + 4.0F,
-                      colour::dim);
+    painter.draw_text("pointer", cx + pad_->x() + 6.0F, cy + pad_->y() + 4.0F, colour::dim);
 
     if (dragged_ || grabbed_) {
         // Where it would go: the space it would take, or a bar on the side of
         // the widget it would go beside.
         if (const Drop at = drop_at(drag_x_, drag_y_); at.node != sq::gui::LayoutView::none) {
             const sq::gui::Rectangle r = view_->bounds_of(at.node);
-            const float ox = stage_x + view_->x();
-            const float oy = stage_y + view_->y();
+            const float ox = stage_x + preview.x;
+            const float oy = stage_y + preview.y;
             if (at.where == Drop::Where::onto) {
                 painter.stroke_rectangle({ox + r.x, oy + r.y, r.width, r.height}, colour::cyan,
                                          3.0F);
@@ -1215,77 +1379,6 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
 
 // ---- editing
 // --------------------------------------------------------------------------------------
-
-sq::gui::Rectangle EditorView::tools_area() const noexcept {
-    const auto n = static_cast<float>(tool_entries.size());
-    if (wide()) {
-        // Down the left, in as many columns as it takes to fit.
-        const float room = std::max(tool_height, height() - top_bar - margin);
-        const float per_column = std::max(1.0F, std::floor((room + gap) / (tool_height + gap)));
-        const float columns = std::ceil(n / per_column);
-        return {margin, top_bar, (columns * tool_width) + ((columns - 1.0F) * gap), room};
-    }
-    // Along the bottom: one row, or two when they do not fit.
-    const float room = width() - (margin * 2.0F);
-    const float rows = (n * (tool_width + gap)) - gap > room ? 2.0F : 1.0F;
-    const float h = (rows * tool_height) + ((rows - 1.0F) * gap);
-    return {margin, height() - margin - h, room, h};
-}
-
-sq::gui::Rectangle EditorView::palette_area() const noexcept {
-    if (wide()) {
-        return {width() - margin - palette_width, top_bar, palette_width,
-                std::max(0.0F, height() - top_bar - margin)};
-    }
-    return {margin, top_bar, width() - (margin * 2.0F), button_height};
-}
-
-std::size_t EditorView::palette_count() const noexcept {
-    return palette_.entries.size() + (palette_.problems.empty() ? 0 : 1);
-}
-
-float EditorView::palette_most_scroll() const noexcept {
-    const sq::gui::Rectangle area = palette_area();
-    const float along = wide() ? button_height + 8.0F : palette_width;
-    const float all = (static_cast<float>(palette_count()) * (along + gap)) - gap;
-    return std::max(0.0F, all - (wide() ? area.height : area.width));
-}
-
-sq::gui::Rectangle EditorView::palette_button(std::size_t i) const noexcept {
-    const sq::gui::Rectangle area = palette_area();
-    const auto at = static_cast<float>(i);
-    if (wide()) {
-        // Down the right, scrolled up and down.
-        const float h = button_height + 8.0F;
-        return {area.x, area.y + (at * (h + gap)) - palette_scroll_, area.width, h};
-    }
-    // Along the top: as wide as the row allows when they all fit; else a
-    // fixed width, scrolled sideways.
-    const float n = static_cast<float>(std::max<std::size_t>(1, palette_count()));
-    const float fitted = (area.width - (gap * (n - 1.0F))) / n;
-    const float w = fitted >= palette_width ? fitted : palette_width;
-    return {area.x + (at * (w + gap)) - palette_scroll_, area.y, w, area.height};
-}
-
-sq::gui::Rectangle EditorView::tool_button(std::size_t i) const noexcept {
-    const sq::gui::Rectangle area = tools_area();
-    const auto n = tool_entries.size();
-    if (wide()) {
-        const auto per_column = static_cast<std::size_t>(
-            std::max(1.0F, std::floor((area.height + gap) / (tool_height + gap))));
-        const auto column = static_cast<float>(i / per_column);
-        const auto row = static_cast<float>(i % per_column);
-        return {area.x + (column * (tool_width + gap)), area.y + (row * (tool_height + gap)),
-                tool_width, tool_height};
-    }
-    const bool two = area.height > tool_height + 1.0F;
-    const std::size_t per_row = two ? (n + 1) / 2 : n;
-    const auto row = static_cast<float>(i / per_row);
-    const auto column = static_cast<float>(i % per_row);
-    const float w = (area.width - (gap * static_cast<float>(per_row - 1))) /
-                    static_cast<float>(per_row);
-    return {area.x + (column * (w + gap)), area.y + (row * (tool_height + gap)), w, tool_height};
-}
 
 void EditorView::request(std::vector<std::string> args, std::string then) {
     if (book_.size() == 0 || workspace_.empty()) {
@@ -1965,8 +2058,9 @@ constexpr float model_row = 52.0F;
 
 sq::gui::Rectangle EditorView::model_rows() const noexcept {
     // Over the canvas; the card, when one is shown, along its bottom.
-    return {view_->x() + margin, top_bar, std::max(0.0F, view_->width() - (margin * 2.0F)),
-            std::max(0.0F, view_->y() + view_->height() - top_bar)};
+    const sq::gui::Rectangle preview = view_rect();
+    return {preview.x + margin, top_bar, std::max(0.0F, preview.width - (margin * 2.0F)),
+            std::max(0.0F, preview.y + preview.height - top_bar)};
 }
 
 sq::gui::Rectangle EditorView::model_button(std::size_t i) const noexcept {
@@ -2331,12 +2425,12 @@ void EditorView::insert(const Kind& kind, std::string_view after) {
 
 EditorView::Drop EditorView::drop_at(float x, float y) const {
     Drop at;
-    const sq::gui::Rectangle preview{view_->x(), view_->y(), view_->width(), view_->height()};
+    const sq::gui::Rectangle preview = view_rect();
     if (!layout_ || !inside(preview, x, y)) {
         return at;
     }
-    const float local_x = x - view_->x();
-    const std::size_t node = view_->node_at(local_x, y - view_->y());
+    const float local_x = x - preview.x;
+    const std::size_t node = view_->node_at(local_x, y - preview.y);
     if (node == sq::gui::LayoutView::none || node >= layout_->nodes().size()) {
         return at;
     }
@@ -2376,8 +2470,9 @@ void EditorView::grabbed(void* context, sq::gui::LayoutView::GrabPhase phase, st
     auto& self = *static_cast<EditorView*>(context);
     using Phase = sq::gui::LayoutView::GrabPhase;
     // The finger's place, in the editor's units (the drop's).
-    self.drag_x_ = self.view_->x() + x;
-    self.drag_y_ = self.view_->y() + y;
+    const sq::gui::Rectangle preview = self.view_rect();
+    self.drag_x_ = preview.x + x;
+    self.drag_y_ = preview.y + y;
     switch (phase) {
         case Phase::begin:
         case Phase::move:
@@ -2642,8 +2737,8 @@ void EditorView::tapped(void* context, int taps) noexcept {
 sq::gui::Widget* EditorView::part_at(float x, float y) const noexcept {
     // The pads first: they lie over the canvas's corners.
     for (sq::gui::Widget* part :
-         {static_cast<sq::gui::Widget*>(camera_.get()), static_cast<sq::gui::Widget*>(pad_.get()),
-          static_cast<sq::gui::Widget*>(view_.get())}) {
+         {static_cast<sq::gui::Widget*>(camera_), static_cast<sq::gui::Widget*>(pad_),
+          static_cast<sq::gui::Widget*>(view_)}) {
         if (inside({part->x(), part->y(), part->width(), part->height()}, x, y)) {
             return part;
         }
@@ -2651,103 +2746,10 @@ sq::gui::Widget* EditorView::part_at(float x, float y) const noexcept {
     return nullptr;
 }
 
-bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
+bool EditorView::canvas_pointer(const sq::gui::PointerEvent& event) {
     using sq::gui::PointerAction;
-    if (tree_open_) {
-        return tree_pointer(event);
-    }
-    if (model_open_) {
-        return model_pointer(event);
-    }
-    // The palette's and the tools' buttons: a tap, down and up on the same one.
-    const auto button_at = [&](float x, float y) -> std::optional<std::size_t> {
-        const bool in_row = inside(palette_area(), x, y);
-        for (std::size_t i = 0; in_row && i < palette_count(); ++i) {
-            if (inside(palette_button(i), x, y)) {
-                return i;
-            }
-        }
-        for (std::size_t i = 0; i < tool_entries.size(); ++i) {
-            if (inside(tool_button(i), x, y)) {
-                return tool_base + i;
-            }
-        }
-        return std::nullopt;
-    };
-    if (button_held_ && button_held_->first == event.pointer_id) {
-        const std::size_t held = button_held_->second;
-        if (event.action == PointerAction::move) {
-            if (button_at(event.x, event.y) != held) {
-                button_held_.reset();
-                // Along the palette: it scrolls. Out of it, toward the canvas
-                // (down from a row, left from a column): a drag.
-                const sq::gui::Rectangle area = palette_area();
-                const bool out = wide() ? event.x < area.x : event.y > area.y + area.height;
-                if (held < tool_base && !out && palette_most_scroll() > 0.0F) {
-                    palette_finger_ = event.pointer_id;
-                    palette_finger_x_ = wide() ? event.y : event.x;
-                    return true;
-                }
-                if (held < palette_.entries.size() && out) {
-                    dragged_ = held;
-                    drag_finger_ = event.pointer_id;
-                    drag_x_ = event.x;
-                    drag_y_ = event.y;
-                }
-            }
-            return true;
-        }
-        button_held_.reset();
-        if (event.action == PointerAction::up && button_at(event.x, event.y) == held) {
-            if (held >= tool_base) {
-                use(static_cast<Tool>(held - tool_base));
-            } else if (held < palette_.entries.size()) {
-                insert({palette_.entries[held].label, palette_.entries[held].json}, path_);
-            } else if (!palette_.problems.empty()) {
-                // The problems' entry: the first, and how many.
-                const PaletteProblem& p = palette_.problems.front();
-                message_ = p.where + ": " + p.what;
-                if (palette_.problems.size() > 1) {
-                    message_ += std::format(" (and {} more)", palette_.problems.size() - 1);
-                }
-                message_bad_ = true;
-            }
-        }
-        return true;
-    }
-    // The palette scrolled along by a finger, until it lifts.
-    if (palette_finger_ && *palette_finger_ == event.pointer_id) {
-        const float along = wide() ? event.y : event.x;
-        palette_scroll_ = std::clamp(palette_scroll_ - (along - palette_finger_x_), 0.0F,
-                                     palette_most_scroll());
-        palette_finger_x_ = along;
-        if (event.action != PointerAction::move) {
-            palette_finger_.reset();
-        }
-        return true;
-    }
-    // A palette entry dragged: under the finger until it lifts, then put in
-    // after what it was dropped on (at the end, dropped on nothing).
-    if (dragged_ && drag_finger_ == event.pointer_id) {
-        drag_x_ = event.x;
-        drag_y_ = event.y;
-        if (event.action == PointerAction::move) {
-            return true;
-        }
-        const std::size_t kind = *dragged_;
-        dragged_.reset();
-        const sq::gui::Rectangle preview{view_->x(), view_->y(), view_->width(), view_->height()};
-        if (event.action == PointerAction::up && layout_ && inside(preview, event.x, event.y)) {
-            drop({palette_.entries[kind].label, palette_.entries[kind].json},
-                 drop_at(event.x, event.y));
-        }
-        return true;
-    }
+    // Each finger to the part it went down on, until it is lifted.
     if (event.action == PointerAction::down) {
-        if (const auto b = button_at(event.x, event.y)) {
-            button_held_ = std::pair{event.pointer_id, *b};
-            return true;
-        }
         if (sq::gui::Widget* part = part_at(event.x, event.y)) {
             held_.emplace_back(event.pointer_id, part);
             watch_pad(*part, inside_of(*part, event));
@@ -2771,27 +2773,28 @@ bool EditorView::pointer_event(const sq::gui::PointerEvent& event) {
     return true;
 }
 
-bool EditorView::keeps_fingers(float local_x, float local_y) const {
+bool EditorView::canvas_keeps_fingers(float x, float y) const {
     // On the camera's joystick or the pointer's pad, a second finger is the
     // other pad's; on the preview, two fingers still zoom.
-    for (const sq::gui::Widget* pad : {static_cast<const sq::gui::Widget*>(camera_.get()),
-                                       static_cast<const sq::gui::Widget*>(pad_.get())}) {
-        if (inside({pad->x(), pad->y(), pad->width(), pad->height()}, local_x, local_y)) {
+    for (const sq::gui::Widget* pad : {static_cast<const sq::gui::Widget*>(camera_),
+                                       static_cast<const sq::gui::Widget*>(pad_)}) {
+        if (inside({pad->x(), pad->y(), pad->width(), pad->height()}, x, y)) {
             return true;
         }
     }
     return false;
 }
 
-bool EditorView::pinch(const sq::gui::PinchEvent& event) {
-    // On the preview, it zooms; anywhere else, two fingers tapped bring the
-    // keyboard, as on every screen. Taken either way: the screen never zooms.
+bool EditorView::canvas_pinch(const sq::gui::PinchEvent& event) {
+    // On the preview, it zooms (not while the camera is locked: then the
+    // editor's UI does, as on any screen); elsewhere in the canvas, two
+    // fingers tapped bring the keyboard.
     if (event.phase == sq::gui::PinchPhase::begin) {
         pinch_on_view_ =
             inside({view_->x(), view_->y(), view_->width(), view_->height()}, event.x, event.y);
     }
     if (pinch_on_view_ && camera_mode_ == CameraMode::locked) {
-        return false;  // the camera is locked: a pinch zooms the editor's UI, as on any screen
+        return false;
     }
     if (pinch_on_view_) {
         sq::gui::PinchEvent local = event;
@@ -2802,6 +2805,23 @@ bool EditorView::pinch(const sq::gui::PinchEvent& event) {
     }
     static_cast<void>(drawers_.pinch(event));
     return true;
+}
+
+bool EditorView::pinch(const sq::gui::PinchEvent& event) {
+    if (pinch_on_view_ && camera_mode_ == CameraMode::locked) {
+        return false;  // the canvas let a locked camera's pinch through: the UI zooms
+    }
+    return drawers_.pinch(event);
+}
+
+bool EditorView::overlay_pointer(const sq::gui::PointerEvent& event) {
+    if (tree_open_) {
+        return tree_pointer(event);
+    }
+    if (model_open_) {
+        return model_pointer(event);
+    }
+    return false;
 }
 
 void EditorScreen::build(sq::gui::LayoutWriter& root) {
