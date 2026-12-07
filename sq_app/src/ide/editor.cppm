@@ -4,9 +4,10 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 //
-// FROZEN (sqIDE rebuild, Sprint 0): EditorView paints and hit-tests by hand, and
-// is replaced by squared widgets in Sprint 3 (the design doc "sqIDE rebuild:
-// real widgets, adaptive layout, CodeEditor"). Fixes only; no new features.
+// Squared's widgets since the rebuild's Sprint 3 (the design doc "sqIDE
+// rebuild: real widgets, adaptive layout, CodeEditor"): labels, the palette's
+// buttons in a Scroller, the tools' in a Flow, the preview and the pads in
+// a canvas of their own.
 //
 //   The files: sq_app/names.json and sq_app/layouts/*.json, read as the
 //   build reads them (squared's layout_file, as sqgui.reading does), so a
@@ -30,6 +31,7 @@ export module sqide:editor;
 import :ui;
 import :palette;
 import :properties;
+import :scroller;
 import sq.icons;
 
 export namespace sqide {
@@ -151,9 +153,10 @@ private:
     std::vector<float> numbers_;
 };
 
-/// The GUI editor's screen. Its parts (the preview and the pads) are kept
-/// outside the widget tree, as Home's buttons are drawn: the drawers paint
-/// over them and take touches first. UI thread only.
+/// The GUI editor's screen: a Table of squared's widgets (the file and
+/// path; the palette; the canvas; what is selected; the tools), the canvas
+/// in its slot, an overlay over all of it (what is dragged, where it would
+/// go), the drawers last. UI thread only.
 class EditorView final : public sq::gui::Widget {
 public:
     explicit EditorView(sq::Stage& stage);
@@ -165,15 +168,53 @@ public:
     void act(double delta_seconds) override;
     void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                float stage_y) const override;
-    bool pointer_event(const sq::gui::PointerEvent& event) override;
+    /// Two fingers tapped, away from the canvas: the keyboard.
     bool pinch(const sq::gui::PinchEvent& event) override;
-    /// A finger on a pad keeps the next from pinching: both pads held at once.
-    [[nodiscard]] bool keeps_fingers(float local_x, float local_y) const override;
     /// Focusable, for the keys; the properties sheet's fields (a popup of
     /// their own) take what is typed.
     [[nodiscard]] bool focusable() const noexcept override { return true; }
 
 private:
+    /// The preview and the two pads, its children; it takes every finger in
+    /// it and hands each to the part it went down on (both pads at once).
+    class Canvas;
+    /// Over the whole editor: what is dragged and where it would go, the
+    /// camera pad's mode, the tree and the model sheets (touched while open).
+    class Overlay;
+
+    /// The widgets: the Table (made again when the orientation turns, or
+    /// the palette is read again), and what in it shows the editor's state.
+    void build_body(bool wide);
+    /// The labels: the file, the path, what is selected, the message.
+    void show_texts();
+    /// The preview, in this widget's coordinates.
+    [[nodiscard]] sq::gui::Rectangle view_rect() const noexcept;
+    /// A finger in the canvas (its coordinates): to the part it went down on.
+    bool canvas_pointer(const sq::gui::PointerEvent& event);
+    [[nodiscard]] bool canvas_keeps_fingers(float x, float y) const;
+    bool canvas_pinch(const sq::gui::PinchEvent& event);
+    void paint_overlay(sq::gui::Painter& painter, float stage_x, float stage_y) const;
+    bool overlay_pointer(const sq::gui::PointerEvent& event);
+    /// A palette entry's finger, handed on by the strip toward the canvas.
+    static void palette_dragged(void* context, sq::gui::Widget& pressed, float stage_x,
+                                float stage_y, Scroller::DragPhase phase) noexcept;
+    /// What a palette entry does on a tap: put in, or (the problems') say why.
+    void palette_tapped(std::size_t i);
+
+    sq::gui::MarginContainer* holder_ = nullptr;  ///< holds the Table
+    sq::gui::Label* title_ = nullptr;
+    sq::gui::Label* where_ = nullptr;
+    Scroller* palette_strip_ = nullptr;
+    std::vector<sq::gui::Button*> palette_buttons_;  ///< by entry; the problems' last
+    std::vector<sq::gui::Button*> tool_buttons_;     ///< by Tool
+    std::vector<sq::gui::Label*> detail_labels_;
+    sq::gui::Label* message_label_ = nullptr;
+    sq::gui::Widget* canvas_slot_ = nullptr;  ///< the Table's cell the canvas covers
+    Canvas* canvas_ = nullptr;
+    Overlay* overlay_ = nullptr;
+    std::optional<bool> built_wide_;  ///< the orientation the Table was made for
+    std::vector<std::string> shown_;  ///< what the labels say, to set only what changed
+
     /// One of the properties (properties.cppm): its key in the file, what it
     /// was, what it is now. A cell's (pad, span, grow, fill, align) is read
     /// and written as its own words: "8", "2", "x", "end start".
@@ -206,6 +247,8 @@ private:
     /// show_in_editor's address, asked for: its widget found and selected.
     void show_address(const std::string& address);
     void read_again();
+    /// Landscape: tools down the left, the palette down the right.
+    [[nodiscard]] bool wide() const noexcept { return width() > height(); }
     /// The part at (x, y), or nullptr.
     [[nodiscard]] sq::gui::Widget* part_at(float x, float y) const noexcept;
     /// What the selected node is, a line each.
@@ -247,11 +290,6 @@ private:
     void move_to(std::size_t node, Drop at);
     /// Preview: on, or back to editing.
     void set_preview(bool on);
-    /// Landscape: tools down the left, the palette down the right.
-    [[nodiscard]] bool wide() const noexcept { return width() > height(); }
-    /// The palette's area, and the tools'.
-    [[nodiscard]] sq::gui::Rectangle palette_area() const noexcept;
-    [[nodiscard]] sq::gui::Rectangle tools_area() const noexcept;
 
     /// Ask the model for one edit of the open file: sqgui's arguments after
     /// the layout's name; `then` is the path to select once it is read again.
@@ -277,8 +315,6 @@ private:
     void use(Tool tool);
     /// The answer to the last edit, read: the file again, the selection.
     void edited(std::string_view json);
-    [[nodiscard]] sq::gui::Rectangle palette_button(std::size_t i) const noexcept;
-    [[nodiscard]] sq::gui::Rectangle tool_button(std::size_t i) const noexcept;
 
     static void selected(void* context, std::size_t node) noexcept;
     static void held(void* context, float x, float y, double seconds) noexcept;
@@ -295,23 +331,13 @@ private:
     bool landscape_ = false;
     std::string path_;  ///< the selected node's
 
-    std::unique_ptr<sq::gui::LayoutView> view_;
-    std::unique_ptr<sq::gui::Joystick> camera_;
-    std::unique_ptr<sq::gui::TrackPad> pad_;
-    sq::gui::Rectangle details_{};  ///< the selected node's lines
-
-    float palette_y_ = 0.0F;  ///< the palette's row
+    // The canvas's children.
+    sq::gui::LayoutView* view_ = nullptr;
+    sq::gui::Joystick* camera_ = nullptr;
+    sq::gui::TrackPad* pad_ = nullptr;
     /// What the palette offers: squared's widgets and the workspace's
     /// hand-made ones (widgets/*.json), and the descriptors that are wrong.
     Palette palette_;
-    /// Each entry's icon, made once a read (null: none, or no icon font).
-    std::vector<sq::gui::DrawablePtr> palette_icons_;
-    /// How far the palette is scrolled along, and the finger scrolling it.
-    float palette_scroll_ = 0.0F;
-    std::optional<std::int64_t> palette_finger_;
-    float palette_finger_x_ = 0.0F;  ///< along the palette: x, or y in landscape
-    /// Each tool's icon, made once.
-    std::vector<sq::gui::DrawablePtr> tool_icons_;
     /// A widget grabbed on the canvas: which, while it is.
     std::optional<std::size_t> grabbed_;
     /// The pointer pad's drag, as a laptop's: a tap, then a touch that
@@ -323,14 +349,9 @@ private:
     /// Ctrl+P (and F5): preview.
     bool key_text(std::string_view text, sq::app::KeyModifiers modifiers) override;
     bool key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) override;
-    /// Entries, and the problems' entry at the end when there are some.
-    [[nodiscard]] std::size_t palette_count() const noexcept;
-    [[nodiscard]] float palette_most_scroll() const noexcept;
-    /// A palette entry (0..) or a tool (100 + i) held down, by its finger.
-    std::optional<std::pair<std::int64_t, std::size_t>> button_held_;
-    /// A palette entry dragged into the preview: which, by which finger, where.
+    /// A palette entry dragged into the preview: which, and where (this
+    /// widget's coordinates).
     std::optional<std::size_t> dragged_;
-    std::int64_t drag_finger_ = 0;
     float drag_x_ = 0.0F;
     float drag_y_ = 0.0F;
     std::string message_;  ///< what the last edit did, or why it was not saved
