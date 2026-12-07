@@ -15,6 +15,8 @@ namespace {
 constexpr float margin = 16.0F;
 
 bool open_workspace = false;
+std::string open_path;    ///< the open workspace's folder
+std::string terminal_in;  ///< where the terminal's shell was last sent (a cd)
 
 }  // namespace
 
@@ -24,6 +26,14 @@ bool workspace_open() noexcept {
 
 void set_workspace_open(bool open) noexcept {
     open_workspace = open;
+}
+
+const std::string& workspace_path() noexcept {
+    return open_path;
+}
+
+void set_workspace_path(std::string path) {
+    open_path = std::move(path);
 }
 
 // The stack: Workspaces at 1, Home at 2, a tool (the terminal) at 3. A
@@ -58,7 +68,16 @@ void go_home(sq::Stage& stage) {
     stage.replace<HomeScreen>();
 }
 
-void go_terminal(sq::Stage& stage) {
+void go_terminal(sq::Stage& stage, InWorkspace in) {
+    // With a workspace open, its shell in the workspace: a cd typed for it
+    // (the shell runs from the app's start, in home, before any workspace).
+    const bool cd = in == InWorkspace::root ||
+                    (in == InWorkspace::first_time && terminal_in != open_path);
+    if (cd && open_workspace && !open_path.empty()) {
+        terminal_in = open_path;
+        const std::string cd = "cd " + shell_quoted(open_path) + "\r";
+        static_cast<void>(stage.telegraph().do_(sqterm::addresses::input, std::string_view(cd)));
+    }
     if (stage.showing<sqterm::Screen>()) {
         return;
     }
@@ -98,7 +117,7 @@ std::vector<Item> screen_items(sq::Stage& stage) {
     // Home is there always; with no workspace open it shows the cards.
     return {{"Workspaces", [&stage] { go_workspaces(stage); }},
             {"Home", [&stage] { go_home(stage); }},
-            {"Terminal", [&stage] { go_terminal(stage); }},
+            {"Terminal", [&stage] { go_terminal(stage, InWorkspace::first_time); }},
             {"Settings", [&stage] { sqterm::show_settings(stage); }}};
 }
 
