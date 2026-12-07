@@ -13,34 +13,28 @@ namespace sqide {
 namespace {
 
 constexpr float margin = 16.0F;
-constexpr float top = 56.0F;  ///< below the title
-constexpr float card_height = 84.0F;
-constexpr float card_gap = 10.0F;
-constexpr float field_label = 24.0F;  ///< the label, above its box
-constexpr float field_height = 44.0F;
-constexpr float field_step = 84.0F;  ///< one field to the next
-constexpr float button_height = 52.0F;
-constexpr float line = 26.0F;
-/// A finger that moves this far is scrolling, not tapping.
-constexpr float drag_slop = 10.0F;
+constexpr float card_gap = 12.0F;
 
-/// `text`, cut to fit `width` with an ellipsis.
-std::string fit(sq::gui::Painter& painter, std::string text, float width) {
-    if (painter.measure_text(text).width <= width) {
-        return text;
-    }
-    while (!text.empty() && painter.measure_text(text + "...").width > width) {
-        text.pop_back();
-        while (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0U) == 0x80U) {
-            text.pop_back();  // a whole UTF-8 character at a time
-        }
-    }
-    return text + "...";
+std::unique_ptr<sq::gui::Label> quiet(std::string text) {
+    auto label = std::make_unique<sq::gui::Label>(std::move(text));
+    label->set_muted(true);
+    return label;
 }
 
 }  // namespace
 
 NewView::NewView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
+    // The title, then the step's widgets in a list that scrolls under it.
+    auto body = std::make_unique<sq::gui::Table>();
+    auto title = std::make_unique<sq::gui::Label>("New workspace");
+    title_ = title.get();
+    body->add(std::move(title)).fill_x().grow_x().pad(margin);
+    body->row();
+    auto scroll = std::make_unique<sq::gui::ScrollPane>();
+    scroll_ = scroll.get();
+    body->add(std::move(scroll)).fill().grow();
+    body_ = &static_cast<sq::gui::Table&>(add_actor(std::move(body)));
+
     drawers_.set(
         screen_items(stage_),
         {{"Templates", [this] { to(Step::pick); }},
@@ -53,9 +47,13 @@ NewView::NewView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     }
     static_cast<void>(stage_.telegraph().do_(addresses::templates));
     message_ = "Asking sqpg for the templates ...";
+    show();
 }
 
 void NewView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    body_->set_bounds(0.0F, 0.0F, width(), height());
+    body_->invalidate_layout();
+    body_->validate_layout(painter, skin);
     drawers_.place(width(), height(), painter, skin);
     sq::gui::Widget::layout(painter, skin);
 }
@@ -67,6 +65,10 @@ sq::gui::Size NewView::preferred_size(sq::gui::Painter& /*painter*/,
 
 void NewView::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
+    if (create_soon_) {
+        create_soon_ = false;  // not from inside the field's own event
+        create();
+    }
     auto& t = stage_.telegraph();
     if (const auto shot = t.snapshot(addresses::template_list);
         shot && (!have_list_ || shot->sequence != list_sequence_)) {
@@ -127,6 +129,9 @@ void NewView::read_templates(std::string_view json) {
     }
     message_ = templates_.empty() ? "sqpg knows no templates" : std::string();
     message_is_error_ = templates_.empty();
+    if (step_ == Step::pick) {
+        show();
+    }
 }
 
 void NewView::read_created(std::string_view json) {
@@ -136,6 +141,7 @@ void NewView::read_created(std::string_view json) {
     }
     if (const std::string name = text_of(parsed.value.find("creating")); !name.empty()) {
         message_ = "Making " + name + " ...";
+        show();
         return;
     }
     ran_.clear();
@@ -149,6 +155,7 @@ void NewView::read_created(std::string_view json) {
         to(Step::form);
         message_ = error;
         message_is_error_ = true;
+        show();
         return;
     }
     // Made, and being opened: Home, in New's place.
@@ -157,19 +164,17 @@ void NewView::read_created(std::string_view json) {
 }
 
 void NewView::to(Step step) {
-    step_ = step;
-    scroll_ = 0.0F;
-    pressed_.reset();
-    pressed_create_ = false;
-    if (active_) {
-        active_.reset();
-        stage_.show_keyboard(false);
+    if (step_ == Step::form) {
+        keep_typed();
     }
+    step_ = step;
+    stage_.show_keyboard(false);
     if (step == Step::pick) {
         message_ = templates_.empty() ? message_ : std::string();
         message_is_error_ = templates_.empty() && message_is_error_;
         ran_.clear();
     }
+    show();
 }
 
 void NewView::choose(std::size_t i) {
@@ -183,29 +188,22 @@ void NewView::choose(std::size_t i) {
     for (const Field& f : templates_[i].parameters) {
         fields_.push_back(f);
     }
-    to(Step::form);
     message_.clear();
     message_is_error_ = false;
-    active_ = 0;  // the name, at once
-    stage_.show_keyboard(true);
-}
-
-void NewView::next_field() {
-    if (!active_ || *active_ + 1 >= fields_.size()) {
-        create();
-        return;
-    }
-    active_ = *active_ + 1;
+    step_ = Step::pick;  // nothing typed yet to keep
+    to(Step::form);
 }
 
 void NewView::create() {
     if (!chosen_ || fields_.empty()) {
         return;
     }
+    keep_typed();
     for (const Field& f : fields_) {
         if (f.required && f.value.empty()) {
             message_ = f.label + " is needed";
             message_is_error_ = true;
+            show();
             return;
         }
     }
@@ -227,241 +225,89 @@ void NewView::create() {
     static_cast<void>(stage_.telegraph().do_(addresses::create, std::string_view(request)));
 }
 
-// ---- where things are
-// -----------------------------------------------------------------------------
+// ---- the widgets ------------------------------------------------------------------------------
 
-sq::gui::Rectangle NewView::card(std::size_t i) const noexcept {
-    return {margin, top + scroll_ + (static_cast<float>(i) * (card_height + card_gap)),
-            width() - (margin * 2.0F), card_height};
-}
-
-sq::gui::Rectangle NewView::box(std::size_t i) const noexcept {
-    return {margin, top + scroll_ + (static_cast<float>(i) * field_step) + field_label,
-            width() - (margin * 2.0F), field_height};
-}
-
-sq::gui::Rectangle NewView::create_button() const noexcept {
-    return {margin, top + scroll_ + (static_cast<float>(fields_.size()) * field_step) + margin,
-            width() - (margin * 2.0F), button_height};
-}
-
-std::optional<std::size_t> NewView::card_at(float x, float y) const noexcept {
-    for (std::size_t i = 0; y >= top && i < templates_.size(); ++i) {
-        if (inside(card(i), x, y)) {
-            return i;
-        }
+void NewView::keep_typed() {
+    for (std::size_t i = 0; i < boxes_.size() && i < fields_.size(); ++i) {
+        fields_[i].value = boxes_[i]->text();
     }
-    return std::nullopt;
 }
 
-std::optional<std::size_t> NewView::box_at(float x, float y) const noexcept {
-    for (std::size_t i = 0; y >= top && i < fields_.size(); ++i) {
-        if (inside(box(i), x, y)) {
-            return i;
-        }
+void NewView::committed(void* context, sq::gui::TextField& field) noexcept {
+    auto* self = static_cast<NewView*>(context);
+    // Enter in the last field makes it; in another, it is only kept.
+    if (!self->boxes_.empty() && &field == self->boxes_.back() && self->step_ == Step::form &&
+        field.focused()) {
+        self->create_soon_ = true;
     }
-    return std::nullopt;
 }
 
-float NewView::content_height() const noexcept {
+void NewView::show() {
+    boxes_.clear();
+    auto list = std::make_unique<sq::gui::Table>();
+    const sq::gui::Insets sides{.left = margin, .right = margin};
+    const auto line = [&](std::unique_ptr<sq::gui::Widget> w, sq::gui::Insets pad) {
+        list->row();
+        list->add(std::move(w)).fill_x().grow_x().pad(pad);
+    };
+    const auto say = [&] {
+        if (!message_.empty()) {
+            auto m = std::make_unique<sq::gui::Label>(message_);
+            m->set_muted(!message_is_error_);
+            line(std::move(m), sq::gui::Insets{.left = margin, .top = 8.0F, .right = margin});
+        }
+        for (const std::string& r : ran_) {
+            line(quiet(r), sides);
+        }
+    };
+
     if (step_ == Step::pick) {
-        return static_cast<float>(templates_.size()) * (card_height + card_gap);
+        title_->set_text("New workspace");
+        const sq::gui::Insets under{.left = margin * 1.5F, .right = margin};
+        say();
+        for (std::size_t i = 0; i < templates_.size(); ++i) {
+            const Template& t = templates_[i];
+            line(std::make_unique<sq::gui::Button>(t.title.empty() ? t.id : t.title,
+                                                   [this, i] { choose(i); }),
+                 sq::gui::Insets{.left = margin, .top = card_gap, .right = margin, .bottom = 2.0F});
+            line(quiet(t.id + "  " + t.version), under);
+            if (!t.description.empty()) {
+                line(quiet(t.description), under);
+            }
+        }
+    } else {
+        const Template& t = templates_[*chosen_];
+        title_->set_text("New " + (t.title.empty() ? t.id : t.title));
+        // Each field: its label, what it wants (quiet), its box.
+        for (const Field& f : fields_) {
+            line(std::make_unique<sq::gui::Label>(f.label + (f.required ? "" : "  (optional)")),
+                 sq::gui::Insets{.left = margin, .top = margin, .right = margin});
+            if (!f.hint.empty()) {
+                line(quiet(f.hint), sides);
+            }
+            auto box = std::make_unique<sq::gui::TextField>(f.value);
+            box->set_on_commit(&NewView::committed, this);
+            boxes_.push_back(box.get());
+            if (step_ == Step::creating) {
+                box->set_enabled(false);
+            }
+            line(std::move(box), sides);
+        }
+        auto make = std::make_unique<sq::gui::Button>("Create", [this] { create(); });
+        make->set_enabled(step_ == Step::form);
+        line(std::move(make), sq::gui::Insets{.left = margin, .top = margin, .right = margin});
+        say();
     }
-    return (static_cast<float>(fields_.size()) * field_step) + button_height +
-           (static_cast<float>(ran_.size() + 2) * line) + (margin * 2.0F);
+    list->row();
+    list->add(std::make_unique<sq::gui::Space>()).grow_y();
+    static_cast<void>(scroll_->set_content(std::move(list)));
+    invalidate_layout();
 }
-
-// ---- drawing
-// --------------------------------------------------------------------------------------
 
 void NewView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, float stage_x,
                     float stage_y) const {
     painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::background);
-    const float inner = width() - (margin * 2.0F) - 28.0F;
-    if (step_ == Step::pick) {
-        for (std::size_t i = 0; i < templates_.size(); ++i) {
-            const sq::gui::Rectangle r = card(i);
-            if (r.y + r.height < top || r.y > height()) {
-                continue;
-            }
-            const Template& t = templates_[i];
-            const bool held = pressed_ == i && !dragging_;
-            painter.fill_rectangle({stage_x + r.x, stage_y + r.y, r.width, r.height},
-                                   held ? colour::pressed : colour::card);
-            painter.fill_rectangle({stage_x + r.x, stage_y + r.y, 4.0F, r.height}, colour::magenta);
-            const float x = stage_x + r.x + 14.0F;
-            const float y = stage_y + r.y + 10.0F;
-            painter.draw_text(fit(painter, t.title.empty() ? t.id : t.title, inner), x, y,
-                              colour::text);
-            painter.draw_text(fit(painter, t.id + "  " + t.version, inner), x, y + 24.0F,
-                              colour::dim);
-            painter.draw_text(fit(painter, t.description, inner), x, y + 48.0F, colour::dim);
-        }
-    } else {
-        for (std::size_t i = 0; i < fields_.size(); ++i) {
-            const sq::gui::Rectangle b = box(i);
-            if (b.y + b.height < top || b.y - field_label > height()) {
-                continue;
-            }
-            const Field& f = fields_[i];
-            const bool editing = active_ == i;
-            painter.draw_text(f.label + (f.required ? "" : "  (optional)"), stage_x + b.x,
-                              stage_y + b.y - field_label + 2.0F,
-                              editing ? colour::cyan : colour::dim);
-            painter.fill_rectangle({stage_x + b.x, stage_y + b.y, b.width, b.height},
-                                   editing ? colour::pressed : colour::card);
-            painter.fill_rectangle({stage_x + b.x, stage_y + b.y + b.height - 2.0F, b.width, 2.0F},
-                                   editing ? colour::cyan : colour::dim);
-            const float tx = stage_x + b.x + 10.0F;
-            const float ty = stage_y + b.y + 12.0F;
-            if (f.value.empty() && !editing) {
-                painter.draw_text(fit(painter, f.hint, b.width - 20.0F), tx, ty, colour::dim);
-            } else {
-                painter.draw_text(f.value, tx, ty, colour::text);
-            }
-            if (editing) {  // the cursor, at the end
-                const float w = painter.measure_text(f.value).width;
-                painter.fill_rectangle({tx + w + 1.0F, ty - 2.0F, 2.0F, 22.0F}, colour::cyan);
-            }
-        }
-        const sq::gui::Rectangle c = create_button();
-        const bool busy = step_ == Step::creating;
-        painter.fill_rectangle({stage_x + c.x, stage_y + c.y, c.width, c.height},
-                               pressed_create_ || busy ? colour::pressed : colour::cyan);
-        const std::string label = busy ? "Making ..." : "Create";
-        const sq::gui::Size size = painter.measure_text(label);
-        painter.draw_text(label, stage_x + c.x + ((c.width - size.width) * 0.5F),
-                          stage_y + c.y + ((c.height - size.height) * 0.5F),
-                          busy ? colour::text : colour::background);
-        float y = stage_y + c.y + c.height + margin;
-        if (!message_.empty()) {
-            painter.draw_text(fit(painter, message_, width() - (margin * 2.0F)), stage_x + margin,
-                              y, message_is_error_ ? colour::magenta : colour::text);
-            y += line;
-        }
-        for (const std::string& r : ran_) {
-            painter.draw_text(fit(painter, r, width() - (margin * 2.0F)), stage_x + margin, y,
-                              colour::dim);
-            y += line;
-        }
-    }
-    if (step_ == Step::pick && !message_.empty()) {
-        painter.draw_text(message_, stage_x + margin, stage_y + top + margin,
-                          message_is_error_ ? colour::magenta : colour::dim);
-    }
-    // The title over what scrolls under it.
-    painter.fill_rectangle({stage_x, stage_y, width(), top - 4.0F}, colour::background);
-    const std::string title =
-        step_ == Step::pick || !chosen_
-            ? std::string("New workspace")
-            : "New: " + (templates_[*chosen_].title.empty() ? templates_[*chosen_].id
-                                                            : templates_[*chosen_].title);
-    painter.draw_text(fit(painter, title, width() - (margin * 2.0F)), stage_x + margin,
-                      stage_y + margin, colour::cyan);
 }
-
-// ---- touches and keys
-// -----------------------------------------------------------------------------
-
-bool NewView::pointer_event(const sq::gui::PointerEvent& event) {
-    using sq::gui::PointerAction;
-    switch (event.action) {
-        case PointerAction::down:
-            press_y_ = last_y_ = event.y;
-            dragging_ = false;
-            if (step_ == Step::pick) {
-                pressed_ = card_at(event.x, event.y);
-            } else if (step_ == Step::form) {
-                pressed_ = box_at(event.x, event.y);
-                pressed_create_ = inside(create_button(), event.x, event.y);
-            }
-            return true;
-        case PointerAction::move: {
-            if (!dragging_ && std::abs(event.y - press_y_) > drag_slop) {
-                dragging_ = true;
-                pressed_create_ = false;
-            }
-            if (dragging_) {
-                const float lowest = std::min(0.0F, height() - top - content_height() - margin);
-                scroll_ = std::clamp(scroll_ + (event.y - last_y_), lowest, 0.0F);
-            }
-            last_y_ = event.y;
-            return true;
-        }
-        case PointerAction::up:
-            if (!dragging_) {
-                if (step_ == Step::pick && pressed_ && card_at(event.x, event.y) == pressed_) {
-                    choose(*pressed_);
-                } else if (step_ == Step::form) {
-                    if (pressed_create_ && inside(create_button(), event.x, event.y)) {
-                        create();
-                    } else if (pressed_ && box_at(event.x, event.y) == pressed_) {
-                        active_ = pressed_;
-                        stage_.show_keyboard(true);
-                    } else if (active_) {
-                        active_.reset();  // a tap beside the fields puts the keyboard away
-                        stage_.show_keyboard(false);
-                    }
-                }
-            }
-            pressed_.reset();
-            pressed_create_ = false;
-            dragging_ = false;
-            return true;
-        case PointerAction::cancel:
-            pressed_.reset();
-            pressed_create_ = false;
-            dragging_ = false;
-            return true;
-    }
-    return false;
-}
-
-bool NewView::key_down(sq::app::Key key, sq::app::KeyModifiers /*modifiers*/) {
-    using sq::app::Key;
-    if (key == Key::escape) {
-        to(Step::pick);
-        return true;
-    }
-    if (step_ != Step::form || !active_) {
-        return false;
-    }
-    switch (key) {
-        case Key::backspace: {
-            std::string& v = fields_[*active_].value;
-            while (!v.empty() && (static_cast<unsigned char>(v.back()) & 0xC0U) == 0x80U) {
-                v.pop_back();
-            }
-            if (!v.empty()) {
-                v.pop_back();
-            }
-            return true;
-        }
-        case Key::enter:
-        case Key::tab:
-            next_field();
-            return true;
-        default:
-            return false;
-    }
-}
-
-bool NewView::text_input(std::string_view text) {
-    if (step_ != Step::form || !active_ || text.empty()) {
-        return false;
-    }
-    for (const char c : text) {
-        if (c == '\n' || c == '\r') {
-            next_field();  // a keyboard that sends Enter as text
-            return true;
-        }
-    }
-    fields_[*active_].value += text;
-    return true;
-}
-
-// ---- the screen
-// -----------------------------------------------------------------------------------
 
 void NewScreen::build(sq::gui::LayoutWriter& root) {
     root.add_custom("new_view").grow();
