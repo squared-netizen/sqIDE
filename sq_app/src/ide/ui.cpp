@@ -171,12 +171,22 @@ void Drawers::set(std::vector<Item> left, std::vector<Item> right) {
     right_ = std::move(right);
 }
 
+void Drawers::set(std::vector<Item> left, std::unique_ptr<sq::gui::Widget> right) {
+    left_ = std::move(left);
+    right_.clear();
+    right_content_ = std::move(right);
+}
+
 void Drawers::attach(sq::gui::Widget& owner) {
     // Its last children, so over everything else it draws and first to be touched.
     if (!left_.empty()) {
         left_drawer_ = &static_cast<sq::gui::Drawer&>(owner.add_actor(make(Side::left)));
     }
-    if (!right_.empty()) {
+    if (right_content_) {
+        auto drawer = std::make_unique<sq::gui::Drawer>(sq::gui::Drawer::Edge::right);
+        static_cast<void>(drawer->set_content(std::move(right_content_)));
+        right_drawer_ = &static_cast<sq::gui::Drawer&>(owner.add_actor(std::move(drawer)));
+    } else if (!right_.empty()) {
         right_drawer_ = &static_cast<sq::gui::Drawer&>(owner.add_actor(make(Side::right)));
     }
 }

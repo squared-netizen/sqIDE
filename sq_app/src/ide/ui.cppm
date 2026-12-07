@@ -91,6 +91,11 @@ public:
 
     /// The left drawer's items (the screens), and the right's (this screen's).
     void set(std::vector<Item> left, std::vector<Item> right);
+    /// The left drawer's items, and the right drawer's own content: for a
+    /// screen with more there than a list of buttons (the GUI editor's tabs).
+    void set(std::vector<Item> left, std::unique_ptr<sq::gui::Widget> right);
+    /// The right drawer, once attached; nullptr before, or with none.
+    [[nodiscard]] sq::gui::Drawer* right() noexcept { return right_drawer_; }
     /// The two drawers, made from the items, as `owner`'s last children.
     void attach(sq::gui::Widget& owner);
     /// Over the whole of the owner, `width` by `height`.
@@ -106,6 +111,7 @@ private:
     sq::Stage& stage_;
     std::vector<Item> left_;
     std::vector<Item> right_;
+    std::unique_ptr<sq::gui::Widget> right_content_;
     sq::gui::Drawer* left_drawer_ = nullptr;
     sq::gui::Drawer* right_drawer_ = nullptr;
     sq::gui::Button* keyboard_ = nullptr;
