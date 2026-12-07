@@ -47,7 +47,7 @@ NewView::NewView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     }
     static_cast<void>(stage_.telegraph().do_(addresses::templates));
     message_ = "Asking sqpg for the templates ...";
-    show();
+    rebuild();
 }
 
 void NewView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
@@ -90,6 +90,10 @@ void NewView::act(double delta_seconds) {
         if (step_ == Step::creating) {
             read_created({reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
         }
+    }
+    if (show_soon_) {
+        show_soon_ = false;
+        rebuild();
     }
 }
 
@@ -258,7 +262,7 @@ void NewView::committed(void* context, sq::gui::TextField& field) noexcept {
     }
 }
 
-void NewView::show() {
+void NewView::rebuild() {
     boxes_.clear();
     auto list = std::make_unique<sq::gui::Table>();
     const sq::gui::Insets sides{.left = margin, .right = margin};
