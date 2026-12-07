@@ -81,28 +81,6 @@ private:
     bool moved_ = false;
 };
 
-/// A Flow that is as tall as its lines: Flow asks for one line, so in a
-/// Table its second line would fall on the next row. Laid out once, it
-/// knows its width and how many lines that makes. UI thread only.
-class WrappingFlow final : public sq::gui::Widget {
-public:
-    WrappingFlow() noexcept;
-    /// Its widgets anew.
-    void set(std::vector<std::unique_ptr<sq::gui::Widget>> widgets);
-    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
-                                               const sq::gui::Skin& skin) const override;
-    [[nodiscard]] sq::gui::Size minimum_size(sq::gui::Painter& painter,
-                                             const sq::gui::Skin& skin) const override;
-    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
-    /// Laid out at a height its lines do not fill: laid out again.
-    void act(double delta_seconds) override;
-
-private:
-    sq::gui::Flow* flow_ = nullptr;
-    bool relayout_ = false;
-    std::vector<sq::gui::Widget*> widgets_;
-};
-
 /// The open workspace, drawn from the model's ws.home and run.output. UI
 /// thread only.
 class HomeView final : public sq::gui::Widget {
@@ -164,7 +142,7 @@ private:
     sq::gui::Table* body_ = nullptr;
     sq::gui::Label* title_label_ = nullptr;
     sq::gui::Label* subtitle_label_ = nullptr;
-    WrappingFlow* actions_ = nullptr;
+    sq::gui::Flow* actions_ = nullptr;
     sq::gui::Label* message_label_ = nullptr;
     sq::gui::Label* state_label_ = nullptr;
     sq::gui::Label* command_label_ = nullptr;
