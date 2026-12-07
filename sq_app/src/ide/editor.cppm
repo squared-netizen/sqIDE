@@ -296,6 +296,7 @@ private:
         remove_column,
         model,    ///< the model's addresses (names.json), and what binds each
         preview,  ///< the layout as the app shows it, and back
+        sizes,    ///< the layout at three sizes (compact, medium, expanded), and back
     };
     /// The selected widget, dragged on the canvas (LayoutView's grab):
     /// where it is, then moved where it is let go.
@@ -305,6 +306,9 @@ private:
     void move_to(std::size_t node, Drop at);
     /// Preview: on, or back to editing.
     void set_preview(bool on);
+    /// Sizes: the layout as the app shows it on a phone (compact), a small
+    /// tablet (medium) and a big one (expanded), side by side; or back.
+    void set_sizes(bool on);
 
     /// Ask the model for one edit of the open file: sqgui's arguments after
     /// the layout's name; `then` is the path to select once it is read again.
@@ -361,6 +365,10 @@ private:
     double since_tap_ = 1e9;
     bool pointer_grab_ = false;
     bool preview_ = false;
+    bool sizes_ = false;
+    bool sizes_pending_ = false;  ///< the three views to be shown again (layout)
+    std::array<sq::gui::LayoutView*, 3> size_views_{};  ///< the canvas's, while sizes_
+    std::array<sq::gui::Label*, 3> size_labels_{};
     /// Ctrl+P (and F5): preview.
     bool key_text(std::string_view text, sq::app::KeyModifiers modifiers) override;
     bool key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) override;

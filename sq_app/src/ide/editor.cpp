@@ -103,7 +103,7 @@ struct ToolEntry {
     std::string_view label;
     std::string_view icon;
 };
-constexpr std::array<ToolEntry, 11> tool_entries{{
+constexpr std::array<ToolEntry, 12> tool_entries{{
     {"Edit", "md-pencil"},
     {"Delete", "md-delete"},
     {"Grow", "md-arrow_expand_all"},
@@ -115,6 +115,7 @@ constexpr std::array<ToolEntry, 11> tool_entries{{
     {"-Col", "md-table_column_remove"},
     {"Model", "md-database"},
     {"Preview", "md-play"},
+    {"Sizes", "md-devices"},
 }};
 
 /// A value type's word, as names.json says it.
@@ -209,6 +210,10 @@ void publish_text(sq::messaging::Telegraph& t, const sq::messaging::SnapshotKey&
 /// The screen a layout is laid out on: a phone's, in logical units.
 constexpr sq::gui::Size portrait{360.0F, 760.0F};
 constexpr sq::gui::Size landscape{760.0F, 360.0F};
+/// Sizes: a phone (compact), a small tablet (medium), a big one on its side
+/// (expanded), as squared's size classes have them.
+constexpr std::array<sq::gui::Size, 3> class_sizes{{{360.0F, 760.0F}, {600.0F, 960.0F}, {1280.0F, 800.0F}}};
+constexpr std::array<std::string_view, 3> class_names{"compact", "medium", "expanded"};
 
 std::string editor_workspace;
 /// An address to show when the editor next acts (show_in_editor).
@@ -688,6 +693,21 @@ public:
     /// The preview over all of it; the pads, small, in its bottom corners.
     void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override {
         EditorView& o = owner_;
+        if (o.sizes_) {
+            // Sizes: three columns, each a name over its preview.
+            const float w = width() / static_cast<float>(o.size_views_.size());
+            for (std::size_t k = 0; k < o.size_views_.size(); ++k) {
+                const float x = w * static_cast<float>(k);
+                const float name = o.size_labels_[k]->preferred_size(painter, skin).height;
+                o.size_labels_[k]->set_bounds(x + gap, 0.0F, std::max(0.0F, w - (2.0F * gap)), name);
+                o.size_views_[k]->set_bounds(x + gap, name, std::max(0.0F, w - (2.0F * gap)),
+                                             std::max(0.0F, height() - name));
+                o.size_labels_[k]->validate_layout(painter, skin);
+                o.size_views_[k]->invalidate_layout();
+                o.size_views_[k]->validate_layout(painter, skin);
+            }
+            return;
+        }
         o.view_->set_bounds(0.0F, 0.0F, width(), height());
         const float side = std::min(pad_small, std::min(o.width(), o.height()) * 0.22F);
         const float top = std::max(0.0F, height() - side - gap);
@@ -875,11 +895,14 @@ void EditorView::show_texts() {
     for (std::size_t k = 0; k < detail_labels_.size(); ++k) {
         now.push_back(k < lines.size() ? lines[k] : std::string());
     }
-    const bool bad = message_bad_ && !preview_;
-    now.push_back(preview_ ? std::string("Preview: as the app shows it. Back to edit.")
-                           : message_);
+    const bool bad = message_bad_ && !preview_ && !sizes_;
+    now.push_back(sizes_ ? std::string("Sizes: a phone, a small tablet, a big one, as the app "
+                                       "shows them. Back to edit.")
+                  : preview_ ? std::string("Preview: as the app shows it. Back to edit.")
+                             : message_);
     now.emplace_back(bad ? "bad" : "");
     now.emplace_back(preview_ ? "preview" : "");
+    now.emplace_back(sizes_ ? "sizes" : "");
     if (now == shown_) {
         return;
     }
@@ -894,6 +917,10 @@ void EditorView::show_texts() {
     const auto preview = static_cast<std::size_t>(Tool::preview);
     if (preview < tool_buttons_.size()) {
         tool_buttons_[preview]->set_text(preview_ ? "Back" : "Preview");
+    }
+    const auto sizes = static_cast<std::size_t>(Tool::sizes);
+    if (sizes < tool_buttons_.size()) {
+        tool_buttons_[sizes]->set_text(sizes_ ? "Back" : "Sizes");
     }
 }
 
@@ -974,6 +1001,18 @@ EditorView::EditorView(sq::Stage& stage)
         canvas->add_actor(std::make_unique<sq::gui::Joystick>()));
     pad_ = &static_cast<sq::gui::TrackPad&>(
         canvas->add_actor(std::make_unique<sq::gui::TrackPad>()));
+    for (std::size_t k = 0; k < size_views_.size(); ++k) {
+        auto size = std::make_unique<sq::gui::LayoutView>();
+        size->set_design_size(class_sizes[k]);
+        size->set_preview(true);
+        size->set_visible(false);
+        size_views_[k] = &static_cast<sq::gui::LayoutView&>(canvas->add_actor(std::move(size)));
+        auto label = std::make_unique<sq::gui::Label>(std::string(class_names[k]));
+        label->set_muted(true);
+        label->set_touchable(false);
+        label->set_visible(false);
+        size_labels_[k] = &static_cast<sq::gui::Label&>(canvas->add_actor(std::move(label)));
+    }
     canvas_ = &static_cast<Canvas&>(add_actor(std::move(canvas)));
     overlay_ = &static_cast<Overlay&>(add_actor(std::make_unique<Overlay>(*this)));
     view_->set_on_select(&EditorView::selected, this);
@@ -1012,6 +1051,7 @@ void EditorView::open(std::size_t i) {
     layout_ = book_.compile(file_);
     path_.clear();
     show_pending_ = true;
+    sizes_pending_ = sizes_;
     tree_dirty_ = true;
     model_dirty_ = true;
     invalidate_layout();
@@ -1070,6 +1110,20 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
             }
         }
         reselect_.clear();
+    }
+    if (sizes_pending_) {
+        // The three sizes: the open file, as the app shows it, each fitted.
+        sizes_pending_ = false;
+        sq::gui::LayoutHooks hooks;
+        hooks.icon = &icon_for;
+        hooks.context = &stage_;
+        for (sq::gui::LayoutView* size : size_views_) {
+            if (layout_) {
+                static_cast<void>(size->show(*layout_, skin, hooks));
+            } else {
+                size->clear_layout();
+            }
+        }
     }
     if (!built_wide_ || *built_wide_ != wide()) {
         build_body(wide());
@@ -1322,6 +1376,9 @@ void EditorView::paint_overlay(sq::gui::Painter& painter, float stage_x, float s
         }
     }
 
+    if (sizes_) {
+        return;  // the three sizes: nothing of editing over them
+    }
     // The pads, each named; the camera pad's mode in its colour: red
     // locked, lighter zooming.
     const float cx = stage_x + canvas_->x();
@@ -2483,6 +2540,23 @@ void EditorView::set_preview(bool on) {
     invalidate_layout();
 }
 
+void EditorView::set_sizes(bool on) {
+    sizes_ = on;
+    sizes_pending_ = on;
+    grabbed_.reset();
+    dragged_.reset();
+    // The editing parts, away while the three sizes show.
+    view_->set_visible(!on);
+    camera_->set_visible(!on);
+    pad_->set_visible(!on);
+    for (std::size_t k = 0; k < size_views_.size(); ++k) {
+        size_views_[k]->set_visible(on);
+        size_labels_[k]->set_visible(on);
+    }
+    canvas_->invalidate_layout();
+    invalidate_layout();
+}
+
 bool EditorView::key_text(std::string_view text, sq::app::KeyModifiers modifiers) {
     if (modifiers.control && (text == "p" || text == "P")) {
         set_preview(!preview_);
@@ -2500,6 +2574,13 @@ bool EditorView::key_down(sq::app::Key key, sq::app::KeyModifiers) {
 }
 
 void EditorView::use(Tool tool) {
+    if (tool == Tool::sizes) {
+        set_sizes(!sizes_);
+        return;
+    }
+    if (sizes_) {
+        set_sizes(false);  // any other tool: back to editing first
+    }
     if (tool == Tool::preview) {
         set_preview(!preview_);
         return;
@@ -2563,6 +2644,7 @@ void EditorView::use(Tool tool) {
         case Tool::remove_column:
         case Tool::model:
         case Tool::preview:
+        case Tool::sizes:
             return;
     }
 }
@@ -2669,6 +2751,9 @@ void EditorView::tapped(void* context, int taps) noexcept {
 }
 
 sq::gui::Widget* EditorView::part_at(float x, float y) const noexcept {
+    if (sizes_) {
+        return nullptr;  // looked at, not edited: Sizes again to edit
+    }
     // The pads first: they lie over the canvas's corners.
     for (sq::gui::Widget* part :
          {static_cast<sq::gui::Widget*>(camera_), static_cast<sq::gui::Widget*>(pad_),
@@ -2720,6 +2805,9 @@ bool EditorView::canvas_keeps_fingers(float x, float y) const {
 }
 
 bool EditorView::canvas_pinch(const sq::gui::PinchEvent& event) {
+    if (sizes_) {
+        return true;  // the three sizes keep their fit
+    }
     // On the preview, it zooms (not while the camera is locked: then the
     // editor's UI does, as on any screen); elsewhere in the canvas, two
     // fingers tapped bring the keyboard.
