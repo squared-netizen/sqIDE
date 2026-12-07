@@ -354,6 +354,11 @@ private:
     sq::gui::LayoutView* view_ = nullptr;
     sq::gui::Joystick* camera_ = nullptr;
     sq::gui::TrackPad* pad_ = nullptr;
+    sq::gui::Label* camera_name_ = nullptr;   ///< over the camera pad: its mode
+    sq::gui::Label* pointer_name_ = nullptr;  ///< over the pointer pad
+    /// Over the preview when the file did not read: why, a line each.
+    sq::gui::MarginContainer* problems_ = nullptr;
+    void show_problems();
     /// What the palette offers: squared's widgets and the workspace's
     /// hand-made ones (widgets/*.json), and the descriptors that are wrong.
     Palette palette_;
