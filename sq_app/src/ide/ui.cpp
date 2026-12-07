@@ -46,6 +46,15 @@ void go_workspaces(sq::Stage& stage) {
     }
 }
 
+void close_workspace(sq::Stage& stage) {
+    open_workspace = false;
+    open_path.clear();
+    terminal_in.clear();
+    // New terminal sessions start in home again.
+    static_cast<void>(stage.telegraph().do_(sqterm::addresses::start_in, std::string_view{}));
+    go_workspaces(stage);
+}
+
 void go_home(sq::Stage& stage) {
     if (!open_workspace) {
         go_workspaces(stage);  // no Home yet: the cards, to open one
@@ -123,6 +132,82 @@ std::vector<Item> screen_items(sq::Stage& stage) {
 
 // ---- the drawers --------------------------------------------------------------------------------
 
+namespace {
+
+/// A small popup's sheet: the skin's panel behind a table.
+class Sheet final : public sq::gui::Widget {
+public:
+    explicit Sheet(std::unique_ptr<sq::gui::Table> body)
+        : body_(&static_cast<sq::gui::Table&>(add_actor(std::move(body)))) {}
+
+    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
+                                               const sq::gui::Skin& skin) const override {
+        const sq::gui::Size size = body_->preferred_size(painter, skin);
+        return {size.width + (2.0F * margin), size.height + (2.0F * margin)};
+    }
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override {
+        body_->set_bounds(margin, margin, std::max(0.0F, width() - (2.0F * margin)),
+                          std::max(0.0F, height() - (2.0F * margin)));
+        body_->invalidate_layout();
+        body_->validate_layout(painter, skin);
+    }
+    void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float x,
+               float y) const override {
+        if (const sq::gui::DrawablePtr& panel = skin.panel_style("default").background) {
+            panel->draw(painter, {x, y, width(), height()});
+        }
+    }
+    /// A tap between its buttons stays on it.
+    bool pointer_event(const sq::gui::PointerEvent& /*event*/) override { return true; }
+
+private:
+    sq::gui::Table* body_;
+};
+
+}  // namespace
+
+void Drawers::ask_close(const std::string& name) {
+    sq::gui::Popups* popups = left_drawer_ != nullptr ? sq::gui::popups_of(*left_drawer_) : nullptr;
+    if (popups == nullptr) {
+        return;
+    }
+    auto body = std::make_unique<sq::gui::Table>();
+    body->add(std::make_unique<sq::gui::Label>("Close " + name + "?"))
+        .align(sq::gui::Alignment::start)
+        .pad(sq::gui::Insets{.bottom = margin});
+    body->row();
+    // Cancel and Close side by side, at the foot of the screen.
+    auto buttons = std::make_unique<sq::gui::Table>();
+    sq::gui::Widget** sheet = &close_sheet_;
+    buttons
+        ->add(std::make_unique<sq::gui::Button>("Cancel",
+                                                [popups, sheet] {
+                                                    if (*sheet != nullptr) {
+                                                        popups->close(**sheet);
+                                                    }
+                                                }))
+        .fill_x()
+        .grow_x()
+        .pad(4.0F);
+    buttons
+        ->add(std::make_unique<sq::gui::Button>("Close workspace",
+                                                [this, popups, sheet] {
+                                                    if (*sheet != nullptr) {
+                                                        popups->close(**sheet);
+                                                    }
+                                                    close_workspace(stage_);
+                                                }))
+        .fill_x()
+        .grow_x()
+        .pad(4.0F);
+    body->add(std::move(buttons)).fill_x().grow_x();
+    close_sheet_ = popups->open(
+        *left_drawer_, std::make_unique<Sheet>(std::move(body)),
+        sq::gui::root_bounds(*left_drawer_), sq::gui::PopupPlace::sheet,
+        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
+        &close_sheet_);
+}
+
 std::unique_ptr<sq::gui::Drawer> Drawers::make(Side side) {
     const bool left = side == Side::left;
     auto drawer = std::make_unique<sq::gui::Drawer>(left ? sq::gui::Drawer::Edge::left
@@ -133,6 +218,21 @@ std::unique_ptr<sq::gui::Drawer> Drawers::make(Side side) {
         .align(sq::gui::Alignment::start)
         .pad(margin);
     table->row();
+    if (left && workspace_open() && !workspace_path().empty()) {
+        // The open workspace, on top: a tap asks whether to close it.
+        const std::string& path = workspace_path();
+        const std::string name = path.substr(path.find_last_of('/') + 1);
+        table
+            ->add(std::make_unique<sq::gui::Button>(name,
+                                                    [this, made, name] {
+                                                        made->close();
+                                                        ask_close(name);
+                                                    }))
+            .fill_x()
+            .grow_x()
+            .pad(sq::gui::Insets{.left = 4.0F, .top = 0.0F, .right = 4.0F, .bottom = margin});
+        table->row();
+    }
     for (const Item& item : left ? left_ : right_) {
         // The drawer closes, then the item runs: it may leave this screen.
         const std::function<void()> tap = item.tap;

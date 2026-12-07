@@ -56,6 +56,9 @@ void set_workspace_open(bool open) noexcept;
 void set_workspace_path(std::string path);
 
 void go_workspaces(sq::Stage& stage);  ///< back to the root
+/// The open workspace closed: none open, the terminal's new sessions in
+/// home again, and the Workspaces screen (its cards) shown.
+void close_workspace(sq::Stage& stage);
 void go_home(sq::Stage& stage);        ///< the open workspace's Home
 /// Where the terminal's shell goes as it is shown, a workspace being open.
 enum class InWorkspace : std::uint8_t {
@@ -117,6 +120,8 @@ public:
 private:
     enum class Side : std::uint8_t { left, right };
     [[nodiscard]] std::unique_ptr<sq::gui::Drawer> make(Side side);
+    /// A small popup: close the open workspace `name`, or not.
+    void ask_close(const std::string& name);
 
     sq::Stage& stage_;
     std::vector<Item> left_;
@@ -125,6 +130,7 @@ private:
     sq::gui::Drawer* left_drawer_ = nullptr;
     sq::gui::Drawer* right_drawer_ = nullptr;
     sq::gui::Button* keyboard_ = nullptr;
+    sq::gui::Widget* close_sheet_ = nullptr;  ///< the close-workspace popup, while open
     std::chrono::steady_clock::time_point pinch_began_{};
     bool pinch_moved_ = false;
 };
