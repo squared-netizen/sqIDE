@@ -69,6 +69,13 @@ void NewView::act(double delta_seconds) {
         create_soon_ = false;  // not from inside the field's own event
         create();
     }
+    if (focus_soon_) {
+        const std::size_t next = *focus_soon_;
+        focus_soon_.reset();
+        if (next < boxes_.size()) {
+            static_cast<void>(stage_.focus(*boxes_[next]));
+        }
+    }
     auto& t = stage_.telegraph();
     if (const auto shot = t.snapshot(addresses::template_list);
         shot && (!have_list_ || shot->sequence != list_sequence_)) {
@@ -235,10 +242,19 @@ void NewView::keep_typed() {
 
 void NewView::committed(void* context, sq::gui::TextField& field) noexcept {
     auto* self = static_cast<NewView*>(context);
-    // Enter in the last field makes it; in another, it is only kept.
-    if (!self->boxes_.empty() && &field == self->boxes_.back() && self->step_ == Step::form &&
-        field.focused()) {
+    // Enter (the field still focused; not a focus that moved away): in the
+    // last field it makes it, in another it goes on to the next.
+    if (self->step_ != Step::form || !field.focused()) {
+        return;
+    }
+    const auto at = std::ranges::find(self->boxes_, &field);
+    if (at == self->boxes_.end()) {
+        return;
+    }
+    if (std::next(at) == self->boxes_.end()) {
         self->create_soon_ = true;
+    } else {
+        self->focus_soon_ = static_cast<std::size_t>(std::distance(self->boxes_.begin(), at)) + 1;
     }
 }
 

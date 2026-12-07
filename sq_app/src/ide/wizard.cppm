@@ -11,7 +11,8 @@
 //                          put in your resources)
 //                form      the name, then each of the template's
 //                          parameters, each a TextField (a tap brings the
-//                          keyboard); Create, or Enter in the last field
+//                          keyboard); Enter goes on to the next field,
+//                          and in the last one it is Create
 //                creating  what sqpg is doing; its error back on the form
 //                          (what was typed kept), or Home, the workspace open
 //              The left drawer moves between screens, the right one has
@@ -99,6 +100,8 @@ private:
     bool message_is_error_ = false;
     std::vector<std::string> ran_;
     bool create_soon_ = false;  ///< Enter in the last field: made after this event
+    /// Enter in another field: the next one focused after this event.
+    std::optional<std::size_t> focus_soon_;
 };
 
 /// The screen: New, over Workspaces.
