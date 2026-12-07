@@ -139,73 +139,6 @@ bool OutputArea::at_end() const noexcept {
     return scroll_y() + height() >= content;
 }
 
-WrappingFlow::WrappingFlow() noexcept {
-    auto flow = std::make_unique<sq::gui::Flow>();
-    flow->set_spacing(8.0F);
-    flow_ = &static_cast<sq::gui::Flow&>(add_actor(std::move(flow)));
-}
-
-void WrappingFlow::set(std::vector<std::unique_ptr<sq::gui::Widget>> widgets) {
-    while (flow_->child_count() > 0) {
-        static_cast<void>(flow_->remove_actor(*flow_->child_at(flow_->child_count() - 1)));
-    }
-    widgets_.clear();
-    for (auto& w : widgets) {
-        if (sq::gui::Widget* added = flow_->add(std::move(w))) {
-            widgets_.push_back(added);
-        }
-    }
-    invalidate_layout();
-}
-
-sq::gui::Size WrappingFlow::minimum_size(sq::gui::Painter& painter,
-                                         const sq::gui::Skin& skin) const {
-    return {flow_->minimum_size(painter, skin).width, preferred_size(painter, skin).height};
-}
-
-sq::gui::Size WrappingFlow::preferred_size(sq::gui::Painter& painter,
-                                           const sq::gui::Skin& skin) const {
-    const sq::gui::Size one_line = flow_->preferred_size(painter, skin);
-    if (width() <= 0.0F) {
-        return one_line;  // not laid out yet: one line, until its width is known
-    }
-    // As Flow lays them out: as many as fit, then the next line.
-    float along = 0.0F;
-    float line_size = 0.0F;
-    float height = 0.0F;
-    bool first = true;
-    for (const sq::gui::Widget* w : widgets_) {
-        const sq::gui::Size size = w->preferred_size(painter, skin);
-        if (!first && along > 0.0F && along + size.width > width()) {
-            height += line_size + flow_->spacing();
-            along = 0.0F;
-            line_size = 0.0F;
-        }
-        first = false;
-        along += size.width + flow_->spacing();
-        line_size = std::max(line_size, size.height);
-    }
-    return {one_line.width, height + line_size};
-}
-
-void WrappingFlow::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
-    flow_->set_bounds(0.0F, 0.0F, width(), height());
-    flow_->invalidate_layout();
-    flow_->validate_layout(painter, skin);
-    sq::gui::Widget::layout(painter, skin);
-    // Its width known only now: if that makes more lines (or fewer), its
-    // parent lays it out again (not from here: this layout would undo it).
-    relayout_ = preferred_size(painter, skin).height != height();
-}
-
-void WrappingFlow::act(double delta_seconds) {
-    sq::gui::Widget::act(delta_seconds);
-    if (relayout_) {
-        relayout_ = false;
-        invalidate_layout();
-    }
-}
-
 // ---- Home ---------------------------------------------------------------------------------------
 
 HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
@@ -223,7 +156,8 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     subtitle_label_ = subtitle.get();
     body->add(std::move(subtitle)).fill_x().grow_x().pad(sides);
     body->row();
-    auto actions = std::make_unique<WrappingFlow>();
+    auto actions = std::make_unique<sq::gui::Flow>();
+    actions->set_spacing(8.0F);
     actions_ = actions.get();
     body->add(std::move(actions)).fill_x().grow_x().pad(margin);
     body->row();
@@ -385,13 +319,15 @@ void HomeView::read_home_json(std::string_view json) {
 }
 
 void HomeView::show_actions() {
-    std::vector<std::unique_ptr<sq::gui::Widget>> widgets;
+    while (actions_->child_count() > 0) {
+        static_cast<void>(actions_->remove_actor(*actions_->child_at(actions_->child_count() - 1)));
+    }
     for (std::size_t i = 0; i < buttons_.size(); ++i) {
         auto b = std::make_unique<sq::gui::Button>(buttons_[i].label, [this, i] { run(i); });
         buttons_[i].button = b.get();
-        widgets.push_back(std::move(b));
+        static_cast<void>(actions_->add(std::move(b)));
     }
-    actions_->set(std::move(widgets));
+    actions_->invalidate_layout();
     show_state();
 }
 
