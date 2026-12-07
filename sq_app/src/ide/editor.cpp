@@ -28,14 +28,10 @@ constexpr float top_bar = (line * 2.0F) + margin;
 constexpr std::size_t detail_lines = 3;
 /// How fast the camera's joystick pans, pushed all the way: view units a second.
 constexpr float pan_speed = 700.0F;
-/// The pads' side now: small, over the canvas's bottom corners.
-constexpr float pad_small = 96.0F;
+/// The pads' side: small, over the canvas's bottom corners.
+constexpr float pad_small = 120.0F;
 /// How fast the camera zooms in its zoom mode, pushed all the way: e-folds a second.
 constexpr float zoom_speed = 1.6F;
-/// A press on the camera pad this long, unmoved, locks or unlocks it.
-constexpr double lock_press = 0.6;
-/// Two taps on the camera pad this close: its zoom mode, on or off.
-constexpr double double_tap = 0.35;
 /// The share of the pointer pad, from each edge, where a finger keeps the
 /// pointer going, at one speed (view units a second): steady, so it can be
 /// aimed. TODO(settings): let the user set this, and the pad's own speed,
@@ -700,6 +696,12 @@ public:
         const float top = std::max(0.0F, height() - side - gap);
         o.camera_->set_bounds(gap, top, side, side);
         o.pad_->set_bounds(std::max(0.0F, width() - side - gap), top, side, side);
+        // Lock over Zoom, a column beside the camera pad, as tall as it.
+        const float toggle = std::max(skin.minimum_touch_size, side * 0.5F);
+        o.lock_button_->set_bounds(o.camera_->x() + side + gap, top + side - (2.0F * toggle),
+                                   toggle, toggle);
+        o.zoom_button_->set_bounds(o.camera_->x() + side + gap, top + side - toggle, toggle,
+                                   toggle);
         // Each pad named at its top left; the problems over the preview.
         for (const auto& [label, pad] : {std::pair{o.camera_name_, static_cast<sq::gui::Widget*>(o.camera_)},
                                           std::pair{o.pointer_name_, static_cast<sq::gui::Widget*>(o.pad_)}}) {
@@ -713,6 +715,8 @@ public:
                                       static_cast<sq::gui::Widget*>(o.pad_),
                                       static_cast<sq::gui::Widget*>(o.camera_name_),
                                       static_cast<sq::gui::Widget*>(o.pointer_name_),
+                                      static_cast<sq::gui::Widget*>(o.lock_button_),
+                                      static_cast<sq::gui::Widget*>(o.zoom_button_),
                                       static_cast<sq::gui::Widget*>(o.problems_)}) {
             part->invalidate_layout();
             part->validate_layout(painter, skin);
@@ -917,11 +921,6 @@ void EditorView::show_texts() {
     if (preview < tool_buttons_.size()) {
         tool_buttons_[preview]->set_text(preview_ ? "Back" : "Preview");
     }
-    // The camera pad's name says its mode.
-    camera_name_->set_text(camera_mode_ == CameraMode::locked ? "locked"
-                           : camera_mode_ == CameraMode::zoom ? "zoom"
-                                                              : "camera");
-    camera_name_->set_muted(camera_mode_ == CameraMode::pan);
     const auto sizes = static_cast<std::size_t>(Tool::sizes);
     if (sizes < tool_buttons_.size()) {
         tool_buttons_[sizes]->set_text(sizes_ ? "Back" : "Sizes");
@@ -1033,6 +1032,23 @@ EditorView::EditorView(sq::Stage& stage)
         return &static_cast<sq::gui::Label&>(canvas->add_actor(std::move(label)));
     };
     camera_name_ = name("camera");
+    // The camera pad's two modes, a small toggle each beside it.
+    const auto toggle = [&](std::string_view icon, CameraMode mode) {
+        auto button = std::make_unique<sq::gui::ToggleButton>();
+        if (sq::gui::DrawablePtr drawn = icon_for(&stage_, icon)) {
+            button->set_icon(std::move(drawn));
+        } else {
+            button->set_text(mode == CameraMode::locked ? "Lock" : "Zoom");
+        }
+        button->set_on_change([this, mode](bool on) {
+            if (on != (camera_mode_ == mode)) {
+                set_camera_mode(on ? mode : CameraMode::pan);
+            }
+        });
+        return &static_cast<sq::gui::ToggleButton&>(canvas->add_actor(std::move(button)));
+    };
+    lock_button_ = toggle("md-lock", CameraMode::locked);
+    zoom_button_ = toggle("md-magnify_plus", CameraMode::zoom);
     pointer_name_ = name("pointer");
     auto problems = std::make_unique<sq::gui::MarginContainer>();
     problems->set_touchable(false);
@@ -1232,40 +1248,6 @@ void EditorView::act(double delta_seconds) {
 
 void EditorView::watch_pad(const sq::gui::Widget& part, const sq::gui::PointerEvent& local) {
     using sq::gui::PointerAction;
-    if (&part == camera_) {
-        if (local.action == PointerAction::down && !camera_finger_) {
-            camera_finger_ = local.pointer_id;
-            camera_down_x_ = local.x;
-            camera_down_y_ = local.y;
-            camera_down_for_ = 0.0;
-            camera_moved_ = false;
-            camera_long_ = false;
-        } else if (camera_finger_ && *camera_finger_ == local.pointer_id) {
-            constexpr float slop = 12.0F;
-            if (std::hypot(local.x - camera_down_x_, local.y - camera_down_y_) > slop) {
-                camera_moved_ = true;
-            }
-            if (local.action == PointerAction::up && !camera_moved_ && !camera_long_ &&
-                camera_down_for_ < lock_press) {
-                // A tap; the second soon after it: zoom mode, on or off.
-                if (since_camera_tap_ < double_tap) {
-                    camera_mode_ =
-                        camera_mode_ == CameraMode::zoom ? CameraMode::pan : CameraMode::zoom;
-                    message_ = camera_mode_ == CameraMode::zoom
-                                   ? "camera: zoom (push up, in; down, out; double tap: pan)"
-                                   : "camera: pan";
-                    message_bad_ = false;
-                    since_camera_tap_ = 1e9;
-                } else {
-                    since_camera_tap_ = 0.0;
-                }
-            }
-            if (local.action != PointerAction::move) {
-                camera_finger_.reset();
-            }
-        }
-        return;
-    }
     if (&part == pad_) {
         if (local.action == PointerAction::down && !pad_finger_) {
             pad_finger_ = local.pointer_id;
@@ -1281,23 +1263,6 @@ void EditorView::watch_pad(const sq::gui::Widget& part, const sq::gui::PointerEv
 }
 
 void EditorView::act_pads(double seconds) {
-    since_camera_tap_ += seconds;
-    // A press held still on the camera pad: locked, or unlocked.
-    if (camera_finger_ && !camera_moved_ && !camera_long_) {
-        camera_down_for_ += seconds;
-        if (camera_down_for_ >= lock_press) {
-            camera_long_ = true;
-            if (camera_mode_ == CameraMode::locked) {
-                camera_mode_ = CameraMode::pan;
-                message_ = "camera: unlocked";
-            } else {
-                camera_mode_ = CameraMode::locked;
-                locked_at_ = view_->camera();
-                message_ = "camera: locked (long press: unlock)";
-            }
-            message_bad_ = false;
-        }
-    }
     // A finger at the pointer pad's edge: the pointer keeps going that way,
     // at one steady speed, as if the pad went on.
     if (pad_finger_ && pad_->touched() && !preview_) {
@@ -1323,6 +1288,19 @@ void EditorView::act_pads(double seconds) {
             moved(this, px * step, py * step);
         }
     }
+}
+
+void EditorView::set_camera_mode(CameraMode mode) {
+    camera_mode_ = mode;  // first: the toggles' own callbacks then find it so
+    if (mode == CameraMode::locked) {
+        locked_at_ = view_->camera();
+    }
+    lock_button_->set_checked(mode == CameraMode::locked);
+    zoom_button_->set_checked(mode == CameraMode::zoom);
+    message_ = mode == CameraMode::locked ? "camera: locked (Lock again: unlock)"
+               : mode == CameraMode::zoom ? "camera: zoom (push up, in; down, out)"
+                                          : "camera: pan";
+    message_bad_ = false;
 }
 
 void EditorView::keep_camera() noexcept {
@@ -1399,18 +1377,6 @@ void EditorView::paint_overlay(sq::gui::Painter& painter, float stage_x, float s
     if (sizes_) {
         return;  // the three sizes: nothing of editing over them
     }
-    // The camera pad's mode in its colour (its name says it too): red
-    // locked, lighter zooming.
-    const float cx = stage_x + canvas_->x();
-    const float cy = stage_y + canvas_->y();
-    const sq::gui::Rectangle cam{cx + camera_->x(), cy + camera_->y(), camera_->width(),
-                                 camera_->height()};
-    if (camera_mode_ == CameraMode::locked) {
-        painter.fill_rectangle(cam, {.red = 0.9F, .green = 0.1F, .blue = 0.1F, .alpha = 0.45F});
-    } else if (camera_mode_ == CameraMode::zoom) {
-        painter.fill_rectangle(cam, {.red = 1.0F, .green = 1.0F, .blue = 1.0F, .alpha = 0.22F});
-    }
-
     if (dragged_ || grabbed_) {
         // Where it would go: the space it would take, or a bar on the side of
         // the widget it would go beside.
@@ -2564,6 +2530,8 @@ void EditorView::set_sizes(bool on) {
     camera_->set_visible(!on);
     pad_->set_visible(!on);
     camera_name_->set_visible(!on);
+    lock_button_->set_visible(!on);
+    zoom_button_->set_visible(!on);
     pointer_name_->set_visible(!on);
     problems_->set_visible(!on);
     for (std::size_t k = 0; k < size_views_.size(); ++k) {
@@ -2771,9 +2739,10 @@ sq::gui::Widget* EditorView::part_at(float x, float y) const noexcept {
     if (sizes_) {
         return nullptr;  // looked at, not edited: Sizes again to edit
     }
-    // The pads first: they lie over the canvas's corners.
+    // The camera's toggles and the pads first: they lie over the canvas.
     for (sq::gui::Widget* part :
-         {static_cast<sq::gui::Widget*>(camera_), static_cast<sq::gui::Widget*>(pad_),
+         {static_cast<sq::gui::Widget*>(lock_button_), static_cast<sq::gui::Widget*>(zoom_button_),
+          static_cast<sq::gui::Widget*>(camera_), static_cast<sq::gui::Widget*>(pad_),
           static_cast<sq::gui::Widget*>(view_)}) {
         if (inside({part->x(), part->y(), part->width(), part->height()}, x, y)) {
             return part;
