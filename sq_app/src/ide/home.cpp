@@ -189,13 +189,7 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     drawers_.set(screen_items(stage_),
                  {{"Terminal here",
                    [this] {
-                       // The shell goes to the workspace, then the terminal shows.
-                       if (!path_.empty()) {
-                           const std::string cd = "cd " + shell_quoted(path_) + "\r";
-                           static_cast<void>(stage_.telegraph().do_(sqterm::addresses::input,
-                                                                    std::string_view(cd)));
-                       }
-                       go_terminal(stage_);
+                       go_terminal(stage_, InWorkspace::root);  // the shell to its root, every time
                    }},
                   {"Refresh", [this] {
                        if (!path_.empty()) {
@@ -283,6 +277,7 @@ void HomeView::read_home_json(std::string_view json) {
         return;
     }
     path_ = text_of(home.find("path"));
+    set_workspace_path(path_);  // the terminal goes there (go_terminal)
     // A terminal opened now starts here, in the workspace (term.start_in).
     static_cast<void>(
         stage_.telegraph().do_(sqterm::addresses::start_in, std::string_view(path_)));

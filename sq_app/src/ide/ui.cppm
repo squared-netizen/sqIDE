@@ -51,10 +51,20 @@ inline constexpr sq::graphics::Color shade{
 /// Whether a workspace is open (Home is under the tool shown, or shown). UI thread.
 [[nodiscard]] bool workspace_open() noexcept;
 void set_workspace_open(bool open) noexcept;
+/// The open workspace's folder (Home's, once it has read it); empty before.
+[[nodiscard]] const std::string& workspace_path() noexcept;
+void set_workspace_path(std::string path);
 
 void go_workspaces(sq::Stage& stage);  ///< back to the root
 void go_home(sq::Stage& stage);        ///< the open workspace's Home
-void go_terminal(sq::Stage& stage);    ///< the terminal, over Home (or the root)
+/// Where the terminal's shell goes as it is shown, a workspace being open.
+enum class InWorkspace : std::uint8_t {
+    as_left,     ///< where it is (a session just opened, Code's, is shown)
+    first_time,  ///< to the workspace's root the first time, then as left
+    root,        ///< to the workspace's root, every time (Home's Terminal here)
+};
+/// The terminal, over Home (or the root).
+void go_terminal(sq::Stage& stage, InWorkspace in = InWorkspace::as_left);
 
 /// The left drawer's screens, for sqterm's drawer too (set_drawer).
 [[nodiscard]] std::vector<sqterm::DrawerButton> screens();
