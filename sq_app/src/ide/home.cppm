@@ -14,7 +14,8 @@
 //   the model up; its output fills the area below as it comes, and stays
 //   at its end unless it is dragged back (back at its end, it follows
 //   again). A tap on a compiler's problem opens its file there, in Code.
-//   The right drawer: Stop (the one running), Terminal here, Refresh.
+//   While one runs, Stop under its output, in a thumb's reach (gone when
+//   it ends). The right drawer: Terminal here, Refresh.
 
 module;
 
@@ -147,6 +148,7 @@ private:
     sq::gui::Label* state_label_ = nullptr;
     sq::gui::Label* command_label_ = nullptr;
     OutputArea* output_area_ = nullptr;
+    sq::gui::Button* stop_ = nullptr;  ///< under the output, while one runs
 
     std::uint64_t home_sequence_ = 0;
     bool have_home_ = false;

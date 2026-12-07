@@ -178,12 +178,16 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     output_area_ = output.get();
     body->add(std::move(output)).fill().grow().pad(sq::gui::Insets{.top = 8.0F});
     body_ = &static_cast<sq::gui::Table&>(add_actor(std::move(body)));
+    // Stop: under the output while one runs, its room taken only then.
+    auto stop = std::make_unique<sq::gui::Button>(
+        "Stop", [this] { static_cast<void>(stage_.telegraph().do_(addresses::stop)); });
+    stop->set_visible(false);
+    stop_ = &static_cast<sq::gui::Button&>(add_actor(std::move(stop)));
     show_actions();
     show_state();
 
     drawers_.set(screen_items(stage_),
-                 {{"Stop", [this] { static_cast<void>(stage_.telegraph().do_(addresses::stop)); }},
-                  {"Terminal here",
+                 {{"Terminal here",
                    [this] {
                        // The shell goes to the workspace, then the terminal shows.
                        if (!path_.empty()) {
@@ -203,7 +207,17 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
 }
 
 void HomeView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
-    body_->set_bounds(0.0F, 0.0F, width(), height());
+    float below = 0.0F;  // Stop's row, while one runs
+    if (stop_->visible()) {
+        const sq::gui::Size size = stop_->preferred_size(painter, skin);
+        const float w = std::min(width() - 2.0F * margin, std::max(size.width, width() / 3.0F));
+        below = size.height + margin;
+        stop_->set_bounds((width() - w) * 0.5F, height() - size.height - margin * 0.5F, w,
+                          size.height);
+        stop_->invalidate_layout();
+        stop_->validate_layout(painter, skin);
+    }
+    body_->set_bounds(0.0F, 0.0F, width(), height() - below);
     body_->invalidate_layout();
     body_->validate_layout(painter, skin);
     // The buttons' lines are known once their width is: again, if they wrapped.
@@ -336,6 +350,7 @@ void HomeView::show_state() {
     subtitle_label_->set_text(subtitle_);
     message_label_->set_text(message_);
     const bool running = run_state_ == "running";
+    stop_->set_visible(running);
     for (const Action& a : buttons_) {
         if (a.button != nullptr) {
             a.button->set_enabled(!(running && a.runs()));
