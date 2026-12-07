@@ -19,8 +19,11 @@
 //   selected widget is; then two pads, the camera's joystick on the left,
 //   the pointer's track pad on the right (a tap selects what the pointer
 //   is on, a double tap the widget holding it).
-//   The right drawer: the next and the previous file, Fit, Portrait or
-//   Landscape, Read again.
+//   The right drawer, quiet tabs along its foot: File (the next and the
+//   previous file, Fit, Portrait or Landscape, Read again), Tree (every
+//   node, a button each, indented by depth) and Model (names.json's
+//   addresses, a card for the one tapped); pinned beside the work on a
+//   tablet.
 
 module;
 
@@ -178,8 +181,8 @@ private:
     /// The preview and the two pads, its children; it takes every finger in
     /// it and hands each to the part it went down on (both pads at once).
     class Canvas;
-    /// Over the whole editor: what is dragged and where it would go, the
-    /// camera pad's mode, the tree and the model sheets (touched while open).
+    /// Over the whole editor, never touched: what is dragged and where it
+    /// would go, the camera pad's mode.
     class Overlay;
 
     /// The widgets: the Table (made again when the orientation turns, or
@@ -194,7 +197,6 @@ private:
     [[nodiscard]] bool canvas_keeps_fingers(float x, float y) const;
     bool canvas_pinch(const sq::gui::PinchEvent& event);
     void paint_overlay(sq::gui::Painter& painter, float stage_x, float stage_y) const;
-    bool overlay_pointer(const sq::gui::PointerEvent& event);
     /// A palette entry's finger, handed on by the strip toward the canvas.
     static void palette_dragged(void* context, sq::gui::Widget& pressed, float stage_x,
                                 float stage_y, Scroller::DragPhase phase) noexcept;
@@ -237,10 +239,23 @@ private:
     static void sheet_pick_icon(void* context, std::size_t field);
     static void sheet_closed(void* context) noexcept;
     static void picker_closed(void* context) noexcept;
-    /// The tree: every node of the file, a row each, indented by depth.
-    [[nodiscard]] sq::gui::Rectangle tree_rows() const noexcept;
-    bool tree_pointer(const sq::gui::PointerEvent& event);
-    void paint_tree_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const;
+    /// The right drawer's tabs: File (the next file, Fit, ...), Tree, Model.
+    enum class Tab : std::uint8_t { file, tree, model };
+    [[nodiscard]] std::unique_ptr<sq::gui::Widget> make_tabs();
+    /// The right drawer, opened at `tab`.
+    void open_tab(Tab tab);
+    /// The Tree's rows made again: every node of the file, a button each,
+    /// indented by depth. In act, never from a button's own tap.
+    void show_tree();
+    /// The Model's rows and its card made again (in act, as the Tree's).
+    void show_model();
+    static void drawer_changed(void* context, sq::gui::Drawer& drawer, bool open) noexcept;
+    void close_drawer() noexcept;
+    sq::gui::TabbedPane* tabs_ = nullptr;
+    Scroller* tree_list_ = nullptr;
+    sq::gui::MarginContainer* model_page_ = nullptr;
+    bool tree_dirty_ = true;
+    bool model_dirty_ = true;
 
     /// Open file `i` (wrapping round): compiled, and shown at the next layout.
     void open(std::size_t i);
@@ -360,12 +375,8 @@ private:
     std::uint64_t edited_sequence_ = 0;
     bool have_edited_ = false;
 
-    /// The model pane: every address names.json has, its type and verbs,
+    /// The Model tab: every address names.json has, its type and verbs,
     /// how many widgets here bind it; a card for the one tapped.
-    [[nodiscard]] sq::gui::Rectangle model_rows() const noexcept;
-    [[nodiscard]] sq::gui::Rectangle model_button(std::size_t i) const noexcept;  ///< the card's
-    bool model_pointer(const sq::gui::PointerEvent& event);
-    void paint_model_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const;
     /// The nodes of this file that bind or tap `address`.
     [[nodiscard]] std::vector<std::size_t> users_of(std::string_view address) const;
     /// The C++ under sq_app/src that names `address` ("settings.sound"),
@@ -385,21 +396,9 @@ private:
     /// Code (the workspace's nvim), at a file's line: through its socket
     /// when it runs, else started there.
     void open_code(std::string_view file, std::int64_t line);
-    bool model_open_ = false;
-    float model_scroll_ = 0.0F;
-    float model_press_y_ = 0.0F;
-    float model_last_y_ = 0.0F;
-    bool model_dragged_ = false;
-    std::optional<std::int64_t> model_finger_;
     std::optional<std::size_t> model_card_;  ///< the address shown in the card
     std::size_t model_next_ = 0;             ///< which of its widgets Widget selects next
 
-    bool tree_open_ = false;
-    float tree_scroll_ = 0.0F;  ///< how far down the tree is scrolled
-    float tree_press_y_ = 0.0F;
-    float tree_last_y_ = 0.0F;
-    bool tree_dragged_ = false;
-    std::optional<std::int64_t> tree_finger_;
     /// The icon picker, a popup over the sheet while an `icon` is chosen.
     sq::gui::Widget* picker_ = nullptr;
     std::size_t picker_field_ = 0;  ///< the sheet's field it chooses for

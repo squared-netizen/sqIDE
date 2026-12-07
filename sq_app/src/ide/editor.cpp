@@ -714,20 +714,11 @@ private:
 
 class EditorView::Overlay final : public sq::gui::Widget {
 public:
-    explicit Overlay(EditorView& owner) noexcept : owner_(owner) {}
+    explicit Overlay(EditorView& owner) noexcept : owner_(owner) { set_touchable(false); }
 
-    /// Touched only while the tree or the model sheet is open.
-    [[nodiscard]] sq::gui::Actor* hit(float local_x, float local_y,
-                                      bool /*require_touchable*/) noexcept override {
-        return (owner_.tree_open_ || owner_.model_open_) && contains(local_x, local_y) ? this
-                                                                                       : nullptr;
-    }
     void paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, float stage_x,
                float stage_y) const override {
         owner_.paint_overlay(painter, stage_x, stage_y);
-    }
-    bool pointer_event(const sq::gui::PointerEvent& event) override {
-        return owner_.overlay_pointer(event);
     }
 
 private:
@@ -998,23 +989,12 @@ EditorView::EditorView(sq::Stage& stage)
     camera_->set_dead_zone(camera_dead_zone);
     pad_->set_on_move(&EditorView::moved, this);
     pad_->set_on_tap(&EditorView::tapped, this);
-    drawers_.set(screen_items(stage_),
-                 {{"Next file", [this] { open(file_ + 1); }},
-                  {"Previous file", [this] { open(file_ + book_.size() - 1); }},
-                  {"Fit", [this] { view_->fit(); }},
-                  {"Portrait / landscape",
-                   [this] {
-                       landscape_ = !landscape_;
-                       view_->set_design_size(landscape_ ? landscape : portrait);
-                       view_->fit();
-                       invalidate_layout();
-                   }},
-                  {"Read again", [this] { read_again(); }},
-                  {"Tree", [this] {
-                       tree_open_ = layout_.has_value();
-                       tree_scroll_ = 0.0F;
-                   }}});
+    drawers_.set(screen_items(stage_), make_tabs());
     drawers_.attach(*this);  // over this screen, behind their tags
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->set_on_change(&EditorView::drawer_changed, this);
+        right->set_pin_from(sq::gui::WidthClass::expanded);  // beside the work on a tablet
+    }
     read_again();
 }
 
@@ -1032,6 +1012,8 @@ void EditorView::open(std::size_t i) {
     layout_ = book_.compile(file_);
     path_.clear();
     show_pending_ = true;
+    tree_dirty_ = true;
+    model_dirty_ = true;
     invalidate_layout();
 }
 
@@ -1093,7 +1075,14 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
         build_body(wide());
     }
     show_texts();
-    holder_->set_bounds(0.0F, 0.0F, width(), height());
+    // The drawers first: pinned (a tablet), the right one takes its room
+    // beside the work, which is laid out in the rest.
+    drawers_.place(width(), height(), painter, skin);
+    float room = width();
+    if (const sq::gui::Drawer* right = drawers_.right(); right != nullptr && right->pinned()) {
+        room = std::max(0.0F, right->panel_bounds().x);
+    }
+    holder_->set_bounds(0.0F, 0.0F, room, height());
     holder_->invalidate_layout();
     holder_->validate_layout(painter, skin);
     // The canvas over its slot.
@@ -1103,7 +1092,6 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     canvas_->invalidate_layout();
     canvas_->validate_layout(painter, skin);
     overlay_->set_bounds(0.0F, 0.0F, width(), height());
-    drawers_.place(width(), height(), painter, skin);
     sq::gui::Widget::layout(painter, skin);
 }
 
@@ -1140,6 +1128,15 @@ void EditorView::act(double delta_seconds) {
     act_pads(delta_seconds);
     keep_camera();
     show_texts();
+    // The drawer's pages made again here, never from inside a button's tap.
+    if (tree_dirty_) {
+        tree_dirty_ = false;
+        show_tree();
+    }
+    if (model_dirty_) {
+        model_dirty_ = false;
+        show_model();
+    }
 }
 
 void EditorView::watch_pad(const sq::gui::Widget& part, const sq::gui::PointerEvent& local) {
@@ -1373,8 +1370,6 @@ void EditorView::paint_overlay(sq::gui::Painter& painter, float stage_x, float s
         painter.draw_text(label, stage_x + at.x + ((at.width - size.width) * 0.5F),
                           stage_y + at.y + ((at.height - size.height) * 0.5F), colour::text);
     }
-    paint_tree_sheet(painter, stage_x, stage_y);
-    paint_model_sheet(painter, stage_x, stage_y);
 }
 
 // ---- editing
@@ -1950,124 +1945,231 @@ void EditorView::icon_chosen(void* context, std::string_view name) noexcept {
     }
 }
 
-// ---- the tree
-// -------------------------------------------------------------------------------------
+// ---- the right drawer: File, Tree, Model ------------------------------------------------------
 
 namespace {
 
-constexpr float tree_row = 36.0F;
+std::unique_ptr<sq::gui::Label> quiet(std::string text) {
+    auto label = std::make_unique<sq::gui::Label>(std::move(text));
+    label->set_muted(true);
+    return label;
+}
 
 }  // namespace
 
-sq::gui::Rectangle EditorView::tree_rows() const noexcept {
-    return {margin, top_bar, width() - (margin * 2.0F), height() - top_bar - margin};
+std::unique_ptr<sq::gui::Widget> EditorView::make_tabs() {
+    auto tabs = std::make_unique<sq::gui::TabbedPane>();
+    tabs_ = tabs.get();
+    // File: the next and the previous file, the preview's fit and shape, the files read again.
+    auto file = std::make_unique<sq::gui::Table>();
+    const auto item = [&](std::string label, std::function<void()> tap) {
+        file->add(std::make_unique<sq::gui::Button>(std::move(label),
+                                                    [this, tap = std::move(tap)] {
+                                                        close_drawer();
+                                                        tap();
+                                                    }))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+        file->row();
+    };
+    item("Next file", [this] { open(file_ + 1); });
+    item("Previous file", [this] { open(file_ + book_.size() - 1); });
+    item("Fit", [this] { view_->fit(); });
+    item("Portrait / landscape", [this] {
+        landscape_ = !landscape_;
+        view_->set_design_size(landscape_ ? landscape : portrait);
+        view_->fit();
+        invalidate_layout();
+    });
+    item("Read again", [this] { read_again(); });
+    file->add(std::make_unique<sq::gui::Space>()).grow_y();
+    static_cast<void>(tabs->add_tab("File", std::move(file)));
+    auto tree = std::make_unique<Scroller>(Scroller::Axis::y);
+    tree_list_ = tree.get();
+    static_cast<void>(tabs->add_tab("Tree", std::move(tree)));
+    auto model = std::make_unique<sq::gui::MarginContainer>();
+    model_page_ = model.get();
+    static_cast<void>(tabs->add_tab("Model", std::move(model)));
+    return tabs;
 }
 
-void EditorView::paint_tree_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const {
-    if (!tree_open_ || !layout_) {
+void EditorView::open_tab(Tab tab) {
+    if (tabs_ != nullptr) {
+        tabs_->select(static_cast<std::size_t>(tab));
+    }
+    tree_dirty_ = true;
+    model_dirty_ = true;
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->open();
+    }
+}
+
+void EditorView::close_drawer() noexcept {
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->close();
+    }
+}
+
+void EditorView::drawer_changed(void* context, sq::gui::Drawer& /*drawer*/, bool open) noexcept {
+    auto& self = *static_cast<EditorView*>(context);
+    if (open) {
+        self.tree_dirty_ = true;  // what is selected now, marked
+        self.model_dirty_ = true;
+    }
+}
+
+void EditorView::show_tree() {
+    if (tree_list_ == nullptr) {
         return;
     }
-    const sq::gui::Rectangle area = tree_rows();
-    painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::shade);
-    painter.fill_rectangle({stage_x + area.x, stage_y + area.y, area.width, area.height},
-                           colour::background);
-    painter.push_clip({stage_x + area.x, stage_y + area.y, area.width, area.height});
-    const Layout::Nodes nodes = layout_->nodes();
-    for (std::size_t i = 0; i < nodes.size(); ++i) {
-        const float y = area.y + (static_cast<float>(i) * tree_row) - tree_scroll_;
-        if (y + tree_row < area.y || y > area.y + area.height) {
-            continue;
+    auto rows = std::make_unique<sq::gui::Table>();
+    if (!layout_) {
+        rows->add(quiet("The file did not read: nothing to list")).fill_x().grow_x().pad(8.0F);
+        rows->row();
+    } else {
+        // Every node, a button each, indented by depth; a list's row's nodes
+        // (no widget of their own) say so.
+        const Layout::Nodes nodes = layout_->nodes();
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            std::size_t depth = 0;
+            for (auto up = parent_of(*layout_, i); up; up = parent_of(*layout_, *up)) {
+                ++depth;
+            }
+            std::string row = view_->selected() == i ? "> " : "";
+            row += sq::gui::node_type_name(nodes[i].type);
+            if (const std::string_view text = layout_->text(nodes[i].text); !text.empty()) {
+                row += "  \"" + std::string(text) + "\"";
+            }
+            if (const std::string_view bind = layout_->text(nodes[i].bind_text); !bind.empty()) {
+                row += "  " + std::string(bind);
+            }
+            if (view_->widget_of(i) == nullptr) {
+                row += "  (a list's row)";
+            }
+            rows->add(std::make_unique<sq::gui::Button>(row,
+                                                        [this, i] {
+                                                            view_->select(i);
+                                                            selected(this, i);
+                                                            close_drawer();
+                                                        }))
+                .align(sq::gui::Alignment::start)
+                .pad(sq::gui::Insets{.left = 4.0F + (static_cast<float>(depth) * 16.0F),
+                                     .top = 2.0F,
+                                     .right = 4.0F,
+                                     .bottom = 2.0F});
+            rows->row();
         }
-        std::size_t depth = 0;
-        for (auto up = parent_of(*layout_, i); up; up = parent_of(*layout_, *up)) {
-            ++depth;
-        }
-        if (view_->selected() == i) {
-            painter.fill_rectangle({stage_x + area.x, stage_y + y, area.width, tree_row},
-                                   colour::pressed);
-        }
-        std::string row(sq::gui::node_type_name(nodes[i].type));
-        if (const std::string_view text = layout_->text(nodes[i].text); !text.empty()) {
-            row += "  \"" + std::string(text) + "\"";
-        }
-        if (const std::string_view bind = layout_->text(nodes[i].bind_text); !bind.empty()) {
-            row += "  " + std::string(bind);
-        }
-        const float indent = 8.0F + (static_cast<float>(depth) * 20.0F);
-        painter.draw_text(fit(painter, row, area.width - indent - 8.0F), stage_x + area.x + indent,
-                          stage_y + y + ((tree_row - line) * 0.5F),
-                          view_->widget_of(i) != nullptr ? colour::text : colour::dim);
     }
-    painter.pop_clip();
+    rows->add(std::make_unique<sq::gui::Space>()).grow_y();
+    static_cast<void>(tree_list_->set_content(std::move(rows)));
 }
 
-bool EditorView::tree_pointer(const sq::gui::PointerEvent& event) {
-    using sq::gui::PointerAction;
-    const sq::gui::Rectangle area = tree_rows();
-    switch (event.action) {
-        case PointerAction::down:
-            if (!inside(area, event.x, event.y)) {
-                tree_open_ = false;  // a tap beside it puts it away
-                return true;
-            }
-            tree_finger_ = event.pointer_id;
-            tree_press_y_ = tree_last_y_ = event.y;
-            tree_dragged_ = false;
-            return true;
-        case PointerAction::move:
-            if (tree_finger_ != event.pointer_id) {
-                return true;
-            }
-            if (std::abs(event.y - tree_press_y_) > 10.0F) {
-                tree_dragged_ = true;
-            }
-            if (tree_dragged_) {
-                const float most = std::max(
-                    0.0F, (static_cast<float>(layout_ ? layout_->nodes().size() : 0) * tree_row) -
-                              area.height);
-                tree_scroll_ = std::clamp(tree_scroll_ - (event.y - tree_last_y_), 0.0F, most);
-            }
-            tree_last_y_ = event.y;
-            return true;
-        case PointerAction::up:
-            if (tree_finger_ == event.pointer_id && !tree_dragged_ && layout_) {
-                const float at = event.y - area.y + tree_scroll_;
-                const auto i = static_cast<std::size_t>(std::max(0.0F, at) / tree_row);
-                if (i < layout_->nodes().size()) {
-                    view_->select(i);
-                    selected(this, i);
-                    tree_open_ = false;
-                }
-            }
-            tree_finger_.reset();
-            return true;
-        case PointerAction::cancel:
-            tree_finger_.reset();
-            return true;
+void EditorView::show_model() {
+    if (model_page_ == nullptr) {
+        return;
     }
-    return true;
-}
-
-// ---- the model's addresses --------------------------------------------------------------------
-
-namespace {
-
-constexpr float model_row = 52.0F;
-
-}  // namespace
-
-sq::gui::Rectangle EditorView::model_rows() const noexcept {
-    // Over the canvas; the card, when one is shown, along its bottom.
-    const sq::gui::Rectangle preview = view_rect();
-    return {preview.x + margin, top_bar, std::max(0.0F, preview.width - (margin * 2.0F)),
-            std::max(0.0F, preview.y + preview.height - top_bar)};
-}
-
-sq::gui::Rectangle EditorView::model_button(std::size_t i) const noexcept {
-    const sq::gui::Rectangle area = model_rows();
-    const float w = (area.width - (margin * 2.0F) - (gap * 3.0F)) / 4.0F;
-    return {area.x + margin + (static_cast<float>(i) * (w + gap)),
-            area.y + area.height - margin - button_height, w, button_height};
+    const auto& names = book_.schema().names;
+    // What the selected widget uses: marked.
+    std::string_view bound;
+    std::string_view tapped;
+    if (layout_ && view_->selected() != sq::gui::LayoutView::none) {
+        const LayoutNode& n = layout_->nodes()[view_->selected()];
+        bound = layout_->text(n.bind_text);
+        tapped = tap_address(layout_->text(n.tap));
+    }
+    auto rows = std::make_unique<sq::gui::Table>();
+    if (names.empty()) {
+        rows->add(quiet("names.json has no addresses")).fill_x().grow_x().pad(8.0F);
+        rows->row();
+    }
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        const sq::gui::NameEntry& e = names[i];
+        const std::size_t users = users_of(e.name).size();
+        std::string head = e.name == bound || e.name == tapped ? "> " : "";
+        head += e.name;
+        if (users > 0) {
+            head += "  (" + std::to_string(users) + " here)";
+        }
+        rows->add(std::make_unique<sq::gui::Button>(head,
+                                                    [this, i] {
+                                                        model_card_ = i;
+                                                        model_next_ = 0;
+                                                        model_dirty_ = true;
+                                                    }))
+            .align(sq::gui::Alignment::start)
+            .pad(sq::gui::Insets{.left = 4.0F, .top = 6.0F, .right = 4.0F});
+        rows->row();
+        rows->add(quiet(address_line(e)))
+            .fill_x()
+            .grow_x()
+            .pad(sq::gui::Insets{.left = 12.0F, .right = 4.0F});
+        rows->row();
+    }
+    rows->add(std::make_unique<sq::gui::Space>()).grow_y();
+    auto list = std::make_unique<Scroller>(Scroller::Axis::y);
+    static_cast<void>(list->set_content(std::move(rows)));
+    auto page = std::make_unique<sq::gui::Table>();
+    page->add(std::move(list)).fill().grow();
+    page->row();
+    if (model_card_ && *model_card_ < names.size()) {
+        // The card, at the bottom: the address, what it is, where; Widget,
+        // Code, Types, Close.
+        const sq::gui::NameEntry& e = names[*model_card_];
+        const std::size_t users = users_of(e.name).size();
+        auto card = std::make_unique<sq::gui::Table>();
+        const auto line_of = [&](std::unique_ptr<sq::gui::Widget> w) {
+            card->add(std::move(w)).fill_x().grow_x().pad(sq::gui::Insets{.left = 8.0F, .right = 8.0F});
+            card->row();
+        };
+        line_of(std::make_unique<sq::gui::Label>(e.name));
+        line_of(quiet(address_line(e)));
+        line_of(quiet((users == 0 ? std::string("no widget here binds it")
+                                  : std::to_string(users) + " widget" + (users == 1 ? "" : "s") +
+                                        " here") +
+                      (e.note.empty() ? "" : "  |  " + e.note)));
+        if (types_for_ == e.name) {
+            for (const std::string& t : types_) {
+                line_of(std::make_unique<sq::gui::Label>(t));
+            }
+        }
+        auto buttons = std::make_unique<sq::gui::Flow>();
+        buttons->set_spacing(gap);
+        const std::string name = e.name;
+        auto widget = std::make_unique<sq::gui::Button>("Widget", [this, name] {
+            // The next of this file's widgets using it, selected.
+            const std::vector<std::size_t> found = users_of(name);
+            if (!found.empty()) {
+                const std::size_t node = found[model_next_++ % found.size()];
+                view_->select(node);
+                selected(this, node);
+                close_drawer();
+            }
+        });
+        widget->set_enabled(users > 0);
+        static_cast<void>(buttons->add(std::move(widget)));
+        static_cast<void>(buttons->add(std::make_unique<sq::gui::Button>("Code", [this, name] {
+            if (!open_address_code(name)) {
+                message_ = "no C++ under sq_app/src names " + name;
+                message_bad_ = true;
+            }
+            close_drawer();
+        })));
+        const std::size_t card_index = *model_card_;
+        static_cast<void>(buttons->add(std::make_unique<sq::gui::Button>("Types", [this, card_index] {
+            if (card_index < book_.schema().names.size()) {
+                ask_types(book_.schema().names[card_index]);
+                model_dirty_ = true;
+            }
+        })));
+        static_cast<void>(buttons->add(std::make_unique<sq::gui::Button>("Close", [this] {
+            model_card_.reset();
+            model_dirty_ = true;
+        })));
+        card->add(std::move(buttons)).fill_x().grow_x().pad(8.0F);
+        page->add(std::move(card)).fill_x().grow_x();
+    }
+    static_cast<void>(model_page_->set_content(std::move(page)));
 }
 
 std::vector<std::size_t> EditorView::users_of(std::string_view address) const {
@@ -2167,6 +2269,7 @@ void EditorView::ask_types(const sq::gui::NameEntry& entry) {
 }
 
 void EditorView::described(std::string_view json) {
+    model_dirty_ = true;  // the card says what clangd did
     const auto parsed = sq::data::parse_json(json);
     if (!parsed || text_of(parsed.value.find("address")) != types_for_) {
         return;
@@ -2225,174 +2328,6 @@ void EditorView::described(std::string_view json) {
     if (types_.empty()) {
         types_.push_back("clangd said nothing of it");
     }
-}
-
-void EditorView::paint_model_sheet(sq::gui::Painter& painter, float stage_x, float stage_y) const {
-    if (!model_open_) {
-        return;
-    }
-    const sq::gui::Rectangle area = model_rows();
-    painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::shade);
-    painter.fill_rectangle({stage_x + area.x, stage_y + area.y, area.width, area.height},
-                           colour::background);
-    const auto& names = book_.schema().names;
-    // What the selected widget uses: marked.
-    std::string_view bound;
-    std::string_view tapped;
-    if (layout_ && view_->selected() != sq::gui::LayoutView::none) {
-        const LayoutNode& n = layout_->nodes()[view_->selected()];
-        bound = layout_->text(n.bind_text);
-        tapped = tap_address(layout_->text(n.tap));
-    }
-    const bool types_shown = model_card_ && model_card_ < names.size() &&
-                             types_for_ == names[*model_card_].name && !types_.empty();
-    const float card_h =
-        model_card_ ? (line * (3.0F + (types_shown ? static_cast<float>(types_.size()) : 0.0F))) +
-                          button_height + (margin * 2.0F)
-                    : 0.0F;
-    const sq::gui::Rectangle list{area.x, area.y, area.width, area.height - card_h};
-    painter.push_clip({stage_x + list.x, stage_y + list.y, list.width, list.height});
-    for (std::size_t i = 0; i < names.size(); ++i) {
-        const float y = list.y + (static_cast<float>(i) * model_row) - model_scroll_;
-        if (y + model_row < list.y || y > list.y + list.height) {
-            continue;
-        }
-        const sq::gui::NameEntry& e = names[i];
-        const bool mine = e.name == bound || e.name == tapped;
-        if (mine || model_card_ == i) {
-            painter.fill_rectangle({stage_x + list.x, stage_y + y, list.width, model_row},
-                                   colour::pressed);
-        }
-        const std::size_t users = users_of(e.name).size();
-        const std::string count = users == 0 ? "" : std::to_string(users) + " here";
-        const float count_w = painter.measure_text(count).width;
-        painter.draw_text(fit(painter, e.name, list.width - count_w - 24.0F),
-                          stage_x + list.x + 8.0F, stage_y + y + 2.0F,
-                          mine ? colour::cyan : colour::text);
-        painter.draw_text(count, stage_x + list.x + list.width - count_w - 8.0F,
-                          stage_y + y + 2.0F, colour::cyan);
-        painter.draw_text(fit(painter, address_line(e), list.width - 16.0F),
-                          stage_x + list.x + 8.0F, stage_y + y + 2.0F + line - 4.0F, colour::dim);
-    }
-    painter.pop_clip();
-    if (model_card_ && *model_card_ < names.size()) {
-        // The card: the address, what it is, where; Widget, Code, Close.
-        const sq::gui::NameEntry& e = names[*model_card_];
-        const float top = area.y + area.height - card_h;
-        painter.fill_rectangle({stage_x + area.x, stage_y + top, area.width, card_h},
-                               colour::card);
-        const float x = stage_x + area.x + margin;
-        const float w = area.width - (margin * 2.0F);
-        painter.draw_text(fit(painter, e.name, w), x, stage_y + top + margin * 0.5F,
-                          colour::cyan);
-        painter.draw_text(fit(painter, address_line(e), w), x,
-                          stage_y + top + margin * 0.5F + line, colour::text);
-        const std::size_t users = users_of(e.name).size();
-        const std::string where =
-            (users == 0 ? std::string("no widget here binds it")
-                        : std::to_string(users) + " widget" + (users == 1 ? "" : "s") + " here") +
-            (e.note.empty() ? "" : "  |  " + e.note);
-        painter.draw_text(fit(painter, where, w), x, stage_y + top + margin * 0.5F + (line * 2.0F),
-                          colour::dim);
-        if (types_shown) {
-            for (std::size_t i = 0; i < types_.size(); ++i) {
-                painter.draw_text(fit(painter, types_[i], w), x,
-                                  stage_y + top + margin * 0.5F +
-                                      (line * (3.0F + static_cast<float>(i))),
-                                  colour::magenta);
-            }
-        }
-        constexpr std::array<std::string_view, 4> labels{"Widget", "Code", "Types", "Close"};
-        for (std::size_t i = 0; i < labels.size(); ++i) {
-            const sq::gui::Rectangle b = model_button(i);
-            const bool off = i == 0 && users == 0;
-            painter.fill_rectangle({stage_x + b.x, stage_y + b.y, b.width, b.height},
-                                   colour::pressed);
-            const sq::gui::Size size = painter.measure_text(labels[i]);
-            painter.draw_text(labels[i], stage_x + b.x + ((b.width - size.width) * 0.5F),
-                              stage_y + b.y + ((b.height - size.height) * 0.5F),
-                              off ? colour::dim : colour::text);
-        }
-    }
-}
-
-bool EditorView::model_pointer(const sq::gui::PointerEvent& event) {
-    using sq::gui::PointerAction;
-    const sq::gui::Rectangle area = model_rows();
-    const auto& names = book_.schema().names;
-    switch (event.action) {
-        case PointerAction::down:
-            if (!inside(area, event.x, event.y)) {
-                model_open_ = false;  // a tap beside it puts it away
-                return true;
-            }
-            model_finger_ = event.pointer_id;
-            model_press_y_ = model_last_y_ = event.y;
-            model_dragged_ = false;
-            return true;
-        case PointerAction::move:
-            if (model_finger_ != event.pointer_id) {
-                return true;
-            }
-            if (std::abs(event.y - model_press_y_) > 10.0F) {
-                model_dragged_ = true;
-            }
-            if (model_dragged_) {
-                const float most =
-                    std::max(0.0F, (static_cast<float>(names.size()) * model_row) - area.height);
-                model_scroll_ = std::clamp(model_scroll_ - (event.y - model_last_y_), 0.0F, most);
-            }
-            model_last_y_ = event.y;
-            return true;
-        case PointerAction::up: {
-            if (model_finger_ != event.pointer_id || model_dragged_) {
-                model_finger_.reset();
-                return true;
-            }
-            model_finger_.reset();
-            if (model_card_) {
-                const sq::gui::NameEntry& e = names[*model_card_];
-                if (inside(model_button(0), event.x, event.y)) {
-                    // Widget: the next of this file's widgets using it, selected.
-                    const std::vector<std::size_t> users = users_of(e.name);
-                    if (!users.empty()) {
-                        const std::size_t node = users[model_next_++ % users.size()];
-                        view_->select(node);
-                        selected(this, node);
-                        model_open_ = false;
-                    }
-                    return true;
-                }
-                if (inside(model_button(1), event.x, event.y)) {
-                    if (!open_address_code(e.name)) {
-                        message_ = "no C++ under sq_app/src names " + e.name;
-                        message_bad_ = true;
-                    }
-                    model_open_ = false;
-                    return true;
-                }
-                if (inside(model_button(2), event.x, event.y)) {
-                    ask_types(e);
-                    return true;
-                }
-                if (inside(model_button(3), event.x, event.y)) {
-                    model_card_.reset();
-                    return true;
-                }
-            }
-            const float at = event.y - area.y + model_scroll_;
-            const auto i = static_cast<std::size_t>(std::max(0.0F, at) / model_row);
-            if (i < names.size()) {
-                model_card_ = i;
-                model_next_ = 0;
-            }
-            return true;
-        }
-        case PointerAction::cancel:
-            model_finger_.reset();
-            return true;
-    }
-    return true;
 }
 
 void EditorView::insert(const Kind& kind, std::string_view after) {
@@ -2573,14 +2508,13 @@ void EditorView::use(Tool tool) {
         set_preview(false);  // any other tool: back to editing first
     }
     if (tool == Tool::model) {
-        model_open_ = book_.size() > 0;
         model_card_.reset();
-        model_scroll_ = 0.0F;
         if (book_.schema().names.empty()) {
             message_ = "names.json has no addresses: the model has nothing to show";
             message_bad_ = true;
-            model_open_ = false;
+            return;
         }
+        open_tab(Tab::model);
         return;
     }
     if (tool >= Tool::add_row) {
@@ -2814,15 +2748,6 @@ bool EditorView::pinch(const sq::gui::PinchEvent& event) {
     return drawers_.pinch(event);
 }
 
-bool EditorView::overlay_pointer(const sq::gui::PointerEvent& event) {
-    if (tree_open_) {
-        return tree_pointer(event);
-    }
-    if (model_open_) {
-        return model_pointer(event);
-    }
-    return false;
-}
 
 void EditorScreen::build(sq::gui::LayoutWriter& root) {
     root.add_custom("editor_view").grow();
