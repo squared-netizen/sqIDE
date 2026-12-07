@@ -75,8 +75,11 @@ private:
     void choose(std::size_t i);
     void create();
     void to(Step step);
-    /// The list made again for the step (what was typed kept).
-    void show();
+    /// The list made again for the step (what was typed kept): at the end
+    /// of this frame's act, never from inside one of the list's own taps
+    /// (the button tapped would go while its tap still runs).
+    void show() noexcept { show_soon_ = true; }
+    void rebuild();
     /// What the fields hold, into fields_.
     void keep_typed();
     static void committed(void* context, sq::gui::TextField& field) noexcept;
@@ -100,6 +103,7 @@ private:
     bool message_is_error_ = false;
     std::vector<std::string> ran_;
     bool create_soon_ = false;  ///< Enter in the last field: made after this event
+    bool show_soon_ = false;    ///< the list to be made again (show)
     /// Enter in another field: the next one focused after this event.
     std::optional<std::size_t> focus_soon_;
 };
