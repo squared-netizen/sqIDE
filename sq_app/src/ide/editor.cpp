@@ -239,19 +239,6 @@ void add_problem(sq::gui::FileProblems& problems, std::string where, std::string
     return at + 1 + nodes[at].inside;
 }
 
-/// `text`, cut to fit `width` with an ellipsis.
-std::string fit(sq::gui::Painter& painter, std::string text, float width) {
-    if (painter.measure_text(text).width <= width) {
-        return text;
-    }
-    while (!text.empty() && painter.measure_text(text + "...").width > width) {
-        text.pop_back();
-        while (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0U) == 0x80U) {
-            text.pop_back();
-        }
-    }
-    return text + "...";
-}
 
 std::string_view alignment_name(sq::gui::Alignment a) noexcept {
     switch (a) {
@@ -713,9 +700,20 @@ public:
         const float top = std::max(0.0F, height() - side - gap);
         o.camera_->set_bounds(gap, top, side, side);
         o.pad_->set_bounds(std::max(0.0F, width() - side - gap), top, side, side);
+        // Each pad named at its top left; the problems over the preview.
+        for (const auto& [label, pad] : {std::pair{o.camera_name_, static_cast<sq::gui::Widget*>(o.camera_)},
+                                          std::pair{o.pointer_name_, static_cast<sq::gui::Widget*>(o.pad_)}}) {
+            const sq::gui::Size size = label->preferred_size(painter, skin);
+            label->set_bounds(pad->x() + 6.0F, pad->y() + 4.0F, size.width, size.height);
+        }
+        o.problems_->set_bounds(margin, margin, std::max(0.0F, width() - (2.0F * margin)),
+                                std::max(0.0F, height() - (2.0F * margin)));
         for (sq::gui::Widget* part : {static_cast<sq::gui::Widget*>(o.view_),
                                       static_cast<sq::gui::Widget*>(o.camera_),
-                                      static_cast<sq::gui::Widget*>(o.pad_)}) {
+                                      static_cast<sq::gui::Widget*>(o.pad_),
+                                      static_cast<sq::gui::Widget*>(o.camera_name_),
+                                      static_cast<sq::gui::Widget*>(o.pointer_name_),
+                                      static_cast<sq::gui::Widget*>(o.problems_)}) {
             part->invalidate_layout();
             part->validate_layout(painter, skin);
         }
@@ -903,6 +901,7 @@ void EditorView::show_texts() {
     now.emplace_back(bad ? "bad" : "");
     now.emplace_back(preview_ ? "preview" : "");
     now.emplace_back(sizes_ ? "sizes" : "");
+    now.emplace_back(std::to_string(static_cast<int>(camera_mode_)));
     if (now == shown_) {
         return;
     }
@@ -918,10 +917,35 @@ void EditorView::show_texts() {
     if (preview < tool_buttons_.size()) {
         tool_buttons_[preview]->set_text(preview_ ? "Back" : "Preview");
     }
+    // The camera pad's name says its mode.
+    camera_name_->set_text(camera_mode_ == CameraMode::locked ? "locked"
+                           : camera_mode_ == CameraMode::zoom ? "zoom"
+                                                              : "camera");
+    camera_name_->set_muted(camera_mode_ == CameraMode::pan);
     const auto sizes = static_cast<std::size_t>(Tool::sizes);
     if (sizes < tool_buttons_.size()) {
         tool_buttons_[sizes]->set_text(sizes_ ? "Back" : "Sizes");
     }
+}
+
+void EditorView::show_problems() {
+    // When the file did not read: why, in the build's words, a line each.
+    auto lines = std::make_unique<sq::gui::Table>();
+    const auto& problems = book_.problems();
+    if (!layout_ && book_.size() == 0 && problems.empty()) {
+        lines->add(std::make_unique<sq::gui::Label>("No layouts in sq_app/layouts/"))
+            .fill_x()
+            .grow_x();
+        lines->row();
+    }
+    if (!layout_) {
+        for (const sq::gui::FileProblem& p : problems) {
+            lines->add(std::make_unique<sq::gui::Label>(p.where + ": " + p.what)).fill_x().grow_x();
+            lines->row();
+        }
+    }
+    lines->add(std::make_unique<sq::gui::Space>()).grow_y();
+    static_cast<void>(problems_->set_content(std::move(lines)));
 }
 
 sq::gui::Rectangle EditorView::view_rect() const noexcept {
@@ -1001,6 +1025,18 @@ EditorView::EditorView(sq::Stage& stage)
         canvas->add_actor(std::make_unique<sq::gui::Joystick>()));
     pad_ = &static_cast<sq::gui::TrackPad&>(
         canvas->add_actor(std::make_unique<sq::gui::TrackPad>()));
+    // The pads' names, and the file's problems, over them.
+    const auto name = [&canvas](std::string text) {
+        auto label = std::make_unique<sq::gui::Label>(std::move(text));
+        label->set_muted(true);
+        label->set_touchable(false);
+        return &static_cast<sq::gui::Label&>(canvas->add_actor(std::move(label)));
+    };
+    camera_name_ = name("camera");
+    pointer_name_ = name("pointer");
+    auto problems = std::make_unique<sq::gui::MarginContainer>();
+    problems->set_touchable(false);
+    problems_ = &static_cast<sq::gui::MarginContainer&>(canvas->add_actor(std::move(problems)));
     for (std::size_t k = 0; k < size_views_.size(); ++k) {
         auto size = std::make_unique<sq::gui::LayoutView>();
         size->set_design_size(class_sizes[k]);
@@ -1099,6 +1135,7 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
             view_->clear_layout();
         }
         view_->set_pointer_shown(true);
+        show_problems();
         // After an edit: what it moved or put in, selected again.
         if (layout_ && !reselect_.empty()) {
             for (std::size_t i = 0; i < layout_->nodes().size(); ++i) {
@@ -1359,27 +1396,10 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/,
 
 void EditorView::paint_overlay(sq::gui::Painter& painter, float stage_x, float stage_y) const {
     const sq::gui::Rectangle preview = view_rect();
-    // When the file did not read: why, in the build's words, over the preview.
-    if (!layout_) {
-        const float x = stage_x + preview.x + margin;
-        const float text_width = preview.width - (margin * 2.0F);
-        float y = stage_y + preview.y + margin;
-        const auto& problems = book_.problems();
-        if (book_.size() == 0 && problems.empty()) {
-            painter.draw_text(fit(painter, "No layouts in sq_app/layouts/", text_width), x, y,
-                              colour::magenta);
-        }
-        for (const sq::gui::FileProblem& p : problems) {
-            painter.draw_text(fit(painter, p.where + ": " + p.what, text_width), x, y,
-                              colour::magenta);
-            y += line;
-        }
-    }
-
     if (sizes_) {
         return;  // the three sizes: nothing of editing over them
     }
-    // The pads, each named; the camera pad's mode in its colour: red
+    // The camera pad's mode in its colour (its name says it too): red
     // locked, lighter zooming.
     const float cx = stage_x + canvas_->x();
     const float cy = stage_y + canvas_->y();
@@ -1390,12 +1410,6 @@ void EditorView::paint_overlay(sq::gui::Painter& painter, float stage_x, float s
     } else if (camera_mode_ == CameraMode::zoom) {
         painter.fill_rectangle(cam, {.red = 1.0F, .green = 1.0F, .blue = 1.0F, .alpha = 0.22F});
     }
-    const char* camera_name = camera_mode_ == CameraMode::locked ? "locked"
-                              : camera_mode_ == CameraMode::zoom ? "zoom"
-                                                                 : "camera";
-    painter.draw_text(camera_name, cam.x + 6.0F, cam.y + 4.0F,
-                      camera_mode_ == CameraMode::pan ? colour::dim : colour::text);
-    painter.draw_text("pointer", cx + pad_->x() + 6.0F, cy + pad_->y() + 4.0F, colour::dim);
 
     if (dragged_ || grabbed_) {
         // Where it would go: the space it would take, or a bar on the side of
@@ -2549,6 +2563,9 @@ void EditorView::set_sizes(bool on) {
     view_->set_visible(!on);
     camera_->set_visible(!on);
     pad_->set_visible(!on);
+    camera_name_->set_visible(!on);
+    pointer_name_->set_visible(!on);
+    problems_->set_visible(!on);
     for (std::size_t k = 0; k < size_views_.size(); ++k) {
         size_views_[k]->set_visible(on);
         size_labels_[k]->set_visible(on);
