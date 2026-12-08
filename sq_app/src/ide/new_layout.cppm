@@ -58,4 +58,32 @@ private:
     std::vector<sq::gui::ToggleButton*> shape_buttons_;
 };
 
+/// A name typed for one thing (Rename): its title, the field (filled with
+/// what it is now), Cancel and the action's button. A popup at the top, as
+/// the New sheet.
+class NameSheet final : public sq::gui::Widget {
+public:
+    struct Hooks {
+        void* context = nullptr;
+        void (*done)(void* context, std::string name) = nullptr;
+        void (*cancel)(void* context) = nullptr;
+    };
+
+    NameSheet(std::string title, std::string now, std::string action, Hooks hooks,
+              sq::gui::Size size);
+
+    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
+                                               const sq::gui::Skin& skin) const override;
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
+    void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float x,
+               float y) const override;
+    bool pointer_event(const sq::gui::PointerEvent& /*event*/) override { return true; }
+
+private:
+    Hooks hooks_;
+    sq::gui::Size size_;
+    sq::gui::Table* body_ = nullptr;
+    sq::gui::TextField* name_ = nullptr;
+};
+
 }  // namespace sqide
