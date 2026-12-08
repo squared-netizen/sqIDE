@@ -131,6 +131,8 @@ private:
     sq::gui::Drawer* right_drawer_ = nullptr;
     sq::gui::Button* keyboard_ = nullptr;
     sq::gui::Widget* close_sheet_ = nullptr;  ///< the close-workspace popup, while open
+    sq::gui::Widget* owner_ = nullptr;        ///< the screen's widget (attach)
+    static void changed(void* context, sq::gui::Drawer& drawer, bool open) noexcept;
     std::chrono::steady_clock::time_point pinch_began_{};
     bool pinch_moved_ = false;
 };
