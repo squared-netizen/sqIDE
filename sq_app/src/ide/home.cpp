@@ -312,7 +312,10 @@ void HomeView::read_home_json(std::string_view json) {
         actions != nullptr && actions->array_if() != nullptr) {
         for (const auto& a : *actions->array_if()) {
             const std::string name = text_of(&a);
-            buttons_.push_back({.label = name, .argv = {"sqmake", name}});
+            buttons_.push_back({.label = name,
+                                .argv = {"sqmake", name},
+                                .does = name == "console" ? Action::Does::console
+                                                          : Action::Does::run});
         }
     }
     if (const sq::data::JsonValue* key = home.find("key"); key != nullptr) {
@@ -462,6 +465,23 @@ void HomeView::read_output(std::string_view json) {
             run_status_ = static_cast<int>(*u);
         }
     }
+    // A run Home started, ended: what it installed, and the Console after a
+    // console build.
+    if (run_state_ == "running" && !started_.empty()) {
+        started_running_ = true;
+    } else if (started_running_ && !started_.empty()) {
+        started_running_ = false;
+        const std::vector<std::string> was = std::exchange(started_, {});
+        const bool ok = run_state_ == "done";
+        const bool installs = std::ranges::contains(was, std::string("install")) ||
+                              std::ranges::contains(was, std::string("run"));
+        if (ok && installs) {
+            set_installed(std::ranges::contains(was, std::string("--debug")) ? "debug" : "release");
+        }
+        if (std::exchange(console_after_, false) && ok) {
+            start({"sqmake", "console"}, "console");
+        }
+    }
     // Following its end unless a finger moved it back; there again, following.
     const bool follow = !output_area_->moved() || output_area_->at_end();
     output_.set(text_of(o.find("output")));
@@ -530,20 +550,72 @@ void HomeView::run(std::size_t action) {
         std::filesystem::create_directories(folder, error);
         std::filesystem::permissions(folder, std::filesystem::perms::owner_all, error);
     }
+    if (b.does == Action::Does::console_cancel) {
+        ask_console(false);
+        return;
+    }
     if (path_.empty() || run_state_ == "running") {
         return;
     }
-    std::string argv = "[";
-    for (const std::string& a : b.argv) {
-        argv += (argv.size() > 1 ? ", " : "") + json_string(a);
+    if (b.does == Action::Does::console && installed() != "debug") {
+        ask_console(true);  // a release build, or not known: its Console would never answer
+        return;
     }
-    argv += "]";
-    const std::string request = "{\"cwd\": " + json_string(path_) + ", \"argv\": " + argv +
-                                ", \"title\": " + json_string(b.label) + "}";
+    if (b.does == Action::Does::console_rebuild) {
+        ask_console(false);
+        console_after_ = true;
+        start({"sqmake", "--debug", "run"}, "Console build");
+        return;
+    }
+    start(b.argv, b.label);
+}
+
+void HomeView::start(const std::vector<std::string>& argv, const std::string& title) {
+    std::string list = "[";
+    for (const std::string& a : argv) {
+        list += (list.size() > 1 ? ", " : "") + json_string(a);
+    }
+    list += "]";
+    const std::string request = "{\"cwd\": " + json_string(path_) + ", \"argv\": " + list +
+                                ", \"title\": " + json_string(title) + "}";
     if (output_area_ != nullptr) {
         output_area_->follow();  // to the end of what it writes
     }
+    started_ = argv;
+    started_running_ = false;
     static_cast<void>(stage_.telegraph().do_(addresses::run, std::string_view(request)));
+}
+
+void HomeView::ask_console(bool shown) {
+    std::erase_if(buttons_, [](const Action& b) {
+        return b.does == Action::Does::console_rebuild || b.does == Action::Does::console_cancel;
+    });
+    if (shown) {
+        message_ = "The installed build has no Console. Rebuild it as a console build "
+                   "(sqmake --debug run), install it and open the Console?";
+        buttons_.push_back({.label = "Rebuild as console build",
+                            .argv = {},
+                            .does = Action::Does::console_rebuild});
+        buttons_.push_back({.label = "Cancel", .argv = {}, .does = Action::Does::console_cancel});
+    } else if (message_.starts_with("The installed build has no Console")) {
+        message_.clear();
+    }
+    show_actions();
+}
+
+std::string HomeView::installed() const {
+    std::ifstream in{(std::filesystem::path(path_) / "build" / "dev" / "installed").string()};
+    std::string kind;
+    std::getline(in, kind);
+    return kind;
+}
+
+void HomeView::set_installed(std::string_view kind) const {
+    std::error_code error;
+    const std::filesystem::path dev = std::filesystem::path(path_) / "build" / "dev";
+    std::filesystem::create_directories(dev, error);
+    std::ofstream out{(dev / "installed").string(), std::ios::trunc};
+    out << kind << '\n';
 }
 
 void HomeView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,

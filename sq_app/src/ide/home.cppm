@@ -102,7 +102,16 @@ public:
 private:
     struct Action {
         /// What a tap does: runs argv (through the Runner), or shows a screen.
-        enum class Does : std::uint8_t { run, code, editor, import_key, new_key };
+        enum class Does : std::uint8_t {
+            run,
+            code,
+            editor,
+            import_key,
+            new_key,
+            console,          ///< sqmake console: asks first unless a console build is installed
+            console_rebuild,  ///< the ask's yes: sqmake --debug run, then the Console
+            console_cancel,   ///< the ask's no
+        };
         std::string label;
         std::vector<std::string> argv;  ///< what it runs
         Does does = Does::run;
@@ -110,7 +119,8 @@ private:
         sq::gui::Button* button = nullptr;
         /// A run waits while another runs; Code and the GUI editor do not.
         [[nodiscard]] bool runs() const noexcept {
-            return does == Does::run || does == Does::new_key;
+            return does == Does::run || does == Does::new_key || does == Does::console ||
+                   does == Does::console_rebuild;
         }
     };
 
@@ -130,6 +140,15 @@ private:
     static void key_chosen(void* context, std::string_view path) noexcept;
     void read_output(std::string_view json);
     void run(std::size_t action);
+    /// argv through the Runner, under the title; what it was kept, for when it ends.
+    void start(const std::vector<std::string>& argv, const std::string& title);
+    /// Console, with no console build installed: the ask's line and its two
+    /// buttons (Rebuild as console build, Cancel); `false` takes them away.
+    void ask_console(bool shown);
+    /// What Home last installed here (build/dev/installed): "debug" (a
+    /// console build), "release", or "" (not known: installed elsewhere).
+    [[nodiscard]] std::string installed() const;
+    void set_installed(std::string_view kind) const;
     /// The widgets made again from what is known.
     void show_actions();
     void show_state();
@@ -164,6 +183,9 @@ private:
     std::string run_command_;
     std::string run_state_;  ///< "" (none yet), running, done, failed, stopped
     int run_status_ = 0;
+    std::vector<std::string> started_;  ///< what Home started last, while it runs
+    bool started_running_ = false;      ///< its output said running (not the last run's end)
+    bool console_after_ = false;        ///< the Console, once the console build is in
     OutputLines output_;
 };
 
