@@ -28,9 +28,11 @@ int font_percent = 0;
 /// The preferences' generation it was read at (Settings' change: read again).
 std::uint64_t font_generation = 0;
 
-/// Code: the font's size, as the terminal's.
+/// Code: the font's size, as the terminal's, and the key row.
 constexpr std::array code_entries{
     sq::SettingEntry::number(code_font_key, "Font size (%)", 50.0, 300.0, 5.0, 100.0),
+    sq::SettingEntry::toggle(code_key_row_key, "Key row with the keyboard (Esc, Tab, arrows)",
+                             true),
 };
 
 [[nodiscard]] int to_font_step(float percent) noexcept {
@@ -677,7 +679,10 @@ void CodeEditor::act(double delta_seconds) {
         go_home(stage_);
         return;
     }
-    if (const bool shown = stage_.keyboard_shown(); shown != key_row_->visible()) {
+    // With the keyboard, unless Settings turned it off.
+    const sq::preferences::Preferences* kept = sqterm::preferences();
+    const bool wanted = kept == nullptr || kept->get_bool(code_key_row_key, true);
+    if (const bool shown = wanted && stage_.keyboard_shown(); shown != key_row_->visible()) {
         key_row_->set_visible(shown);
         invalidate_layout();  // the grid's height, again
     }
