@@ -305,6 +305,53 @@ private:
 /// The process's glyphs, made on first use (on the UI thread).
 Glyphs& glyphs();
 
+/// A grid of cells to paint (cell_painter.cpp): a terminal's screen
+/// (ScreenView), or nvim's (sq.nvim's NvimGrid, sqIDE's CodeEditor). The
+/// rows through a function, so the painter takes either.
+struct CellRows {
+    std::uint16_t columns = 0;
+    std::uint16_t rows = 0;
+    const void* source = nullptr;
+    std::span<const sq::term::Cell> (*row)(const void* source, std::uint16_t row) = nullptr;
+};
+
+/// The cursor as drawn: a block shows its cell inverted (the cursor colour
+/// behind, the background's in front); a bar is drawn over the cell, at its
+/// left (vertical, insert mode) or its foot (horizontal), `percent` of it.
+struct CellCursor {
+    enum class Shape : std::uint8_t { block, vertical, horizontal };
+    bool shown = false;
+    std::uint16_t column = 0;
+    std::uint16_t row = 0;
+    Shape shape = Shape::block;
+    std::uint8_t percent = 100;
+};
+
+/// Where and how: the grid's corner (snapped to pixels), a cell's size in
+/// units, the pixels a unit is, the colours of a cell without its own and
+/// of the cursor.
+struct CellPlace {
+    float x = 0.0F;
+    float y = 0.0F;
+    float cell_width = 0.0F;
+    float cell_height = 0.0F;
+    float scale = 1.0F;
+    sq::graphics::Color foreground{};
+    sq::graphics::Color background{};
+    sq::graphics::Color cursor{};
+};
+
+/// Every glyph the grid shows put in the atlas, and uploaded: before a
+/// frame is painted (act), again once if the atlas started over.
+void prepare_cells(Glyphs& glyphs, const CellRows& rows);
+
+/// The cells painted: backgrounds a run at a time, then `between` (a
+/// selection, over the backgrounds and under the glyphs), then the glyphs,
+/// then underlines and lines through, then a bar cursor.
+void paint_cells(sq::gui::Painter& painter, Glyphs& glyphs, const CellRows& rows,
+                 const CellPlace& place, const CellCursor& cursor,
+                 const std::function<void()>& between = {});
+
 /// The terminal widget: the newest screen, drawn; what is typed, sent.
 /// Touch for a full-screen program (program_pane.cpp): while one runs on the
 /// alternate screen (nvim, less, man, htop), or a program takes the mouse,

@@ -148,56 +148,16 @@ Drawer& the_drawer() noexcept {
                             : std::string();
 }
 
-[[nodiscard]] sq::graphics::Color mix(sq::graphics::Color a, sq::graphics::Color b,
-                                      float t) noexcept {
-    return {.red = a.red + ((b.red - a.red) * t),
-            .green = a.green + ((b.green - a.green) * t),
-            .blue = a.blue + ((b.blue - a.blue) * t),
-            .alpha = 1.0F};
-}
-
-/// A cell's colours as drawn: the theme's for the defaults, swapped for
-/// inverse, the theme's cursor colour for the cursor's cell, faint halfway to the background,
-/// concealed as the background.
-struct Colors {
-    sq::graphics::Color foreground;
-    sq::graphics::Color background;
-    bool default_background = true;
-};
-
-[[nodiscard]] Colors colors_of(const sq::term::Cell& cell, bool cursor) noexcept {
-    Colors out{
-        .foreground =
-            cell.flags.default_foreground ? default_foreground() : color_of(cell.foreground),
-        .background =
-            cell.flags.default_background ? default_background() : color_of(cell.background),
-        .default_background = cell.flags.default_background,
-    };
-    if (cursor) {
-        // The cursor's cell: the theme's cursor colour, its glyph in the
-        // background's, whatever the program asked for there.
-        out.background = cursor_color();
-        out.foreground = default_background();
-        out.default_background = false;
-    } else if (cell.attributes.inverse) {
-        std::swap(out.foreground, out.background);
-        out.default_background = false;
-    }
-    if (cell.attributes.faint) {
-        out.foreground = mix(out.foreground, out.background, 0.5F);
-    }
-    if (cell.attributes.conceal) {
-        out.foreground = out.background;
-    }
-    return out;
-}
-
-[[nodiscard]] bool drawn(const sq::term::Cell& cell) noexcept {
-    return !cell.flags.wide_tail && cell.code > U' ' && !cell.attributes.conceal;
-}
-
-[[nodiscard]] sq::font::GlyphStyle style_of(const sq::term::Cell& cell) noexcept {
-    return {.bold = cell.attributes.bold, .italic = cell.attributes.italic};
+/// The screen as the cell painter takes it (cell_painter.cpp): `rows` by
+/// `columns` of it, at most its own.
+[[nodiscard]] CellRows rows_of(const sq::term::ScreenView& view, std::uint16_t rows,
+                               std::uint16_t columns) noexcept {
+    return {.columns = std::min(columns, view.columns()),
+            .rows = std::min(rows, view.rows()),
+            .source = &view,
+            .row = [](const void* source, std::uint16_t row) {
+                return static_cast<const sq::term::ScreenView*>(source)->row(row);
+            }};
 }
 
 /// To whole pixels, in units.
@@ -427,22 +387,8 @@ void TerminalView::act(double delta_seconds) {
     if (!view_ || !glyphs_.ready()) {
         return;
     }
-    // Every glyph on the screen in the atlas before it is drawn; again, once,
-    // if the atlas filled and started over part way.
-    for (int pass = 0; pass < 2; ++pass) {
-        const std::uint32_t generation = glyphs_.generation();
-        for (std::uint16_t r = 0; r < view_->rows(); ++r) {
-            for (const sq::term::Cell& cell : view_->row(r)) {
-                if (drawn(cell)) {
-                    static_cast<void>(glyphs_.glyph(cell.code, style_of(cell)));
-                }
-            }
-        }
-        if (glyphs_.generation() == generation) {
-            break;
-        }
-    }
-    glyphs_.upload();
+    // Every glyph on the screen in the atlas before it is drawn.
+    prepare_cells(glyphs_, rows_of(*view_, view_->rows(), view_->columns()));
 }
 
 void TerminalView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, float stage_x,
@@ -461,41 +407,24 @@ void TerminalView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*
     const float y0 = snap(stage_y, scale_);
     const auto rows = std::min<std::uint16_t>(view.rows(), rows_);
     const auto columns = std::min<std::uint16_t>(view.columns(), columns_);
-    const bool show_cursor = view.cursor_shown();
-    const sq::term::Cursor cursor = view.cursor();
-    const auto is_cursor = [&](std::uint16_t c, std::uint16_t r) {
-        return show_cursor && c == cursor.column && r == cursor.row;
-    };
-
-    // 1. Backgrounds, a run of one colour at a time.
-    for (std::uint16_t r = 0; r < rows; ++r) {
-        const std::span<const sq::term::Cell> line = view.row(r);
-        const float y = y0 + (static_cast<float>(r) * cell_h_);
-        std::uint16_t c = 0;
-        while (c < columns) {
-            const Colors first = colors_of(line[c], is_cursor(c, r));
-            std::uint16_t end = c + 1;
-            while (end < columns) {
-                const Colors next = colors_of(line[end], is_cursor(end, r));
-                if (next.default_background != first.default_background ||
-                    next.background.red != first.background.red ||
-                    next.background.green != first.background.green ||
-                    next.background.blue != first.background.blue) {
-                    break;
-                }
-                ++end;
-            }
-            if (!first.default_background) {
-                const float x = x0 + (static_cast<float>(c) * cell_w_);
-                painter.fill_rectangle({x, y, static_cast<float>(end - c) * cell_w_, cell_h_},
-                                       first.background);
-            }
-            c = end;
+    CellCursor cursor;
+    cursor.shown = view.cursor_shown();
+    cursor.column = view.cursor().column;
+    cursor.row = view.cursor().row;
+    const CellPlace place{.x = x0,
+                          .y = y0,
+                          .cell_width = cell_w_,
+                          .cell_height = cell_h_,
+                          .scale = scale_,
+                          .foreground = default_foreground(),
+                          .background = default_background(),
+                          .cursor = cursor_color()};
+    // 1 to 3: the cells (cell_painter.cpp), the selection over their
+    // backgrounds and under their glyphs.
+    paint_cells(painter, glyphs_, rows_of(view, rows, columns), place, cursor, [&] {
+        if (!selecting_) {
+            return;
         }
-    }
-
-    // The selection over the backgrounds, under the glyphs.
-    if (selecting_) {
         const auto [first, last] = ends();
         const std::uint64_t top = view.top_line();
         for (std::uint16_t r = 0; r < rows; ++r) {
@@ -514,70 +443,7 @@ void TerminalView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*
                  static_cast<float>(to - from + 1) * cell_w_, cell_h_},
                 selection_color());
         }
-    }
-
-    // 2. Glyphs, from the atlas.
-    const sq::font::FontMetrics metrics = glyphs_.metrics();
-    const sq::graphics::Texture& texture = glyphs_.texture();
-    for (std::uint16_t r = 0; r < rows; ++r) {
-        const std::span<const sq::term::Cell> line = view.row(r);
-        const float y = y0 + (static_cast<float>(r) * cell_h_);
-        for (std::uint16_t c = 0; c < columns; ++c) {
-            const sq::term::Cell& cell = line[c];
-            if (!drawn(cell)) {
-                continue;
-            }
-            const std::optional<sq::font::AtlasGlyph> glyph =
-                glyphs_.glyph(cell.code, style_of(cell));
-            if (!glyph || glyph->width == 0 || glyph->height == 0) {
-                continue;
-            }
-            const sq::graphics::TextureRegion region(texture, glyph->x, glyph->y, glyph->width,
-                                                     glyph->height, false);
-            const float x = x0 + (static_cast<float>(c) * cell_w_);
-            // A glyph wider than its cell (a Nerd Font icon: a whole em, the
-            // cell about 0.6 of one) is drawn smaller to fit it, about the
-            // same middle; the rest as they are.
-            const float fit =
-                static_cast<int>(glyph->advance) > static_cast<int>(metrics.cell_width)
-                    ? static_cast<float>(metrics.cell_width) / static_cast<float>(glyph->advance)
-                    : 1.0F;
-            const float height = static_cast<float>(glyph->height) * fit;
-            const float middle = static_cast<float>(metrics.ascender - glyph->top) +
-                                 (static_cast<float>(glyph->height) * 0.5F);
-            const sq::gui::Rectangle at{
-                x + (static_cast<float>(glyph->left) * fit / scale_),
-                y + ((middle - (height * 0.5F)) / scale_),
-                static_cast<float>(glyph->width) * fit / scale_,
-                height / scale_,
-            };
-            painter.draw_region(region, at, colors_of(cell, is_cursor(c, r)).foreground);
-        }
-    }
-
-    // 3. Underlines and lines through.
-    const float thickness =
-        std::max(1.0F, static_cast<float>(metrics.underline_thickness)) / scale_;
-    const float under = static_cast<float>(metrics.ascender - metrics.underline_position) / scale_;
-    for (std::uint16_t r = 0; r < rows; ++r) {
-        const std::span<const sq::term::Cell> line = view.row(r);
-        const float y = y0 + (static_cast<float>(r) * cell_h_);
-        for (std::uint16_t c = 0; c < columns; ++c) {
-            const sq::term::Cell& cell = line[c];
-            if (!cell.attributes.underline && !cell.attributes.crossed_out) {
-                continue;
-            }
-            const float x = x0 + (static_cast<float>(c) * cell_w_);
-            const sq::graphics::Color ink = colors_of(cell, is_cursor(c, r)).foreground;
-            if (cell.attributes.underline) {
-                painter.fill_rectangle(
-                    {x, y + std::min(under, cell_h_ - thickness), cell_w_, thickness}, ink);
-            }
-            if (cell.attributes.crossed_out) {
-                painter.fill_rectangle({x, y + (cell_h_ * 0.5F), cell_w_, thickness}, ink);
-            }
-        }
-    }
+    });
 
     // 4. The handles and the bar, over everything; the drawer over those.
     paint_selection(painter, x0, y0);
