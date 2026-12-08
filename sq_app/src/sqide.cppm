@@ -9,6 +9,7 @@
 //   :palette     the GUI editor's palette: squared's widgets and hand-made ones
 //   :properties  the GUI editor's properties sheet, of squared's widgets
 //   :scroller    a widget that scrolls another, dragged from anywhere in it
+//   :new_layout  the GUI editor's New sheet: a name, a kind and a shape
 //   :editor      the GUI editor: a workspace's layouts, shown, steered by two pads
 //
 // This file is sqIDE's own (sqterm has none of it).
@@ -23,4 +24,5 @@ export import :runner;
 export import :palette;
 export import :properties;
 export import :scroller;
+export import :new_layout;
 export import :editor;

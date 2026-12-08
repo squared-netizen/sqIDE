@@ -35,6 +35,7 @@ import :ui;
 import :palette;
 import :properties;
 import :scroller;
+import :new_layout;
 import sq.icons;
 
 export namespace sqide {
@@ -432,6 +433,16 @@ private:
     bool sheet_open_ = false;
     std::vector<Field> fields_;
     std::string sheet_path_;  ///< the widget the sheet is for
+
+    /// The New sheet (a popup at the top, as the properties'): a new layout
+    /// file, made by `sqgui new` and opened once it is read.
+    void open_new();
+    static void new_make(void* context, std::string name, std::string_view kind,
+                         std::string_view shape);
+    static void new_cancel(void* context);
+    static void new_closed(void* context) noexcept;
+    NewLayoutSheet* new_sheet_ = nullptr;
+    std::string open_after_;  ///< the layout to open when the files are read again
 
     /// Which part each finger went down on, until it is lifted.
     std::vector<std::pair<std::int64_t, sq::gui::Widget*>> held_;
