@@ -10,7 +10,10 @@
 //   key_keys, text_keys): nvim owns its modes; the cursor's shape follows.
 //   A tap is a click at its cell; a drag, nvim's wheel (a line a cell);
 //   a pinch, the font's size (kept in `code.font`); two fingers tapped, the
-//   keyboard. The right drawer: nvim-sqide's actions (:SqAction).
+//   keyboard. While the soft keyboard is up, the key row above it: Esc,
+//   Tab, Ctrl (held for the next key), the arrows and `:`, the keys a
+//   phone's keyboard has not. The right drawer: nvim-sqide's actions
+//   (:SqAction).
 //
 //   One nvim a workspace, the process's: a rotation makes the widget again,
 //   not nvim. It listens on build/.nvim.sock as Code in the terminal did,
@@ -64,6 +67,14 @@ protected:
 private:
     /// The font made for this scale and size; the grid nvim is asked for, to fit.
     void fit() noexcept;
+    /// The key row's buttons, made once (as children, before the drawers).
+    void make_key_row();
+    /// Keys to nvim, as a key row's button sends them: Ctrl held with them
+    /// when the Ctrl button is checked, which lets go after one.
+    void press(sq::app::Key key);
+    void press(std::string_view text);
+    /// Ctrl, as the Ctrl button holds it (and lets it go).
+    [[nodiscard]] sq::app::KeyModifiers held(sq::app::KeyModifiers modifiers) noexcept;
     [[nodiscard]] std::pair<std::uint16_t, std::uint16_t> cell_at(float x, float y) const noexcept;
 
     sq::Stage& stage_;
@@ -72,6 +83,9 @@ private:
     float scale_ = 0.0F;   ///< pixels to a logical unit, as the glyphs were made
     float cell_w_ = 0.0F;  ///< a cell, in logical units
     float cell_h_ = 0.0F;
+    float grid_height_ = 0.0F;  ///< the height nvim's grid has: above the key row
+    sq::gui::Table* key_row_ = nullptr;
+    sq::gui::ToggleButton* ctrl_ = nullptr;
     std::uint16_t columns_ = 0;  ///< the grid asked of nvim
     std::uint16_t rows_ = 0;
     // A touch: a tap clicks, a drag scrolls (nvim's wheel).
