@@ -2,12 +2,12 @@
 //
 // This file is YOURS (ownership class: seeded, sqterm's own).
 //
-// No standard type in the interface: the app's files import std, pkg's
-// include its headers, and both include this.
+// No standard type in the interface: the app imports it, and pkg too (its
+// own file is built from the standard headers).
 
-#pragma once
+export module sqterm.unpack;
 
-namespace sqterm {
+export namespace sqterm {
 
 /// Unpack `archive` (ustar, compressed with zstd or plain) into `prefix`.
 /// Entries under SQ-INF/ go to the directory `meta` instead, when it is not

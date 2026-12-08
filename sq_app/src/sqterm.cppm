@@ -15,15 +15,16 @@
 //                 texture: one for the process, kept while windows come
 //                 and go.
 
-#pragma once
+export module sqterm;
 
-import squared;
-import sq.files;
-import sq.font;
-import sq.graphics;
-import sq.term;
+export import squared;
+export import sq.files;
+export import sq.font;
+export import sq.graphics;
+export import sq.term;
+import std;
 
-namespace sqterm {
+export namespace sqterm {
 
 /// The addresses between the two ends, written by hand (no names.json).
 namespace addresses {
@@ -559,6 +560,10 @@ private:
     std::int64_t theme_generation_ = -1;  ///< the theme read: term.theme_generation's
 };
 
+// The app's own, defined by its main.cpp (sqterm's, or an app built on it:
+// sqIDE's), outside this module: so they belong to no module.
+extern "C++" {
+
 /// The one screen: the terminal, filling it.
 struct Screen {
     static constexpr std::string_view name = "terminal";
@@ -572,5 +577,7 @@ std::unique_ptr<sq::gui::Widget> make_terminal(sq::Stage& stage);
 /// (the shell with it) and Android closes the activity; the next launch
 /// starts afresh. The App is the one squared_main was given.
 void quit_app() noexcept;
+
+}  // extern "C++"
 
 }  // namespace sqterm

@@ -4,7 +4,7 @@
 // little as it can. Taken out of the terminal view (2026-12-08) so sqIDE's
 // CodeEditor paints nvim's grid the same way.
 
-#include "sqterm.hpp"
+module sqterm;
 
 namespace sqterm {
 

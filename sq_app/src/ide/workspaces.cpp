@@ -7,9 +7,9 @@ module;
 #include <stdio.h>  // popen, pclose
 #include <sys/wait.h>
 
-#include "../sqterm.hpp"
-
 module sqide;
+
+import sqterm;
 
 namespace sqide {
 

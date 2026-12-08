@@ -8,7 +8,7 @@
 // bell, shell; the theme and the font, moved in from theme.json and
 // terminal.font) come later, when the terminal reads them from here.
 
-#include "sqterm.hpp"
+module sqterm;
 
 import sq.preferences;
 import sq.settings;

@@ -1,4 +1,4 @@
-// sqterm: the program pane (sqterm.hpp says what it is), on the UI thread.
+// sqterm: the program pane (sqterm.cppm says what it is), on the UI thread.
 //
 // This file is YOURS (ownership class: seeded, sqterm's own).
 //
@@ -15,7 +15,7 @@
 // CSI ? 1007, on unless the program turns it off). A flick keeps scrolling,
 // slowing; a finger down stops it.
 
-#include "sqterm.hpp"
+module sqterm;
 
 namespace sqterm {
 

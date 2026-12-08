@@ -9,12 +9,9 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 
-module;
-
-#include "../sqterm.hpp"
-
 export module sqide:new_layout;
 
+import sqterm;
 import std;
 
 export namespace sqide {

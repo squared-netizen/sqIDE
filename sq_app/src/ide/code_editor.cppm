@@ -17,12 +17,9 @@
 //   so Home's problems and the GUI editor reach it there. Quit (:q), it is
 //   gone, and Home is shown.
 
-module;
-
-#include "../sqterm.hpp"
-
 export module sqide:code_editor;
 
+import sqterm;
 import :ui;
 import sq.nvim;
 

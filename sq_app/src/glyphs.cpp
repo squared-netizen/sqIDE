@@ -11,9 +11,11 @@
 // are rendered once, as they first appear, into one 1024 x 1024 coverage
 // image, and the texture takes only the rectangle that changed.
 
+module;
+
 #include <stdio.h>
 
-#include "sqterm.hpp"
+module sqterm;
 
 namespace sqterm {
 
