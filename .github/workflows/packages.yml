@@ -275,6 +275,16 @@ jobs:
           name: packages
           path: dist/
 
+      # A release holds 1000 files at most (GitHub's limit; 2026-12-08 every
+      # upload failed at it). Before adding, the archives no recipe on main
+      # asks for any more go (tools/prune_release.sh: it keeps what main's
+      # recipes ask for and pkg's indexes, and refuses unless this run's
+      # commit is main as GitHub has it now, so a run overtaken by a newer
+      # push deletes nothing: that one prunes).
+      - name: Prune what no recipe asks for
+        if: steps.plan.outputs.missing != '' && github.ref == 'refs/heads/main'
+        run: bash tools/prune_release.sh --delete || echo "::warning::prune_release.sh did not prune (status $?)"
+
       - name: Add them to the release
         if: steps.plan.outputs.missing != '' && github.ref == 'refs/heads/main'
         run: |
