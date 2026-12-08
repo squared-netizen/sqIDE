@@ -261,9 +261,17 @@ files need a way in are added to sqterm first, doing nothing there.
 | Setting                 | Kept in                          | Applied             |
 |-------------------------|----------------------------------|---------------------|
 | Theme colours (16 + 4)  | `~/.config/sqterm/theme.json`    | `term.theme`, live  |
-| Font size               | `files/terminal.font` (as now)   | live                |
+| Terminal: font size     | preferences, `terminal.font`     | live                |
+| Code: font size         | preferences, `code.font`         | live                |
+| GUI editor: pad size, pointer speed, edge speed | preferences, `editor.*` | live |
 | Keyboard on start       | `~/.config/sqide/settings.json`  | next start          |
 | Start in                | `~/.config/sqide/settings.json`  | next start          |
+
+Settings is squared's screen (sq.settings) over the app's preferences:
+sqterm's Terminal section, then sqIDE's Code and GUI editor (2026-12-08,
+Sprint 6). A pinch on the terminal or Code writes the same key the slider
+does, and a change in Settings is read again at the next frame. The theme
+waits for Sprint 7's look pack.
 
 The colour picker is the swatch row of the GUI editor's palette, with a field
 for a hex value; Reset puts back cyberpunk dream.

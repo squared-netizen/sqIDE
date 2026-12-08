@@ -9,7 +9,8 @@
 //   Keys and typed text go to nvim as nvim_input reads them (sq.nvim's
 //   key_keys, text_keys): nvim owns its modes; the cursor's shape follows.
 //   A tap is a click at its cell; a drag, nvim's wheel (a line a cell);
-//   a pinch, the font's size (kept in `code.font`); two fingers tapped, the
+//   a pinch, the font's size (kept in the preferences, `code.font`; Settings'
+//   Code shows it); two fingers tapped, the
 //   keyboard. While the soft keyboard is up, the key row above it: Esc,
 //   Tab, Ctrl (held for the next key), the arrows and `:`, the keys a
 //   phone's keyboard has not. With more than one tab page, the tab strip
@@ -153,5 +154,10 @@ struct CodeScreen {
 
 /// The custom node's maker (Stage::custom).
 std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage);
+
+/// Code's font size, in percent (as the terminal's terminal.font).
+inline constexpr std::string_view code_font_key = "code.font";
+/// Settings' Code section: its font's size (sqterm::add_settings).
+[[nodiscard]] sq::SettingSection code_settings() noexcept;
 
 }  // namespace sqide
