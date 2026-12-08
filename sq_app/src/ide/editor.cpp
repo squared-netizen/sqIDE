@@ -738,9 +738,9 @@ class EditorView::Overlay final : public sq::gui::Widget {
 public:
     explicit Overlay(EditorView& owner) noexcept : owner_(owner) { set_touchable(false); }
 
-    void paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, float stage_x,
+    void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                float stage_y) const override {
-        owner_.paint_overlay(painter, stage_x, stage_y);
+        owner_.paint_overlay(painter, skin, stage_x, stage_y);
     }
 
 private:
@@ -1070,12 +1070,6 @@ EditorView::EditorView(sq::Stage& stage)
     view_->set_on_select(&EditorView::selected, this);
     view_->set_on_grab(&EditorView::grabbed, this);
     view_->set_design_size(portrait);
-    sq::gui::LayoutView::Colors colors;
-    colors.backdrop = colour::background;
-    colors.screen = colour::card;
-    colors.outline = colour::magenta;
-    colors.pointer = colour::cyan;
-    view_->set_colors(colors);
     camera_->set_on_held(&EditorView::held, this);
     camera_->set_dead_zone(camera_dead_zone);
     pad_->set_on_move(&EditorView::moved, this);
@@ -1140,6 +1134,16 @@ sq::gui::Size EditorView::preferred_size(sq::gui::Painter& /*painter*/,
 }
 
 void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    {
+        // The preview in the skin's colours: what is selected and the pointer
+        // in its accent.
+        sq::gui::LayoutView::Colors colors;
+        colors.backdrop = skin.surface;
+        colors.screen = skin.control;
+        colors.outline = skin.accent;
+        colors.pointer = skin.accent;
+        view_->set_colors(colors);
+    }
     if (show_pending_) {
         show_pending_ = false;
         if (layout_) {
@@ -1367,12 +1371,13 @@ std::vector<std::string> EditorView::describe() const {
     return lines;
 }
 
-void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, float stage_x,
+void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                        float stage_y) const {
-    painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::background);
+    paint_background(painter, skin, {stage_x, stage_y, width(), height()});
 }
 
-void EditorView::paint_overlay(sq::gui::Painter& painter, float stage_x, float stage_y) const {
+void EditorView::paint_overlay(sq::gui::Painter& painter, const sq::gui::Skin& skin,
+                               float stage_x, float stage_y) const {
     const sq::gui::Rectangle preview = view_rect();
     if (sizes_) {
         return;  // the three sizes: nothing of editing over them
@@ -1385,12 +1390,12 @@ void EditorView::paint_overlay(sq::gui::Painter& painter, float stage_x, float s
             const float ox = stage_x + preview.x;
             const float oy = stage_y + preview.y;
             if (at.where == Drop::Where::onto) {
-                painter.stroke_rectangle({ox + r.x, oy + r.y, r.width, r.height}, colour::cyan,
+                painter.stroke_rectangle({ox + r.x, oy + r.y, r.width, r.height}, skin.accent,
                                          3.0F);
             } else {
                 const float bar_x = at.where == Drop::Where::before ? r.x - 2.0F
                                                                     : r.x + r.width - 2.0F;
-                painter.fill_rectangle({ox + bar_x, oy + r.y, 4.0F, r.height}, colour::cyan);
+                painter.fill_rectangle({ox + bar_x, oy + r.y, 4.0F, r.height}, skin.accent);
             }
         }
         // What is dragged, under the finger: above it, so the finger hides none.
@@ -1399,13 +1404,13 @@ void EditorView::paint_overlay(sq::gui::Painter& painter, float stage_x, float s
                                     drag_y_ - chip.height - (margin * 2.0F), chip.width,
                                     chip.height};
         painter.fill_rectangle({stage_x + at.x, stage_y + at.y, at.width, at.height},
-                               colour::magenta);
+                               skin.accent);
         const std::string label =
             dragged_ ? std::string(palette_.entries[*dragged_].label)
                      : std::string(sq::gui::node_type_name(layout_->nodes()[*grabbed_].type));
         const sq::gui::Size size = painter.measure_text(label);
         painter.draw_text(label, stage_x + at.x + ((at.width - size.width) * 0.5F),
-                          stage_y + at.y + ((at.height - size.height) * 0.5F), colour::text);
+                          stage_y + at.y + ((at.height - size.height) * 0.5F), skin.text);
     }
 }
 

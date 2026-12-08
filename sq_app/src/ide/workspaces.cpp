@@ -426,9 +426,9 @@ void WorkspacesView::open(const std::string& path) {
     static_cast<void>(stage_.push<HomeScreen>());
 }
 
-void WorkspacesView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, float stage_x,
+void WorkspacesView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                            float stage_y) const {
-    painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::background);
+    paint_background(painter, skin, {stage_x, stage_y, width(), height()});
 }
 
 // ---- the screen ---------------------------------------------------------------------------------

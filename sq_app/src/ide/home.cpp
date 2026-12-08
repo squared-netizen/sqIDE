@@ -563,9 +563,9 @@ void HomeView::run(std::size_t action) {
     static_cast<void>(stage_.telegraph().do_(addresses::run, std::string_view(request)));
 }
 
-void HomeView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, float stage_x,
+void HomeView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                      float stage_y) const {
-    painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::background);
+    paint_background(painter, skin, {stage_x, stage_y, width(), height()});
 }
 
 void HomeScreen::build(sq::gui::LayoutWriter& root) {

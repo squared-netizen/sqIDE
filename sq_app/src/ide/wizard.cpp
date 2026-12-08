@@ -325,9 +325,9 @@ void NewView::rebuild() {
     invalidate_layout();
 }
 
-void NewView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*/, float stage_x,
+void NewView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                     float stage_y) const {
-    painter.fill_rectangle({stage_x, stage_y, width(), height()}, colour::background);
+    paint_background(painter, skin, {stage_x, stage_y, width(), height()});
 }
 
 void NewScreen::build(sq::gui::LayoutWriter& root) {
