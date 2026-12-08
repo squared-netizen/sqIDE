@@ -27,8 +27,9 @@
 // A pinch (12.6b) is the terminal's: squared offers it to the widget under
 // the fingers before it zooms the UI, and this one takes it to scale the
 // font, from 50% to 300% in steps of 5, the glyphs made again and the grid
-// sent again at each step. The size is kept in the app's files
-// (`terminal.font`), written as the fingers lift.
+// sent again at each step. The size is kept in the app's preferences
+// (`terminal.font`), written as the fingers lift; Settings' Terminal shows
+// it, and a change there is read again at the next frame.
 
 module;
 
@@ -45,13 +46,19 @@ namespace {
 constexpr float font_units = 20.0F;
 
 /// The font's size in percent of that: what a pinch makes it, from the least
-/// to the most, in steps; kept in the app's private files.
+/// to the most, in steps (Settings' Terminal shows the same range); kept in
+/// the app's preferences (terminal_font_key).
 constexpr int least_font = 50;
 constexpr int most_font = 300;
 constexpr int font_step = 5;
-constexpr std::string_view font_file = "terminal.font";
+/// Where it was kept before the preferences (until 2026-12-08): read once,
+/// moved into them, and removed.
+constexpr std::string_view old_font_file = "terminal.font";
 /// The process's (the widget is made again on each rotation): 0 until read.
 int font_percent = 0;
+/// The preferences' generation the size was read at: Settings' change, or an
+/// import, is read again (fit).
+std::uint64_t font_generation = 0;
 
 [[nodiscard]] int to_font_step(float percent) noexcept {
     const auto steps = std::lround(percent / static_cast<float>(font_step));
@@ -60,25 +67,33 @@ int font_percent = 0;
 
 /// The kept size, or 100 when there is none (the first launch).
 [[nodiscard]] int read_font(sq::files::FileSystem& files) noexcept {
-    const sq::files::FileReadResult read = files.read(sq::files::FileType::Local, font_file);
-    if (!read) {
-        return 100;
+    sq::preferences::Preferences* kept = preferences();
+    if (kept != nullptr && kept->find(terminal_font_key) != nullptr) {
+        return to_font_step(static_cast<float>(kept->get_number(terminal_font_key, 100.0)));
     }
-    const auto* text = reinterpret_cast<const char*>(read.bytes.data());
-    int percent = 0;
-    const auto parsed = std::from_chars(text, text + read.bytes.size(), percent);
-    return parsed.ec == std::errc{} ? to_font_step(static_cast<float>(percent)) : 100;
+    int percent = 100;
+    if (const sq::files::FileReadResult read =
+            files.read(sq::files::FileType::Local, old_font_file)) {
+        const auto* text = reinterpret_cast<const char*>(read.bytes.data());
+        int was = 0;
+        if (std::from_chars(text, text + read.bytes.size(), was).ec == std::errc{}) {
+            percent = to_font_step(static_cast<float>(was));
+        }
+        if (kept != nullptr) {
+            // Moved into the preferences: the old file goes.
+            static_cast<void>(
+                kept->set(terminal_font_key, sq::data::JsonValue(std::int64_t{percent})));
+            static_cast<void>(files.remove(sq::files::FileType::Local, old_font_file));
+        }
+    }
+    return percent;
 }
 
-void keep_font(sq::files::FileSystem& files, int percent) noexcept {
-    std::array<char, 8> text{};
-    const auto written = std::to_chars(text.data(), text.data() + text.size() - 1, percent);
-    *written.ptr = '\n';
-    const auto size = static_cast<std::size_t>(written.ptr + 1 - text.data());
-    if (const sq::files::FileError error = files.write_atomically(
-            sq::files::FileType::Local, font_file, std::as_bytes(std::span(text.data(), size)))) {
-        std::fprintf(stderr, "sqterm: the font size could not be kept: %s\n",
-                     error.message.c_str());
+void keep_font(int percent) noexcept {
+    if (sq::preferences::Preferences* kept = preferences()) {
+        if (kept->set(terminal_font_key, sq::data::JsonValue(std::int64_t{percent}))) {
+            std::fprintf(stderr, "sqterm: the font size could not be kept\n");
+        }
     }
 }
 
@@ -232,8 +247,14 @@ void TerminalView::fit() noexcept {
     if (scale <= 0.0F || files == nullptr) {
         return;
     }
-    if (font_percent == 0) {
-        font_percent = read_font(*files);
+    const sq::preferences::Preferences* kept = preferences();
+    if (font_percent == 0 || (kept != nullptr && kept->generation() != font_generation)) {
+        // The first time, or the preferences changed (Settings): read again.
+        font_generation = kept != nullptr ? kept->generation() : 0;
+        if (const int percent = read_font(*files); percent != font_percent) {
+            font_percent = percent;
+            scale_ = 0.0F;  // the glyphs made again at the new size
+        }
     }
     if (scale != scale_) {
         const float units = font_units * static_cast<float>(font_percent) / 100.0F;
@@ -944,9 +965,7 @@ bool TerminalView::pinch(const sq::gui::PinchEvent& event) {
         fit();
     }
     if (event.phase == PinchPhase::end && font_percent != pinch_start_) {
-        if (sq::files::FileSystem* files = stage_.files()) {
-            keep_font(*files, font_percent);  // once a pinch, as the fingers lift
-        }
+        keep_font(font_percent);  // once a pinch, as the fingers lift
     }
     return true;
 }
