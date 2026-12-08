@@ -633,6 +633,75 @@ void LayoutBook::read(const std::string& workspace) {
     landing_ = read_landing(app / "src");
 }
 
+std::vector<LayoutBook::Exit> LayoutBook::exits(std::size_t i) const {
+    std::vector<Exit> out;
+    if (i >= files_.size()) {
+        return out;
+    }
+    // Every "tap" in the file, at any depth (a table's, a list's row's).
+    const auto walk = [&](this const auto& self, const sq::data::JsonValue& v) -> void {
+        if (const auto* object = v.object_if()) {
+            if (const auto tap = object->find("tap"); tap != object->end()) {
+                if (const std::string* words = tap->second.string_if()) {
+                    const std::size_t space = words->find(' ');
+                    const std::string verb = words->substr(0, space);
+                    if (space != std::string::npos &&
+                        (verb == "push" || verb == "replace" || verb == "open")) {
+                        Exit e{verb, words->substr(space + 1)};
+                        if (std::ranges::none_of(out, [&](const Exit& o) {
+                                return o.verb == e.verb && o.to == e.to;
+                            })) {
+                            out.push_back(std::move(e));
+                        }
+                    }
+                }
+            }
+            for (const auto& [key, child] : *object) {
+                self(child);
+            }
+        } else if (const auto* array = v.array_if()) {
+            for (const auto& child : *array) {
+                self(child);
+            }
+        }
+    };
+    if (const sq::data::JsonValue* rows = files_[i].root.find("rows")) {
+        walk(*rows);
+    }
+    return out;
+}
+
+std::vector<std::size_t> LayoutBook::flow() const {
+    std::vector<std::size_t> order;
+    std::vector<bool> seen(files_.size(), false);
+    const auto index_of = [&](std::string_view name) -> std::optional<std::size_t> {
+        for (std::size_t i = 0; i < files_.size(); ++i) {
+            if (files_[i].name == name) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    };
+    if (const auto first = index_of(landing_)) {
+        order.push_back(*first);
+        seen[*first] = true;
+    }
+    for (std::size_t at = 0; at < order.size(); ++at) {
+        for (const Exit& e : exits(order[at])) {
+            if (const auto next = index_of(e.to); next && !seen[*next]) {
+                seen[*next] = true;
+                order.push_back(*next);
+            }
+        }
+    }
+    for (std::size_t i = 0; i < files_.size(); ++i) {
+        if (!seen[i]) {
+            order.push_back(i);
+        }
+    }
+    return order;
+}
+
 std::string LayoutBook::read_landing(const fs::path& src) {
     // As `sqgui landing` reads it: the first push(layouts::NAME) in
     // squared_main's body; nothing when it pushes a C++ screen, or none.
@@ -2222,8 +2291,18 @@ void EditorView::show_screens() {
             .pad(sq::gui::Insets{.left = margin, .top = gap, .right = margin});
         rows->row();
     };
-    // The layout files: tapped, opened in the canvas.
+    // The layout files in the flow's order (the landing, then what its taps
+    // reach): tapped, opened in the canvas.
+    const std::vector<std::size_t> order = book_.flow();
+    std::vector<bool> reached(book_.size(), false);
     for (std::size_t i = 0; i < book_.size(); ++i) {
+        for (const LayoutBook::Exit& e : book_.exits(i)) {
+            for (std::size_t j = 0; j < book_.size(); ++j) {
+                reached[j] = reached[j] || book_.name(j) == e.to;
+            }
+        }
+    }
+    for (const std::size_t i : order) {
         const bool pane = book_.kind(i) == sq::gui::LayoutKind::pane;
         std::string what = pane ? "pane" : "screen";
         if (book_.name(i) == book_.landing()) {
@@ -2236,7 +2315,24 @@ void EditorView::show_screens() {
             close_drawer();
             open(i);
         });
-        card->set_lines({std::move(what)});
+        if (!reached[i] && book_.name(i) != book_.landing()) {
+            what += "  ·  no tap reaches it";
+        }
+        // Where its taps go, a line each: "to settings, numbers", "opens quit".
+        std::string to;
+        std::string opens;
+        for (const LayoutBook::Exit& e : book_.exits(i)) {
+            std::string& list = e.verb == "open" ? opens : to;
+            list += (list.empty() ? "" : ", ") + e.to;
+        }
+        std::vector<std::string> lines{std::move(what)};
+        if (!to.empty()) {
+            lines.push_back("to " + to);
+        }
+        if (!opens.empty()) {
+            lines.push_back("opens " + opens);
+        }
+        card->set_lines(std::move(lines));
         add(std::move(card));
     }
     // names.json's C++ screens: drawn by code, so not in the canvas.

@@ -296,7 +296,10 @@ and panes, a card each (its kind; the open one said; tapped, opened in the
 canvas), then names.json's C++ screens (from code, so not opened here);
 New, Landing, Fit, Turn and Read again at its foot. The landing screen (what
 squared_main pushes first, read from its C++ as `sqgui landing` reads it)
-is marked; **Landing** makes the open screen it (`sqgui landing NAME`). **New** opens a sheet at the top
+is marked; **Landing** makes the open screen it (`sqgui landing NAME`). The
+cards are in the flow's order (2026-12-08): the landing, then what its
+taps push, replace or open, breadth first, then what no tap reaches (said
+so); each says where its own taps go ("to settings, numbers", "opens quit"). **New** opens a sheet at the top
 (the keyboard has the bottom): a name, Screen or Pane, and a first shape
 (Empty, List, Form, or Sheet, a pane's at the bottom); Make runs `sqgui new`
 (one undo step: Undo takes the file away) and opens the file it made.
