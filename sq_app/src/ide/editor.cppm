@@ -125,6 +125,9 @@ public:
     [[nodiscard]] const std::string& name(std::size_t i) const { return files_[i].name; }
     /// File `i`'s kind: a screen, pushed, or a pane, opened over one.
     [[nodiscard]] sq::gui::LayoutKind kind(std::size_t i) const { return files_[i].kind; }
+    /// The layout squared_main pushes first (its C++, sq_app/src), as
+    /// `sqgui landing` reads it; empty when it pushes none.
+    [[nodiscard]] const std::string& landing() const noexcept { return landing_; }
 
     /// Layout `i` written into this book's tables: the layout, or nothing
     /// with the reasons in problems(). Valid until the next compile or read.
@@ -149,7 +152,10 @@ private:
         sq::data::JsonValue root;
     };
 
+    [[nodiscard]] static std::string read_landing(const std::filesystem::path& src);
+
     std::vector<File> files_;
+    std::string landing_;
     sq::gui::NameSchema schema_;
     std::vector<sq::gui::LayoutTarget> targets_;
     sq::gui::FileProblems read_problems_;  ///< names.json's, and files that did not read
@@ -442,6 +448,11 @@ private:
     static void new_cancel(void* context);
     static void new_closed(void* context) noexcept;
     NewLayoutSheet* new_sheet_ = nullptr;
+    /// One sqgui command, its words as they are (not one of the open file's
+    /// edits): the model's Editor part runs it, edited() hears.
+    void ask_sqgui(const std::vector<std::string>& args);
+    /// The open screen made the landing: `sqgui landing NAME`.
+    void make_landing();
     std::string open_after_;  ///< the layout to open when the files are read again
 
     /// Which part each finger went down on, until it is lifted.

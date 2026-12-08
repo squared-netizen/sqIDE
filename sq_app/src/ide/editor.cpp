@@ -630,6 +630,38 @@ void LayoutBook::read(const std::string& workspace) {
         targets_.push_back({one.name, one.kind});
         files_.push_back(std::move(one));
     }
+    landing_ = read_landing(app / "src");
+}
+
+std::string LayoutBook::read_landing(const fs::path& src) {
+    // As `sqgui landing` reads it: the first push(layouts::NAME) in
+    // squared_main's body; nothing when it pushes a C++ screen, or none.
+    std::vector<fs::path> sources;
+    std::error_code error;
+    for (const auto& entry : fs::recursive_directory_iterator(src, error)) {
+        if (entry.path().extension() == ".cpp") {
+            sources.push_back(entry.path());
+        }
+    }
+    std::ranges::sort(sources);
+    static const std::regex definition(R"(squared_main\s*\([^)]*\)\s*\{)");
+    static const std::regex push(R"(\.\s*push\s*\(\s*layouts\s*::\s*(\w+))");
+    for (const fs::path& file : sources) {
+        const std::optional<std::string> text = read_file(file);
+        std::smatch head;
+        if (!text || !std::regex_search(*text, head, definition)) {
+            continue;
+        }
+        std::size_t close = static_cast<std::size_t>(head.position(0) + head.length(0));
+        const std::size_t open = close;
+        for (int depth = 1; close < text->size() && depth > 0; ++close) {
+            depth += (*text)[close] == '{' ? 1 : (*text)[close] == '}' ? -1 : 0;
+        }
+        const std::string body = text->substr(open, close - open);
+        std::smatch found;
+        return std::regex_search(body, found, push) ? found.str(1) : std::string();
+    }
+    return {};
 }
 
 std::optional<Layout> LayoutBook::compile(std::size_t i) {
@@ -1629,17 +1661,46 @@ void EditorView::new_make(void* context, std::string name, std::string_view kind
     if (self.new_sheet_ != nullptr && self.popups_ != nullptr) {
         self.popups_->close(*self.new_sheet_);  // after the tap: the Ui waits
     }
-    // sqgui new NAME KIND SHAPE: no open layout in its words. It says why
-    // a name will not do (the bar shows it); once made, it is opened.
-    const std::string app = (fs::path(self.workspace_) / "sq_app").string();
-    const std::string request = "{\"app\": " + json_string(app) + ", \"args\": [\"new\", " +
-                                json_string(name) + ", " + json_string(kind) + ", " +
-                                json_string(shape) + "]}";
-    self.open_after_ = std::move(name);
-    self.reselect_.clear();
-    self.message_ = "...";
-    self.message_bad_ = false;
-    static_cast<void>(self.stage_.telegraph().do_(addresses::edit, std::string_view(request)));
+    // sqgui new NAME KIND SHAPE: it says why a name will not do (the bar
+    // shows it); once made, it is opened.
+    self.open_after_ = name;
+    self.ask_sqgui({"new", std::move(name), std::string(kind), std::string(shape)});
+}
+
+void EditorView::ask_sqgui(const std::vector<std::string>& args) {
+    if (workspace_.empty()) {
+        return;
+    }
+    std::string list = "[";
+    for (const std::string& a : args) {
+        list += (list.size() > 1 ? ", " : "") + json_string(a);
+    }
+    list += "]";
+    const std::string app = (fs::path(workspace_) / "sq_app").string();
+    const std::string request = "{\"app\": " + json_string(app) + ", \"args\": " + list + "}";
+    reselect_.clear();
+    message_ = "...";
+    message_bad_ = false;
+    static_cast<void>(stage_.telegraph().do_(addresses::edit, std::string_view(request)));
+}
+
+void EditorView::make_landing() {
+    if (book_.size() == 0) {
+        return;
+    }
+    const std::string& name = book_.name(file_);
+    if (book_.kind(file_) == sq::gui::LayoutKind::pane) {
+        message_ = name + " is a pane: the landing is a screen";
+        message_bad_ = true;
+        return;
+    }
+    if (name == book_.landing()) {
+        message_ = name + " is the landing already";
+        message_bad_ = false;
+        return;
+    }
+    // sqgui landing NAME: squared_main's push changed in its C++.
+    ask_sqgui({"landing", name});
 }
 
 void EditorView::new_cancel(void* context) {
@@ -2099,6 +2160,8 @@ std::unique_ptr<sq::gui::Widget> EditorView::make_tabs() {
                                                      }));
     };
     item("New", [this] { open_new(); });
+    // The open screen made the one squared_main pushes first.
+    item("Landing", [this] { make_landing(); });
     item("Fit", [this] { view_->fit(); });
     item("Turn", [this] {
         landscape_ = !landscape_;
@@ -2163,6 +2226,9 @@ void EditorView::show_screens() {
     for (std::size_t i = 0; i < book_.size(); ++i) {
         const bool pane = book_.kind(i) == sq::gui::LayoutKind::pane;
         std::string what = pane ? "pane" : "screen";
+        if (book_.name(i) == book_.landing()) {
+            what += "  ·  landing";
+        }
         if (i == file_) {
             what += "  ·  open";
         }
