@@ -333,6 +333,17 @@ void Drawers::place(float width, float height, sq::gui::Painter& painter,
     }
 }
 
+float Drawers::covering() const noexcept {
+    if (left_drawer_ != nullptr && left_drawer_->progress() > 0.0F && !left_drawer_->pinned()) {
+        const sq::gui::Rectangle panel = left_drawer_->panel_bounds();
+        return std::max(0.0F, panel.x + panel.width);
+    }
+    if (right_drawer_ != nullptr && right_drawer_->progress() > 0.0F && !right_drawer_->pinned()) {
+        return -std::max(0.0F, right_drawer_->width() - right_drawer_->panel_bounds().x);
+    }
+    return 0.0F;
+}
+
 bool Drawers::open() const noexcept {
     return (left_drawer_ != nullptr && left_drawer_->is_open()) ||
            (right_drawer_ != nullptr && right_drawer_->is_open());

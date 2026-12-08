@@ -106,6 +106,10 @@ public:
     /// Two fingers: tapped, the keyboard up or away. True when it was a tap.
     bool pinch(const sq::gui::PinchEvent& event);
     [[nodiscard]] bool open() const noexcept;
+    /// How much of the owner's width an open drawer's panel covers now, as it
+    /// slides: from the left, positive; from the right, negative; 0 when
+    /// closed (a pinned one's room is the owner's to leave beside it).
+    [[nodiscard]] float covering() const noexcept;
 
 private:
     enum class Side : std::uint8_t { left, right };
