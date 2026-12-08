@@ -1203,7 +1203,15 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     if (const sq::gui::Drawer* right = drawers_.right(); right != nullptr && right->pinned()) {
         room = std::max(0.0F, right->panel_bounds().x);
     }
-    holder_->set_bounds(0.0F, 0.0F, room, height());
+    // A drawer open (sliding) leaves the work beside it, never over the canvas.
+    float left = 0.0F;
+    covered_ = drawers_.covering();
+    if (covered_ > 0.0F) {
+        left = covered_;
+    } else if (covered_ < 0.0F) {
+        room = std::min(room, width() + covered_);
+    }
+    holder_->set_bounds(left, 0.0F, std::max(0.0F, room - left), height());
     holder_->invalidate_layout();
     holder_->validate_layout(painter, skin);
     // The canvas over its slot.
@@ -1247,6 +1255,10 @@ void EditorView::act(double delta_seconds) {
         show_address(std::exchange(editor_show, {}));
     }
     act_pads(delta_seconds);
+    // A drawer sliding: the work laid out again beside it, as it goes.
+    if (drawers_.covering() != covered_) {
+        invalidate_layout();
+    }
     keep_camera();
     show_texts();
     // The drawer's pages made again here, never from inside a button's tap.
