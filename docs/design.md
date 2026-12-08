@@ -155,9 +155,11 @@ has the actions: Build, Run, Test, Problems, Next problem, Go to definition,
 Save all, File tree, Git status, All actions; each runs nvim-sqide's
 `:SqAction Group/name`, so a button and the command are one thing. While
 the soft keyboard is up, a key row above it: Esc, Tab, Ctrl (held for the
-next key: Ctrl, then w, is `<C-w>`), the arrows and `:`. Still to come: the
-tab strip, completion and the command line as widgets (`ext_tabline`,
-`ext_popupmenu`, `ext_cmdline`).
+next key: Ctrl, then w, is `<C-w>`), the arrows and `:`. With more than one tab page, the tab strip
+along the top: nvim's tabs as toggle buttons (`ext_tabline`, so nvim draws
+no tab line, and nvim-sqide leaves them out of its status line), a tap
+shows one, x closes the one shown. Still to come: completion and the
+command line as widgets (`ext_popupmenu`, `ext_cmdline`).
 
 nvim-sqide (`pkg install nvim-sqide`, a plugin package nvim-sq loads; the
 plugin this design called `sqide.nvim`) makes every window a tab and holds

@@ -186,6 +186,9 @@ void code_action(std::string_view path) {
 CodeEditor::CodeEditor(sq::Stage& stage) noexcept
     : stage_(stage), glyphs_(sqterm::glyphs()), drawers_(stage) {
     make_key_row();
+    auto strip = std::make_unique<Scroller>(Scroller::Axis::x);
+    strip->set_visible(false);
+    tab_strip_ = &static_cast<Scroller&>(add_actor(std::move(strip)));
     std::vector<Item> actions;
     for (const auto& [label, path] : code_action_paths()) {
         actions.push_back({label, [p = path] { code_action(p); }});
@@ -234,6 +237,47 @@ void CodeEditor::make_key_row() {
     key_row_ = &static_cast<sq::gui::Table&>(add_actor(std::move(row)));
 }
 
+void CodeEditor::fill_tabs() {
+    Session* session = shown_session();
+    const std::span<const sq::nvim::NvimTab> tabs =
+        session != nullptr ? session->nvim.grid().tabs() : std::span<const sq::nvim::NvimTab>();
+    const bool shown = tabs.size() > 1;
+    if (shown != tab_strip_->visible()) {
+        tab_strip_->set_visible(shown);
+        invalidate_layout();  // the grid's top, again
+    }
+    if (!shown) {
+        return;
+    }
+    auto row = std::make_unique<sq::gui::Table>();
+    const sq::gui::Insets gap{.left = 2.0F, .top = 4.0F, .right = 2.0F, .bottom = 4.0F};
+    const std::int64_t current = session->nvim.grid().current_tab();
+    for (std::size_t i = 0; i < tabs.size(); ++i) {
+        // Its file's name, not its path; nvim's own for a buffer with none.
+        const std::string& name = tabs[i].name;
+        std::string label =
+            name.empty() ? std::string("[No Name]") : name.substr(name.find_last_of('/') + 1);
+        auto button =
+            std::make_unique<sq::gui::ToggleButton>(std::move(label), tabs[i].handle == current);
+        button->set_on_change([this, number = i + 1](bool /*checked*/) {
+            if (Session* s = shown_session()) {
+                s->nvim.notify("nvim_command",
+                               {sq::data::JsonValue(std::to_string(number) + "tabnext")});
+            }
+            tabs_dirty_ = true;  // checked as nvim has it, not as the tap left it
+        });
+        row->add(std::move(button)).pad(gap);
+    }
+    auto close = std::make_unique<sq::gui::Button>("x", [] {
+        if (Session* s = shown_session()) {
+            s->nvim.notify("nvim_command", {sq::data::JsonValue("tabclose")});
+        }
+    });
+    row->add(std::move(close)).pad(gap);
+    static_cast<void>(tab_strip_->set_content(std::move(row)));
+    invalidate_layout();
+}
+
 sq::app::KeyModifiers CodeEditor::held(sq::app::KeyModifiers modifiers) noexcept {
     if (ctrl_ != nullptr && ctrl_->checked()) {
         modifiers.control = true;
@@ -255,12 +299,20 @@ void CodeEditor::press(std::string_view text) {
 }
 
 void CodeEditor::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
-    // The key row along the foot while the keyboard is up; the grid above it.
-    grid_height_ = height();
+    // The tab strip along the top, with tabs; the key row along the foot
+    // while the keyboard is up; the grid between them.
+    grid_top_ = 0.0F;
+    if (tab_strip_->visible()) {
+        grid_top_ = tab_strip_->preferred_size(painter, skin).height;
+        tab_strip_->set_bounds(0.0F, 0.0F, width(), grid_top_);
+        tab_strip_->invalidate_layout();
+        tab_strip_->validate_layout(painter, skin);
+    }
+    grid_height_ = std::max(0.0F, height() - grid_top_);
     if (key_row_->visible()) {
         const float h = key_row_->preferred_size(painter, skin).height;
-        grid_height_ = std::max(0.0F, height() - h);
-        key_row_->set_bounds(0.0F, grid_height_, width(), h);
+        grid_height_ = std::max(0.0F, height() - grid_top_ - h);
+        key_row_->set_bounds(0.0F, grid_top_ + grid_height_, width(), h);
         key_row_->invalidate_layout();
         key_row_->validate_layout(painter, skin);
     }
@@ -300,7 +352,7 @@ void CodeEditor::fit() noexcept {
     }
     if (!session->attached) {
         session->attached = true;
-        static_cast<void>(session->nvim.attach(columns_, rows_));
+        static_cast<void>(session->nvim.attach(columns_, rows_, {.tabline = true}));
     } else if (session->nvim.grid().columns() != columns_ || session->nvim.grid().rows() != rows_) {
         session->nvim.resize(columns_, rows_);
     }
@@ -338,6 +390,12 @@ void CodeEditor::act(double delta_seconds) {
         go_home(stage_);
         return;
     }
+    if (const std::uint32_t seen = session->nvim.grid().tabs_version();
+        seen != tabs_seen_ || tabs_dirty_) {
+        tabs_seen_ = seen;
+        tabs_dirty_ = false;
+        fill_tabs();
+    }
     if (!glyphs_.ready()) {
         return;
     }
@@ -358,8 +416,11 @@ void CodeEditor::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
                                                ? color_of(grid->default_background())
                                                : skin.surface;
     painter.fill_rectangle({stage_x, stage_y, width(), height()}, background);
+    // The tab strip and the key row on the skin's own ground, not nvim's.
+    if (tab_strip_->visible()) {
+        paint_background(painter, skin, {stage_x, stage_y, width(), tab_strip_->height()});
+    }
     if (key_row_->visible()) {
-        // The key row on the skin's own ground, not nvim's.
         paint_background(painter, skin,
                          {stage_x, stage_y + key_row_->y(), width(), key_row_->height()});
     }
@@ -393,7 +454,7 @@ void CodeEditor::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
             break;
     }
     const sqterm::CellPlace place{.x = snap(stage_x, scale_),
-                                  .y = snap(stage_y, scale_),
+                                  .y = snap(stage_y + grid_top_, scale_),
                                   .cell_width = cell_w_,
                                   .cell_height = cell_h_,
                                   .scale = scale_,
@@ -415,7 +476,7 @@ std::pair<std::uint16_t, std::uint16_t> CodeEditor::cell_at(float x, float y) co
         return {0, 0};
     }
     const auto column = static_cast<int>(std::max(0.0F, x) / cell_w_);
-    const auto row = static_cast<int>(std::max(0.0F, y) / cell_h_);
+    const auto row = static_cast<int>(std::max(0.0F, y - grid_top_) / cell_h_);
     return {static_cast<std::uint16_t>(std::min<int>(row, rows_ - 1)),
             static_cast<std::uint16_t>(std::min<int>(column, columns_ - 1))};
 }
