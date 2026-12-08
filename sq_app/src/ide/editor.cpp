@@ -1803,6 +1803,53 @@ void EditorView::ask_sqgui(const std::vector<std::string>& args) {
     static_cast<void>(stage_.telegraph().do_(addresses::edit, std::string_view(request)));
 }
 
+void EditorView::open_rename() {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    if (popups == nullptr || rename_sheet_ != nullptr || book_.size() == 0) {
+        return;
+    }
+    NameSheet::Hooks hooks;
+    hooks.context = this;
+    hooks.done = &EditorView::rename_done;
+    hooks.cancel = &EditorView::rename_cancel;
+    const sq::gui::Rectangle here = sq::gui::root_bounds(*this);
+    const std::string& now = book_.name(file_);
+    auto sheet = std::make_unique<NameSheet>("Rename " + now, now, "Rename", hooks,
+                                             sq::gui::Size{here.width, here.height * 0.4F});
+    NameSheet* made = sheet.get();
+    if (popups->open(*this, std::move(sheet), {here.x, here.y + top_bar, here.width, 0.0F},
+                     sq::gui::PopupPlace::below, &EditorView::rename_closed, this) == nullptr) {
+        return;
+    }
+    rename_sheet_ = made;
+    popups_ = popups;
+}
+
+void EditorView::rename_done(void* context, std::string name) {
+    auto& self = *static_cast<EditorView*>(context);
+    if (self.rename_sheet_ != nullptr && self.popups_ != nullptr) {
+        self.popups_->close(*self.rename_sheet_);  // after the tap: the Ui waits
+    }
+    const std::string now = self.book_.name(self.file_);
+    if (name == now) {
+        return;
+    }
+    // Opened by its new name once it is read again; sqgui says why not.
+    self.open_after_ = name;
+    self.ask_sqgui({"rename", now, std::move(name)});
+}
+
+void EditorView::rename_cancel(void* context) {
+    auto& self = *static_cast<EditorView*>(context);
+    if (self.rename_sheet_ != nullptr && self.popups_ != nullptr) {
+        self.popups_->close(*self.rename_sheet_);
+    }
+}
+
+void EditorView::rename_closed(void* context) noexcept {
+    static_cast<EditorView*>(context)->rename_sheet_ = nullptr;
+}
+
 void EditorView::make_landing() {
     if (book_.size() == 0) {
         return;
@@ -2296,17 +2343,28 @@ std::unique_ptr<sq::gui::Widget> EditorView::make_tabs() {
     screens_list_ = list.get();
     page->add(std::move(list)).fill().grow();
     page->row();
-    auto tools = std::make_unique<sq::gui::Flow>();
+    // Two rows of three, each a third of the drawer: one row of six
+    // widened the drawer past the canvas it lies beside.
+    auto tools = std::make_unique<sq::gui::Table>();
+    int in_row = 0;
     const auto item = [&](std::string label, std::function<void()> tap) {
-        tools->add(std::make_unique<sq::gui::Button>(std::move(label),
-                                                     [this, tap = std::move(tap)] {
-                                                         close_drawer();
-                                                         tap();
-                                                     }));
+        if (in_row++ == 3) {
+            tools->row();
+        }
+        tools
+            ->add(std::make_unique<sq::gui::Button>(std::move(label),
+                                                    [this, tap = std::move(tap)] {
+                                                        close_drawer();
+                                                        tap();
+                                                    }))
+            .fill_x()
+            .grow_x()
+            .pad(2.0F);
     };
     item("New", [this] { open_new(); });
     // The open screen made the one squared_main pushes first.
     item("Landing", [this] { make_landing(); });
+    item("Rename", [this] { open_rename(); });
     item("Fit", [this] { view_->fit(); });
     item("Turn", [this] {
         landscape_ = !landscape_;
@@ -2461,7 +2519,7 @@ void EditorView::show_screens() {
             close_drawer();
             ask_sqgui({"add", std::string(name)});
         });
-        card->set_lines({"built-in screen  ·  tap to add", std::string(what)});
+        card->set_lines({"built-in  ·  tap to add", std::string(what)});
         add(std::move(card));
     }
     if (book_.size() == 0 && book_.schema().screens.empty()) {

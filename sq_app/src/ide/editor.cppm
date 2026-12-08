@@ -470,6 +470,13 @@ private:
     void ask_sqgui(const std::vector<std::string>& args);
     /// The open screen made the landing: `sqgui landing NAME`.
     void make_landing();
+    /// The Rename sheet for the open layout; done, `sqgui rename OLD NEW`
+    /// (its taps and the landing with it), then the file opened by its new name.
+    void open_rename();
+    static void rename_done(void* context, std::string name);
+    static void rename_cancel(void* context);
+    static void rename_closed(void* context) noexcept;
+    NameSheet* rename_sheet_ = nullptr;
     std::string open_after_;  ///< the layout to open when the files are read again
 
     /// Which part each finger went down on, until it is lifted.
