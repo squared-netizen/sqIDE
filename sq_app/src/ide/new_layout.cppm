@@ -1,6 +1,7 @@
 // sqIDE: the GUI editor's New sheet, of squared's own widgets: a layout's
 // name, its kind (a screen, pushed; a pane, opened over one) and its first
-// shape (empty, a list, a form, a sheet at the bottom). Make hands them back
+// shape (empty, a list, a form; a pane's sheet at the bottom or confirm, a
+// question with No and Yes). Make hands them back
 // for `sqgui new`; Cancel or a tap outside leaves it.
 //
 // Shown as a popup at the top of the editor, as the properties sheet is:
@@ -23,7 +24,8 @@ public:
     /// What Make and Cancel do: `context` is the editor.
     struct Hooks {
         void* context = nullptr;
-        /// The name typed, "screen" or "pane", and "empty", "list", "form" or "sheet".
+        /// The name typed, "screen" or "pane", and "empty", "list", "form",
+        /// "sheet" or "confirm".
         void (*make)(void* context, std::string name, std::string_view kind,
                      std::string_view shape) = nullptr;
         void (*cancel)(void* context) = nullptr;

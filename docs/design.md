@@ -302,7 +302,11 @@ taps push, replace or open, breadth first, then what no tap reaches (said
 so); each says where its own taps go ("to settings, numbers", "opens quit").
 Under the open screen's card, a button for each pane it opens and the
 widget whose tap opens it (`opens quit · button "Quit"`), which selects
-that widget; a pane no layout opens says "from code". **New** opens a sheet at the top
+that widget; a pane no layout opens says "from code". squared's built-in
+screens not yet added follow (Settings): tapped, `sqgui add NAME` puts it
+in squared_main, its import, names.json and build.lua, and it is one of
+the C++ screens from then on. New's shapes include Confirm, a pane's
+question with No and Yes. **New** opens a sheet at the top
 (the keyboard has the bottom): a name, Screen or Pane, and a first shape
 (Empty, List, Form, or Sheet, a pane's at the bottom); Make runs `sqgui new`
 (one undo step: Undo takes the file away) and opens the file it made.

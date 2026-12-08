@@ -17,9 +17,10 @@ namespace {
 constexpr float inset = 12.0F;
 
 constexpr std::array<std::string_view, 2> kinds{"screen", "pane"};
-constexpr std::array<std::string_view, 4> shapes{"empty", "list", "form", "sheet"};
+constexpr std::array<std::string_view, 5> shapes{"empty", "list", "form", "sheet", "confirm"};
 constexpr std::array<std::string_view, 2> kind_labels{"Screen", "Pane"};
-constexpr std::array<std::string_view, 4> shape_labels{"Empty", "List", "Form", "Sheet"};
+constexpr std::array<std::string_view, 5> shape_labels{"Empty", "List", "Form", "Sheet",
+                                                       "Confirm"};
 
 }  // namespace
 
