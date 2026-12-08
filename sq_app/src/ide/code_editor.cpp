@@ -185,6 +185,7 @@ void code_action(std::string_view path) {
 
 CodeEditor::CodeEditor(sq::Stage& stage) noexcept
     : stage_(stage), glyphs_(sqterm::glyphs()), drawers_(stage) {
+    make_key_row();
     std::vector<Item> actions;
     for (const auto& [label, path] : code_action_paths()) {
         actions.push_back({label, [p = path] { code_action(p); }});
@@ -203,7 +204,66 @@ sq::gui::Size CodeEditor::preferred_size(sq::gui::Painter& /*painter*/,
     return {320.0F, 240.0F};  // it grows to fill the screen
 }
 
+void CodeEditor::make_key_row() {
+    using sq::app::Key;
+    auto row = std::make_unique<sq::gui::Table>();
+    const sq::gui::Insets gap{.left = 2.0F, .top = 4.0F, .right = 2.0F, .bottom = 4.0F};
+    const auto add = [&](std::unique_ptr<sq::gui::Button> button, std::string_view icon) {
+        if (!icon.empty()) {
+            if (sq::gui::DrawablePtr drawn = icon_for(&stage_, icon)) {
+                button->set_text({});
+                button->set_icon(std::move(drawn));
+            }
+        }
+        row->add(std::move(button)).fill().grow_x().pad(gap);
+    };
+    const auto key = [&](std::string label, Key k, std::string_view icon = {}) {
+        add(std::make_unique<sq::gui::Button>(std::move(label), [this, k] { press(k); }), icon);
+    };
+    key("Esc", Key::escape);
+    key("Tab", Key::tab);
+    auto ctrl = std::make_unique<sq::gui::ToggleButton>("Ctrl");
+    ctrl_ = ctrl.get();
+    add(std::move(ctrl), {});
+    key("Left", Key::left, "fa-arrow_left");
+    key("Down", Key::down, "fa-arrow_down");
+    key("Up", Key::up, "fa-arrow_up");
+    key("Right", Key::right, "fa-arrow_right");
+    add(std::make_unique<sq::gui::Button>(":", [this] { press(std::string_view(":")); }), {});
+    row->set_visible(false);
+    key_row_ = &static_cast<sq::gui::Table&>(add_actor(std::move(row)));
+}
+
+sq::app::KeyModifiers CodeEditor::held(sq::app::KeyModifiers modifiers) noexcept {
+    if (ctrl_ != nullptr && ctrl_->checked()) {
+        modifiers.control = true;
+        ctrl_->set_checked(false);  // held for one key
+    }
+    return modifiers;
+}
+
+void CodeEditor::press(sq::app::Key key) {
+    if (Session* session = shown_session()) {
+        session->nvim.input(sq::nvim::key_keys(key, held({})));
+    }
+}
+
+void CodeEditor::press(std::string_view text) {
+    if (Session* session = shown_session()) {
+        session->nvim.input(sq::nvim::text_keys(text, held({})));
+    }
+}
+
 void CodeEditor::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    // The key row along the foot while the keyboard is up; the grid above it.
+    grid_height_ = height();
+    if (key_row_->visible()) {
+        const float h = key_row_->preferred_size(painter, skin).height;
+        grid_height_ = std::max(0.0F, height() - h);
+        key_row_->set_bounds(0.0F, grid_height_, width(), h);
+        key_row_->invalidate_layout();
+        key_row_->validate_layout(painter, skin);
+    }
     drawers_.place(width(), height(), painter, skin);
     sq::gui::Widget::layout(painter, skin);
 }
@@ -232,7 +292,8 @@ void CodeEditor::fit() noexcept {
         return;
     }
     columns_ = static_cast<std::uint16_t>(std::max(2.0F, width() / cell_w_));
-    rows_ = static_cast<std::uint16_t>(std::max(2.0F, height() / cell_h_));
+    const float tall = grid_height_ > 0.0F ? grid_height_ : height();  // before a layout
+    rows_ = static_cast<std::uint16_t>(std::max(2.0F, tall / cell_h_));
     Session* session = shown_session();
     if (session == nullptr || !session->nvim.running()) {
         return;
@@ -251,6 +312,10 @@ void CodeEditor::act(double delta_seconds) {
     if (session == nullptr) {
         go_home(stage_);
         return;
+    }
+    if (const bool shown = stage_.keyboard_shown(); shown != key_row_->visible()) {
+        key_row_->set_visible(shown);
+        invalidate_layout();  // the grid's height, again
     }
     fit();
     if (!focused_once_) {
@@ -293,6 +358,11 @@ void CodeEditor::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
                                                ? color_of(grid->default_background())
                                                : skin.surface;
     painter.fill_rectangle({stage_x, stage_y, width(), height()}, background);
+    if (key_row_->visible()) {
+        // The key row on the skin's own ground, not nvim's.
+        paint_background(painter, skin,
+                         {stage_x, stage_y + key_row_->y(), width(), key_row_->height()});
+    }
     if (glyphs_.failed()) {
         painter.draw_text("Code: the bundled font does not open (assets/fonts/)", stage_x + 8.0F,
                           stage_y + 8.0F, skin.text);
@@ -436,7 +506,7 @@ bool CodeEditor::pinch(const sq::gui::PinchEvent& event) {
 
 bool CodeEditor::key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) {
     Session* session = shown_session();
-    const std::string keys = sq::nvim::key_keys(key, modifiers);
+    const std::string keys = sq::nvim::key_keys(key, held(modifiers));
     if (session == nullptr || keys.empty()) {
         return false;
     }
@@ -449,7 +519,7 @@ bool CodeEditor::text_input(std::string_view text) {
     if (session == nullptr || text.empty()) {
         return false;
     }
-    session->nvim.input(sq::nvim::text_keys(text));
+    session->nvim.input(sq::nvim::text_keys(text, held({})));
     return true;
 }
 
@@ -458,7 +528,7 @@ bool CodeEditor::key_text(std::string_view text, sq::app::KeyModifiers modifiers
     if (session == nullptr || text.empty()) {
         return false;
     }
-    session->nvim.input(sq::nvim::text_keys(text, modifiers));
+    session->nvim.input(sq::nvim::text_keys(text, held(modifiers)));
     return true;
 }
 
