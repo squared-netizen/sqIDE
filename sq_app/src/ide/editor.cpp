@@ -1599,6 +1599,60 @@ void EditorView::close_properties() {
     sheet_open_ = false;
 }
 
+// ---- the New sheet ------------------------------------------------------------------------------
+
+void EditorView::open_new() {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    if (popups == nullptr || new_sheet_ != nullptr || workspace_.empty()) {
+        return;
+    }
+    NewLayoutSheet::Hooks hooks;
+    hooks.context = this;
+    hooks.make = &EditorView::new_make;
+    hooks.cancel = &EditorView::new_cancel;
+    // At the top, under the bar, as the properties: the keyboard has the bottom.
+    const sq::gui::Rectangle here = sq::gui::root_bounds(*this);
+    auto sheet = std::make_unique<NewLayoutSheet>(
+        hooks, sq::gui::Size{here.width, (here.height * 0.6F) - top_bar});
+    NewLayoutSheet* made = sheet.get();
+    if (popups->open(*this, std::move(sheet), {here.x, here.y + top_bar, here.width, 0.0F},
+                     sq::gui::PopupPlace::below, &EditorView::new_closed, this) == nullptr) {
+        return;
+    }
+    new_sheet_ = made;
+    popups_ = popups;
+}
+
+void EditorView::new_make(void* context, std::string name, std::string_view kind,
+                          std::string_view shape) {
+    auto& self = *static_cast<EditorView*>(context);
+    if (self.new_sheet_ != nullptr && self.popups_ != nullptr) {
+        self.popups_->close(*self.new_sheet_);  // after the tap: the Ui waits
+    }
+    // sqgui new NAME KIND SHAPE: no open layout in its words. It says why
+    // a name will not do (the bar shows it); once made, it is opened.
+    const std::string app = (fs::path(self.workspace_) / "sq_app").string();
+    const std::string request = "{\"app\": " + json_string(app) + ", \"args\": [\"new\", " +
+                                json_string(name) + ", " + json_string(kind) + ", " +
+                                json_string(shape) + "]}";
+    self.open_after_ = std::move(name);
+    self.reselect_.clear();
+    self.message_ = "...";
+    self.message_bad_ = false;
+    static_cast<void>(self.stage_.telegraph().do_(addresses::edit, std::string_view(request)));
+}
+
+void EditorView::new_cancel(void* context) {
+    auto& self = *static_cast<EditorView*>(context);
+    if (self.new_sheet_ != nullptr && self.popups_ != nullptr) {
+        self.popups_->close(*self.new_sheet_);
+    }
+}
+
+void EditorView::new_closed(void* context) noexcept {
+    static_cast<EditorView*>(context)->new_sheet_ = nullptr;
+}
+
 void EditorView::sheet_closed(void* context) noexcept {
     auto& self = *static_cast<EditorView*>(context);
     self.sheet_ = nullptr;
@@ -2044,6 +2098,7 @@ std::unique_ptr<sq::gui::Widget> EditorView::make_tabs() {
                                                          tap();
                                                      }));
     };
+    item("New", [this] { open_new(); });
     item("Fit", [this] { view_->fit(); });
     item("Turn", [this] {
         landscape_ = !landscape_;
@@ -2738,6 +2793,7 @@ void EditorView::edited(std::string_view json) {
         message_ = first_line == std::string::npos ? said : said.substr(0, first_line);
         message_bad_ = true;
         reselect_.clear();
+        open_after_.clear();
         return;
     }
     const auto result = sq::data::parse_json(output);
@@ -2749,6 +2805,15 @@ void EditorView::edited(std::string_view json) {
     const std::string keep = reselect_;
     read_again();
     reselect_ = keep;
+    // A file New made: opened, now it is read.
+    if (const std::string name = std::exchange(open_after_, {}); !name.empty()) {
+        for (std::size_t i = 0; i < book_.size(); ++i) {
+            if (book_.name(i) == name) {
+                open(i);
+                break;
+            }
+        }
+    }
 }
 
 // ---- the pads and the preview
