@@ -35,7 +35,9 @@
 --- definition, references, rename and what is under the cursor. Options:
 --- tabs, tabline, mouse, lsp (each true at first). The tabs are at the
 --- bottom, in a status line across the screen, as every exit is: in a
---- thumb's reach (tabline = "top" puts them back at nvim's top).
+--- thumb's reach (tabline = "top" puts them back at nvim's top). A UI
+--- that draws the tabs itself (ext_tabline: sqIDE's Code screen) has them
+--- left out of that line.
 
 local M = {}
 
@@ -480,10 +482,22 @@ end
 --- cursor is; and an "x" at the end that closes the tab shown. A click field
 --- names a Vim function, so a Lua one is `v:lua.<name>`: a bare Lua name is
 --- no function to nvim, and the tap does nothing.
+--- Whether a UI draws the tabs itself (ext_tabline: sqIDE's Code screen,
+--- nvim embedded): the status line then leaves them out.
+function M.frontend_tabs()
+  for _, ui in ipairs(vim.api.nvim_list_uis()) do
+    if ui.ext_tabline then
+      return true
+    end
+  end
+  return false
+end
+
 function M.bottom_tabs()
   local parts = {}
   local current = vim.api.nvim_get_current_tabpage()
-  for number, tab in ipairs(vim.api.nvim_list_tabpages()) do
+  local tabs = M.frontend_tabs() and {} or vim.api.nvim_list_tabpages()
+  for number, tab in ipairs(tabs) do
     local group = tab == current and "%#TabLineSel#" or "%#TabLine#"
     local label = tab_name(tab):gsub("%%", "%%%%")
     parts[#parts + 1] = string.format("%s%%%d@v:lua.SqideTabClick@ %d %s %%X", group, number, number, label)
