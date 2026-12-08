@@ -116,6 +116,7 @@ local tests = {
 
   {"data", "zstd_test", {"data"}},
   {"data", "msgpack_test", {"data"}},
+  {"data", "msgpack_rpc_test", {"data"}},
 
   {"preferences", "preferences_test", {"preferences"}},
 
@@ -170,7 +171,10 @@ local tests = {
    flags = {"-DSQCONSOLE_PATH=\"" .. here .. "/" .. sqconsole .. "\""}},
 
   {"term", "term_test", {"term"}},
+  {"nvim", "nvim_grid_test", {"nvim", "term", "data"}},
+  {"nvim", "nvim_client_test", {"nvim", "term", "data"}},
   {"term", "pty_test", {"term"}},
+  {"term", "piped_process_test", {"term"}},
   {"term", "key_test", {"term"}},
   {"term", "text_test", {"term"}},
 
