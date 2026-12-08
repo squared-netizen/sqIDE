@@ -263,6 +263,7 @@ files need a way in are added to sqterm first, doing nothing there.
 | Theme colours (16 + 4)  | `~/.config/sqterm/theme.json`    | `term.theme`, live  |
 | Terminal: font size     | preferences, `terminal.font`     | live                |
 | Code: font size         | preferences, `code.font`         | live                |
+| Code: key row           | preferences, `code.key_row`      | live                |
 | GUI editor: pad size, pointer speed, edge speed | preferences, `editor.*` | live |
 | Keyboard on start       | `~/.config/sqide/settings.json`  | next start          |
 | Start in                | `~/.config/sqide/settings.json`  | next start          |

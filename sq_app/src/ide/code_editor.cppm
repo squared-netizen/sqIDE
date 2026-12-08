@@ -157,7 +157,10 @@ std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage);
 
 /// Code's font size, in percent (as the terminal's terminal.font).
 inline constexpr std::string_view code_font_key = "code.font";
-/// Settings' Code section: its font's size (sqterm::add_settings).
+/// Whether the key row (Esc, Tab, Ctrl, the arrows) comes up with the
+/// keyboard: off for a keyboard that has them (Clever Keys, a plugged-in one).
+inline constexpr std::string_view code_key_row_key = "code.key_row";
+/// Settings' Code section: its font's size and the key row (sqterm::add_settings).
 [[nodiscard]] sq::SettingSection code_settings() noexcept;
 
 }  // namespace sqide
