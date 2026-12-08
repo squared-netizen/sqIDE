@@ -247,6 +247,9 @@ private:
     /// The properties sheet, over the preview: the selected widget's fields.
     void open_properties();
     void close_properties();
+    /// The sheet over the preview with fields_, titled; `path` is whose keys
+    /// they are (a widget's path, or "" for the file's own: a pane's shape).
+    void open_sheet(std::string title, std::string path);
     void save_properties();
     /// What a key might be: names.json's addresses, the layouts, ...
     [[nodiscard]] std::vector<std::string> suggestions(std::string_view key) const;
