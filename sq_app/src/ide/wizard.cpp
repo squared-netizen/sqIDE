@@ -30,7 +30,7 @@ NewView::NewView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     title_ = title.get();
     body->add(std::move(title)).fill_x().grow_x().pad(margin);
     body->row();
-    auto scroll = std::make_unique<sq::gui::ScrollPane>();
+    auto scroll = std::make_unique<Scroller>(Scroller::Axis::y);
     scroll_ = scroll.get();
     body->add(std::move(scroll)).fill().grow();
     body_ = &static_cast<sq::gui::Table&>(add_actor(std::move(body)));
@@ -283,17 +283,18 @@ void NewView::rebuild() {
 
     if (step_ == Step::pick) {
         title_->set_text("New workspace");
-        const sq::gui::Insets under{.left = margin * 1.5F, .right = margin};
         say();
         for (std::size_t i = 0; i < templates_.size(); ++i) {
+            // A card: its title, then its id and version and what it makes, quieter.
             const Template& t = templates_[i];
-            line(std::make_unique<sq::gui::Button>(t.title.empty() ? t.id : t.title,
-                                                   [this, i] { choose(i); }),
-                 sq::gui::Insets{.left = margin, .top = card_gap, .right = margin, .bottom = 2.0F});
-            line(quiet(t.id + "  " + t.version), under);
+            auto card = std::make_unique<sq::gui::Card>(t.title.empty() ? t.id : t.title,
+                                                        [this, i] { choose(i); });
+            std::vector<std::string> lines{t.id + "  " + t.version};
             if (!t.description.empty()) {
-                line(quiet(t.description), under);
+                lines.push_back(t.description);
             }
+            card->set_lines(std::move(lines));
+            line(std::move(card), sq::gui::Insets{.left = margin, .top = card_gap, .right = margin});
         }
     } else {
         const Template& t = templates_[*chosen_];

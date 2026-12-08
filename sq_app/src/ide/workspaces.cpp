@@ -319,7 +319,7 @@ WorkspacesView::WorkspacesView(sq::Stage& stage) noexcept : stage_(stage), drawe
     auto body = std::make_unique<sq::gui::Table>();
     body->add(std::make_unique<sq::gui::Label>("Workspaces")).fill_x().grow_x().pad(margin);
     body->row();
-    auto scroll = std::make_unique<sq::gui::ScrollPane>();
+    auto scroll = std::make_unique<Scroller>(Scroller::Axis::y);
     scroll_ = scroll.get();
     body->add(std::move(scroll)).fill_x().fill_y().grow_x().grow_y();
     body_ = &static_cast<sq::gui::Table&>(add_actor(std::move(body)));
@@ -397,11 +397,6 @@ void WorkspacesView::show_cards() {
     for (const Card& c : cards_) {
         list->row();
         const std::string path = c.path;
-        list->add(std::make_unique<sq::gui::Button>(c.title.empty() ? c.id : c.title,
-                                                    [this, path] { open(path); }))
-            .fill_x()
-            .grow_x()
-            .pad(sq::gui::Insets{.left = margin, .top = card_gap, .right = margin, .bottom = 2.0F});
         std::string what = c.id + "  " + c.version;
         if (!c.template_id.empty()) {
             what += "  ·  " + c.template_id;
@@ -409,16 +404,14 @@ void WorkspacesView::show_cards() {
         if (c.form == "compressed") {
             what += "  ·  .sq";
         }
-        // What it is, and where, quiet under it (a label is one line).
-        for (std::string line : {std::move(what), c.path}) {
-            list->row();
-            auto detail = std::make_unique<sq::gui::Label>(std::move(line));
-            detail->set_muted(true);
-            list->add(std::move(detail))
-                .fill_x()
-                .grow_x()
-                .pad(sq::gui::Insets{.left = margin * 1.5F, .right = margin});
-        }
+        // A card: its title, then what it is and where, quieter.
+        auto card = std::make_unique<sq::gui::Card>(c.title.empty() ? c.id : c.title,
+                                                    [this, path] { open(path); });
+        card->set_lines({std::move(what), c.path});
+        list->add(std::move(card))
+            .fill_x()
+            .grow_x()
+            .pad(sq::gui::Insets{.left = margin, .top = card_gap, .right = margin});
     }
     list->row();
     list->add(std::make_unique<sq::gui::Space>()).grow_y();
