@@ -160,7 +160,10 @@ along the top: nvim's tabs as toggle buttons (`ext_tabline`, so nvim draws
 no tab line, and nvim-sqide leaves them out of its status line), a tap
 shows one, x closes the one shown. Completion (`ext_popupmenu`) is a list
 under the word, its items buttons, the chosen one checked; a tap puts one
-in. Still to come: the command line as a bar (`ext_cmdline`).
+in. The command line (`ext_cmdline`) is a bar of its own over
+the grid's foot while it is up: what is typed after `:`, `/` or `?` (or an
+`input()` prompt), in the editor's font on the skin's ground, the cursor a
+bar, scrolled to keep it in sight.
 
 nvim-sqide (`pkg install nvim-sqide`, a plugin package nvim-sq loads; the
 plugin this design called `sqide.nvim`) makes every window a tab and holds
