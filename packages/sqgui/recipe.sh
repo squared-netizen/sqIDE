@@ -9,7 +9,8 @@
 #                  --json), view (the terminal face), and set, unset, insert,
 #                  remove, move and undo, which change one thing and keep
 #                  every other byte; new (a layout from a starting shape)
-#                  and landing (the screen squared_main pushes first)
+#                  and landing (the screen squared_main pushes first); add
+#                  (squared's built-in screens by name) and rename
 #
 # Each one static program (libc++ linked in; only Android's libc, libm and
 # libdl at run time).
@@ -20,11 +21,11 @@
 # its tag's archive (an `extra` file: packages/sqmake.sh); sqgui from its
 # tag's.
 
-version=0.5.0
+version=0.6.0
 license=MIT
 file=sqgui-$version.tar.gz
 url=https://github.com/squared-netizen/sqgui/archive/refs/tags/v$version.tar.gz
-sha256=d17ad7e5f82cc6e7b8b897c93f7d830458474bd2d912ed40527480cd6c0fc0e8
+sha256=8ea4ae2560600867e5155a71e72720a5455e6caf5306ca0e15e2781b02920c47
 top=sqgui-$version
 # "SUB URL SHA256": sqmake, for the build machine.
 extra="
