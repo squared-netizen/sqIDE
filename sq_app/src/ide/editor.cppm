@@ -122,6 +122,8 @@ public:
 
     [[nodiscard]] std::size_t size() const noexcept { return files_.size(); }
     [[nodiscard]] const std::string& name(std::size_t i) const { return files_[i].name; }
+    /// File `i`'s kind: a screen, pushed, or a pane, opened over one.
+    [[nodiscard]] sq::gui::LayoutKind kind(std::size_t i) const { return files_[i].kind; }
 
     /// Layout `i` written into this book's tables: the layout, or nothing
     /// with the reasons in problems(). Valid until the next compile or read.
@@ -238,20 +240,26 @@ private:
     static void sheet_pick_icon(void* context, std::size_t field);
     static void sheet_closed(void* context) noexcept;
     static void picker_closed(void* context) noexcept;
-    /// The right drawer's tabs: File (the next file, Fit, ...), Tree, Model.
-    enum class Tab : std::uint8_t { file, tree, model };
+    /// The right drawer's tabs: Screens (the workspace's screens and panes;
+    /// Fit, ...), Tree, Model.
+    enum class Tab : std::uint8_t { screens, tree, model };
     [[nodiscard]] std::unique_ptr<sq::gui::Widget> make_tabs();
     /// The right drawer, opened at `tab`.
     void open_tab(Tab tab);
     /// The Tree's rows made again: every node of the file, a button each,
     /// indented by depth. In act, never from a button's own tap.
     void show_tree();
+    /// The Screens' cards made again: every layout file, a card each, its
+    /// kind and the open one said; then names.json's C++ screens (in act).
+    void show_screens();
     /// The Model's rows and its card made again (in act, as the Tree's).
     void show_model();
     static void drawer_changed(void* context, sq::gui::Drawer& drawer, bool open) noexcept;
     void close_drawer() noexcept;
     sq::gui::TabbedPane* tabs_ = nullptr;
     Scroller* tree_list_ = nullptr;
+    Scroller* screens_list_ = nullptr;
+    bool screens_dirty_ = true;
     sq::gui::MarginContainer* model_page_ = nullptr;
     bool tree_dirty_ = true;
     bool model_dirty_ = true;

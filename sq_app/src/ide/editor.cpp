@@ -1110,6 +1110,7 @@ void EditorView::open(std::size_t i) {
     sizes_pending_ = sizes_;
     tree_dirty_ = true;
     model_dirty_ = true;
+    screens_dirty_ = true;
     invalidate_layout();
 }
 
@@ -1269,6 +1270,10 @@ void EditorView::act(double delta_seconds) {
     if (model_dirty_) {
         model_dirty_ = false;
         show_model();
+    }
+    if (screens_dirty_) {
+        screens_dirty_ = false;
+        show_screens();
     }
 }
 
@@ -2024,31 +2029,31 @@ std::unique_ptr<sq::gui::Label> quiet(std::string text) {
 std::unique_ptr<sq::gui::Widget> EditorView::make_tabs() {
     auto tabs = std::make_unique<sq::gui::TabbedPane>();
     tabs_ = tabs.get();
-    // File: the next and the previous file, the preview's fit and shape, the files read again.
-    auto file = std::make_unique<sq::gui::Table>();
+    // Screens: the workspace's screens and panes, a card each (show_screens);
+    // under them, the preview's fit and shape, the files read again.
+    auto page = std::make_unique<sq::gui::Table>();
+    auto list = std::make_unique<Scroller>(Scroller::Axis::y);
+    screens_list_ = list.get();
+    page->add(std::move(list)).fill().grow();
+    page->row();
+    auto tools = std::make_unique<sq::gui::Flow>();
     const auto item = [&](std::string label, std::function<void()> tap) {
-        file->add(std::make_unique<sq::gui::Button>(std::move(label),
-                                                    [this, tap = std::move(tap)] {
-                                                        close_drawer();
-                                                        tap();
-                                                    }))
-            .fill_x()
-            .grow_x()
-            .pad(4.0F);
-        file->row();
+        tools->add(std::make_unique<sq::gui::Button>(std::move(label),
+                                                     [this, tap = std::move(tap)] {
+                                                         close_drawer();
+                                                         tap();
+                                                     }));
     };
-    item("Next file", [this] { open(file_ + 1); });
-    item("Previous file", [this] { open(file_ + book_.size() - 1); });
     item("Fit", [this] { view_->fit(); });
-    item("Portrait / landscape", [this] {
+    item("Turn", [this] {
         landscape_ = !landscape_;
         view_->set_design_size(landscape_ ? landscape : portrait);
         view_->fit();
         invalidate_layout();
     });
     item("Read again", [this] { read_again(); });
-    file->add(std::make_unique<sq::gui::Space>()).grow_y();
-    static_cast<void>(tabs->add_tab("File", std::move(file)));
+    page->add(std::move(tools)).fill_x().grow_x().pad(4.0F);
+    static_cast<void>(tabs->add_tab("Screens", std::move(page)));
     auto tree = std::make_unique<Scroller>(Scroller::Axis::y);
     tree_list_ = tree.get();
     static_cast<void>(tabs->add_tab("Tree", std::move(tree)));
@@ -2064,6 +2069,7 @@ void EditorView::open_tab(Tab tab) {
     }
     tree_dirty_ = true;
     model_dirty_ = true;
+    screens_dirty_ = true;
     if (sq::gui::Drawer* right = drawers_.right()) {
         right->open();
     }
@@ -2080,7 +2086,54 @@ void EditorView::drawer_changed(void* context, sq::gui::Drawer& /*drawer*/, bool
     if (open) {
         self.tree_dirty_ = true;  // what is selected now, marked
         self.model_dirty_ = true;
+        self.screens_dirty_ = true;
     }
+}
+
+void EditorView::show_screens() {
+    if (screens_list_ == nullptr) {
+        return;
+    }
+    constexpr float margin = 8.0F;
+    constexpr float gap = 6.0F;
+    auto rows = std::make_unique<sq::gui::Table>();
+    const auto add = [&](std::unique_ptr<sq::gui::Card> card) {
+        rows->add(std::move(card))
+            .fill_x()
+            .grow_x()
+            .pad(sq::gui::Insets{.left = margin, .top = gap, .right = margin});
+        rows->row();
+    };
+    // The layout files: tapped, opened in the canvas.
+    for (std::size_t i = 0; i < book_.size(); ++i) {
+        const bool pane = book_.kind(i) == sq::gui::LayoutKind::pane;
+        std::string what = pane ? "pane" : "screen";
+        if (i == file_) {
+            what += "  ·  open";
+        }
+        auto card = std::make_unique<sq::gui::Card>(book_.name(i), [this, i] {
+            close_drawer();
+            open(i);
+        });
+        card->set_lines({std::move(what)});
+        add(std::move(card));
+    }
+    // names.json's C++ screens: drawn by code, so not in the canvas.
+    for (const std::string& name : book_.schema().screens) {
+        auto card = std::make_unique<sq::gui::Card>(name, [this, name] {
+            close_drawer();
+            message_ = name + " is a C++ screen: Code has it";
+            message_bad_ = false;
+        });
+        card->set_lines({"C++ screen  ·  from code"});
+        add(std::move(card));
+    }
+    if (book_.size() == 0 && book_.schema().screens.empty()) {
+        rows->add(quiet("No screens yet")).fill_x().grow_x().pad(margin);
+        rows->row();
+    }
+    rows->add(std::make_unique<sq::gui::Space>()).grow_y();
+    static_cast<void>(screens_list_->set_content(std::move(rows)));
 }
 
 void EditorView::show_tree() {
