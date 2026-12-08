@@ -128,6 +128,16 @@ public:
     /// The layout squared_main pushes first (its C++, sq_app/src), as
     /// `sqgui landing` reads it; empty when it pushes none.
     [[nodiscard]] const std::string& landing() const noexcept { return landing_; }
+    /// Where file `i`'s taps go: each `push`, `replace` or `open` (the
+    /// verb, then the screen or pane), in the file's order, each once.
+    struct Exit {
+        std::string verb;
+        std::string to;
+    };
+    [[nodiscard]] std::vector<Exit> exits(std::size_t i) const;
+    /// The files in the flow's order: the landing first, then what each
+    /// one's taps reach, breadth first; then what no tap reaches.
+    [[nodiscard]] std::vector<std::size_t> flow() const;
 
     /// Layout `i` written into this book's tables: the layout, or nothing
     /// with the reasons in problems(). Valid until the next compile or read.
