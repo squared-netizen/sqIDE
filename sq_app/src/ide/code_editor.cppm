@@ -1,0 +1,104 @@
+// sqIDE: Code, the workspace's neovim drawn by sqIDE itself (docs/design.md,
+// Sprint 5: CodeEditor). nvim runs embedded (`nvim --embed`, squared's
+// sq.nvim: NvimClient), and its grid, kept as sq.term's cells, is painted
+// as the terminal paints its screen (sqterm's paint_cells), in the same
+// glyphs.
+//
+// This file is sqIDE's own (sqterm has none of it).
+//
+//   Keys and typed text go to nvim as nvim_input reads them (sq.nvim's
+//   key_keys, text_keys): nvim owns its modes; the cursor's shape follows.
+//   A tap is a click at its cell; a drag, nvim's wheel (a line a cell);
+//   a pinch, the font's size (kept in `code.font`); two fingers tapped, the
+//   keyboard. The right drawer: nvim-sqide's actions (:SqAction).
+//
+//   One nvim a workspace, the process's: a rotation makes the widget again,
+//   not nvim. It listens on build/.nvim.sock as Code in the terminal did,
+//   so Home's problems and the GUI editor reach it there. Quit (:q), it is
+//   gone, and Home is shown.
+
+module;
+
+#include "../sqterm.hpp"
+
+export module sqide:code_editor;
+
+import :ui;
+import sq.nvim;
+
+export namespace sqide {
+
+/// The workspace Code shows, at a file's line when one is given (a problem
+/// tapped): nvim started there if it is not running. UI thread.
+void open_code_editor(sq::Stage& stage, std::string workspace, std::string file = {},
+                      std::int64_t line = 0);
+
+/// The widget: nvim's grid, painted; keys, taps and drags, to it.
+class CodeEditor final : public sq::gui::Widget {
+public:
+    explicit CodeEditor(sq::Stage& stage) noexcept;
+    ~CodeEditor() override;
+    CodeEditor(const CodeEditor&) = delete;
+    CodeEditor& operator=(const CodeEditor&) = delete;
+    CodeEditor(CodeEditor&&) = delete;
+    CodeEditor& operator=(CodeEditor&&) = delete;
+
+    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
+                                               const sq::gui::Skin& skin) const override;
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
+    void act(double delta_seconds) override;
+    void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
+               float stage_y) const override;
+
+    bool pointer_event(const sq::gui::PointerEvent& event) override;
+    /// A pinch scales the font, not the UI, as on the terminal.
+    bool pinch(const sq::gui::PinchEvent& event) override;
+    bool key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) override;
+    bool text_input(std::string_view text) override;
+    bool key_text(std::string_view text, sq::app::KeyModifiers modifiers) override;
+    [[nodiscard]] bool focusable() const noexcept override { return true; }
+    [[nodiscard]] bool wants_text_input() const noexcept override { return true; }
+    /// The keyboard comes with two fingers (or the drawer's Keyboard), not focus.
+    [[nodiscard]] bool keyboard_on_focus() const noexcept override { return false; }
+
+protected:
+    void input_event(sq::gui::InputEvent& event) override;
+
+private:
+    /// The font made for this scale and size; the grid nvim is asked for, to fit.
+    void fit() noexcept;
+    [[nodiscard]] std::pair<std::uint16_t, std::uint16_t> cell_at(float x, float y) const noexcept;
+
+    sq::Stage& stage_;
+    sqterm::Glyphs& glyphs_;
+    Drawers drawers_;
+    float scale_ = 0.0F;   ///< pixels to a logical unit, as the glyphs were made
+    float cell_w_ = 0.0F;  ///< a cell, in logical units
+    float cell_h_ = 0.0F;
+    std::uint16_t columns_ = 0;  ///< the grid asked of nvim
+    std::uint16_t rows_ = 0;
+    // A touch: a tap clicks, a drag scrolls (nvim's wheel).
+    float press_x_ = 0.0F;
+    float press_y_ = 0.0F;
+    float last_x_ = 0.0F;
+    float last_y_ = 0.0F;
+    float rest_x_ = 0.0F;  ///< part of a cell dragged, not yet sent
+    float rest_y_ = 0.0F;
+    bool down_ = false;
+    bool moved_ = false;
+    int pinch_start_ = 100;
+    std::chrono::steady_clock::time_point pinch_began_{};
+    bool pinch_moved_ = false;
+    bool focused_once_ = false;
+};
+
+/// The screen: over Home, from its Code button.
+struct CodeScreen {
+    static constexpr std::string_view name = "code";
+    static void build(sq::gui::LayoutWriter& root);
+};
+
+/// The custom node's maker (Stage::custom).
+std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage);
+
+}  // namespace sqide

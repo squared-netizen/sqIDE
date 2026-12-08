@@ -11,6 +11,7 @@
 //   :scroller    a widget that scrolls another, dragged from anywhere in it
 //   :new_layout  the GUI editor's New sheet: a name, a kind and a shape
 //   :editor      the GUI editor: a workspace's layouts, shown, steered by two pads
+//   :code_editor Code: the workspace's nvim, embedded, painted as the terminal is
 //
 // This file is sqIDE's own (sqterm has none of it).
 
@@ -26,3 +27,4 @@ export import :properties;
 export import :scroller;
 export import :new_layout;
 export import :editor;
+export import :code_editor;

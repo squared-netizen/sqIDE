@@ -1,0 +1,490 @@
+// sqIDE: Code, nvim embedded and painted (code_editor.cppm says what it is).
+//
+// This file is sqIDE's own (sqterm has none of it).
+
+module;
+
+#include <stdio.h>
+
+#include "../sqterm.hpp"
+
+module sqide;
+
+import sq.nvim;
+
+namespace sqide {
+
+namespace {
+
+/// The glyphs' height in logical units at 100%, as the terminal's.
+constexpr float font_units = 20.0F;
+constexpr int least_font = 50;
+constexpr int most_font = 300;
+constexpr int font_step = 5;
+constexpr std::string_view font_file = "code.font";
+/// How far a finger may move and still be a tap, in units.
+constexpr float slop_units = 10.0F;
+/// nvim-sqide's OSC to the app (:SqShow), written to its stderr when embedded.
+constexpr std::string_view osc_show = "\x1b]7766;show ";
+
+/// The process's: 0 until read.
+int font_percent = 0;
+
+[[nodiscard]] int to_font_step(float percent) noexcept {
+    const auto steps = std::lround(percent / static_cast<float>(font_step));
+    return std::clamp(static_cast<int>(steps) * font_step, least_font, most_font);
+}
+
+[[nodiscard]] int read_font(sq::files::FileSystem& files) noexcept {
+    const sq::files::FileReadResult read = files.read(sq::files::FileType::Local, font_file);
+    if (!read) {
+        return 100;
+    }
+    const auto* text = reinterpret_cast<const char*>(read.bytes.data());
+    int percent = 0;
+    const auto parsed = std::from_chars(text, text + read.bytes.size(), percent);
+    return parsed.ec == std::errc{} ? to_font_step(static_cast<float>(percent)) : 100;
+}
+
+void keep_font(sq::files::FileSystem& files, int percent) noexcept {
+    const std::string text = std::to_string(percent) + "\n";
+    if (const sq::files::FileError error = files.write_atomically(
+            sq::files::FileType::Local, font_file, std::as_bytes(std::span(text)))) {
+        std::fprintf(stderr, "sqide: Code's font size could not be kept: %s\n",
+                     error.message.c_str());
+    }
+}
+
+[[nodiscard]] float snap(float units, float scale) noexcept {
+    return scale > 0.0F ? std::round(units * scale) / scale : units;
+}
+
+[[nodiscard]] sq::graphics::Color color_of(sq::term::Rgb c) noexcept {
+    return {.red = static_cast<float>(c.r) / 255.0F,
+            .green = static_cast<float>(c.g) / 255.0F,
+            .blue = static_cast<float>(c.b) / 255.0F,
+            .alpha = 1.0F};
+}
+
+/// One workspace's nvim, and what it said that is not yet handled.
+struct Session {
+    sq::nvim::NvimClient nvim;
+    std::string errors;  ///< stderr read, not yet a whole OSC
+    std::string why;     ///< why it did not start, or how it ended
+    bool attached = false;
+};
+
+/// The process's, by workspace: the widget is made again on a rotation, nvim is not.
+std::map<std::string, std::unique_ptr<Session>, std::less<>> sessions;
+std::string shown_workspace;  ///< the one Code shows
+
+[[nodiscard]] Session* shown_session() noexcept {
+    const auto found = sessions.find(shown_workspace);
+    return found == sessions.end() ? nullptr : found->second.get();
+}
+
+/// Where the prefix and home are: as squared_main makes them.
+[[nodiscard]] sqterm::Places places_of(sq::Stage& stage) {
+    sqterm::Places places;
+    if (sq::files::FileSystem* files = stage.files()) {
+        using sq::files::FileType;
+        places.home = files->resolve_platform_path(FileType::Local, "home");
+        places.tmp = files->resolve_platform_path(FileType::Local, "usr/tmp");
+        places.prefix = files->resolve_platform_path(FileType::Local, "usr");
+    }
+    return places;
+}
+
+/// nvim started in `workspace`, listening on its socket; at `file`'s line.
+void start(sq::Stage& stage, Session& session, const std::string& workspace,
+           const std::string& file, std::int64_t line) {
+    const sqterm::Places places = places_of(stage);
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::path(workspace) / "build", error);
+    std::filesystem::remove(nvim_socket(workspace), error);  // a dead one's, left behind
+    sq::nvim::NvimClient::Options options;
+    options.program = places.prefix.empty() ? std::string("nvim") : places.prefix + "/bin/nvim";
+    options.environment = environment(places);
+    options.directory = workspace;
+    // A line a cell dragged: the wheel as the finger moves.
+    options.arguments = {"--cmd", "set mousescroll=ver:1,hor:1", "--listen", "build/.nvim.sock"};
+    if (!file.empty()) {
+        options.arguments.push_back("+" + std::to_string(std::max<std::int64_t>(1, line)));
+        options.arguments.push_back(file);
+    }
+    if (const auto why = session.nvim.start(options)) {
+        session.why = *why;
+    }
+}
+
+/// What nvim wrote to stderr: nvim-sqide's :SqShow (OSC 7766), for the GUI
+/// editor; the rest dropped.
+void read_errors(sq::Stage& stage, Session& session) {
+    session.errors += session.nvim.take_errors();
+    for (;;) {
+        const std::size_t at = session.errors.find(osc_show);
+        if (at == std::string::npos) {
+            // Keep only what could be the start of one.
+            const std::size_t escape = session.errors.rfind('\x1b');
+            session.errors.erase(0, escape == std::string::npos ? session.errors.size() : escape);
+            return;
+        }
+        const std::size_t end = session.errors.find('\a', at);
+        if (end == std::string::npos) {
+            session.errors.erase(0, at);
+            return;
+        }
+        const std::size_t from = at + osc_show.size();
+        std::string address = session.errors.substr(from, end - from);
+        session.errors.erase(0, end + 1);
+        show_in_editor(stage, shown_workspace, std::move(address));
+    }
+}
+
+void go_code(sq::Stage& stage) {
+    if (stage.showing<CodeScreen>()) {
+        return;
+    }
+    if (stage.depth() > 2) {
+        stage.replace<CodeScreen>();  // one tool at a time, over Home
+    } else {
+        static_cast<void>(stage.push<CodeScreen>());
+    }
+}
+
+}  // namespace
+
+void open_code_editor(sq::Stage& stage, std::string workspace, std::string file,
+                      std::int64_t line) {
+    if (workspace.empty()) {
+        return;
+    }
+    auto& session = sessions[workspace];
+    if (session && !session->nvim.running()) {
+        session.reset();  // quit: started again
+    }
+    if (!session) {
+        session = std::make_unique<Session>();
+        start(stage, *session, workspace, file, line);
+    }
+    // Running, `file` is not opened here: the caller sent it through nvim's
+    // socket (ed.goto).
+    shown_workspace = std::move(workspace);
+    go_code(stage);
+}
+
+namespace {
+
+/// One of nvim-sqide's actions, by its path (empty: the list of them).
+void code_action(std::string_view path) {
+    Session* session = shown_session();
+    if (session == nullptr || !session->nvim.running()) {
+        return;
+    }
+    // Normal mode first, from wherever nvim is (insert mode, a terminal tab).
+    session->nvim.input("<C-\\><C-n>");
+    const std::string command =
+        path.empty() ? std::string("SqActions") : "SqAction " + std::string(path);
+    session->nvim.notify("nvim_command", {sq::data::JsonValue(command)});
+}
+
+}  // namespace
+
+CodeEditor::CodeEditor(sq::Stage& stage) noexcept
+    : stage_(stage), glyphs_(sqterm::glyphs()), drawers_(stage) {
+    std::vector<Item> actions;
+    for (const auto& [label, path] : code_action_paths()) {
+        actions.push_back({label, [p = path] { code_action(p); }});
+    }
+    drawers_.set(screen_items(stage_), std::move(actions));
+    drawers_.attach(*this);
+}
+
+CodeEditor::~CodeEditor() {
+    // As the terminal's: the texture belongs to this activity's context.
+    glyphs_.forget_texture();
+}
+
+sq::gui::Size CodeEditor::preferred_size(sq::gui::Painter& /*painter*/,
+                                         const sq::gui::Skin& /*skin*/) const {
+    return {320.0F, 240.0F};  // it grows to fill the screen
+}
+
+void CodeEditor::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    drawers_.place(width(), height(), painter, skin);
+    sq::gui::Widget::layout(painter, skin);
+}
+
+void CodeEditor::fit() noexcept {
+    const float scale = stage_.pixels_per_unit();
+    sq::files::FileSystem* files = stage_.files();
+    if (scale <= 0.0F || files == nullptr) {
+        return;
+    }
+    if (font_percent == 0) {
+        font_percent = read_font(*files);
+    }
+    if (scale != scale_) {
+        const float units = font_units * static_cast<float>(font_percent) / 100.0F;
+        const auto pixels = static_cast<std::uint16_t>(std::lround(units * scale));
+        if (!glyphs_.prepare(*files, pixels)) {
+            return;
+        }
+        scale_ = scale;
+        const sq::font::FontMetrics metrics = glyphs_.metrics();
+        cell_w_ = static_cast<float>(metrics.cell_width) / scale;
+        cell_h_ = static_cast<float>(metrics.cell_height) / scale;
+    }
+    if (cell_w_ <= 0.0F || cell_h_ <= 0.0F) {
+        return;
+    }
+    columns_ = static_cast<std::uint16_t>(std::max(2.0F, width() / cell_w_));
+    rows_ = static_cast<std::uint16_t>(std::max(2.0F, height() / cell_h_));
+    Session* session = shown_session();
+    if (session == nullptr || !session->nvim.running()) {
+        return;
+    }
+    if (!session->attached) {
+        session->attached = true;
+        static_cast<void>(session->nvim.attach(columns_, rows_));
+    } else if (session->nvim.grid().columns() != columns_ || session->nvim.grid().rows() != rows_) {
+        session->nvim.resize(columns_, rows_);
+    }
+}
+
+void CodeEditor::act(double delta_seconds) {
+    sq::gui::Widget::act(delta_seconds);
+    Session* session = shown_session();
+    if (session == nullptr) {
+        go_home(stage_);
+        return;
+    }
+    fit();
+    if (!focused_once_) {
+        // Typing goes to nvim from the start, not after a first tap (a
+        // keyboard plugged in, or the soft one brought up by two fingers).
+        focused_once_ = true;
+        static_cast<void>(stage_.focus(*this));
+    }
+    for (const sq::data::RpcMessage& m : session->nvim.poll()) {
+        if (m.kind == sq::data::RpcMessage::Kind::request) {
+            // Nothing here answers nvim's own requests: said, so it does not wait.
+            session->nvim.respond(m.id, sq::data::JsonValue("sqide does not answer " + m.method),
+                                  sq::data::JsonValue());
+        }
+    }
+    read_errors(stage_, *session);
+    if (session->attached && !session->nvim.running()) {
+        // Quit (:q): gone, and Home shown.
+        sessions.erase(shown_workspace);
+        go_home(stage_);
+        return;
+    }
+    if (!glyphs_.ready()) {
+        return;
+    }
+    const sq::nvim::NvimGrid& grid = session->nvim.grid();
+    sqterm::prepare_cells(glyphs_, {.columns = grid.columns(),
+                                    .rows = grid.rows(),
+                                    .source = &grid,
+                                    .row = [](const void* g, std::uint16_t r) {
+                                        return static_cast<const sq::nvim::NvimGrid*>(g)->row(r);
+                                    }});
+}
+
+void CodeEditor::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
+                       float stage_y) const {
+    const Session* session = shown_session();
+    const sq::nvim::NvimGrid* grid = session != nullptr ? &session->nvim.grid() : nullptr;
+    const sq::graphics::Color background = grid != nullptr && grid->columns() != 0
+                                               ? color_of(grid->default_background())
+                                               : skin.surface;
+    painter.fill_rectangle({stage_x, stage_y, width(), height()}, background);
+    if (glyphs_.failed()) {
+        painter.draw_text("Code: the bundled font does not open (assets/fonts/)", stage_x + 8.0F,
+                          stage_y + 8.0F, skin.text);
+        return;
+    }
+    if (session != nullptr && !session->why.empty()) {
+        painter.draw_text("Code: " + session->why, stage_x + 8.0F, stage_y + 8.0F, skin.text);
+        return;
+    }
+    if (grid == nullptr || grid->columns() == 0 || !glyphs_.ready() || scale_ <= 0.0F ||
+        !glyphs_.texture().has_content()) {
+        return;
+    }
+    sqterm::CellCursor cursor;
+    cursor.shown = true;
+    cursor.column = grid->cursor().column;
+    cursor.row = grid->cursor().row;
+    cursor.percent = grid->cursor_percentage();
+    switch (grid->cursor_shape()) {
+        case sq::nvim::CursorShape::vertical:
+            cursor.shape = sqterm::CellCursor::Shape::vertical;
+            break;
+        case sq::nvim::CursorShape::horizontal:
+            cursor.shape = sqterm::CellCursor::Shape::horizontal;
+            break;
+        case sq::nvim::CursorShape::block:
+            cursor.shape = sqterm::CellCursor::Shape::block;
+            break;
+    }
+    const sqterm::CellPlace place{.x = snap(stage_x, scale_),
+                                  .y = snap(stage_y, scale_),
+                                  .cell_width = cell_w_,
+                                  .cell_height = cell_h_,
+                                  .scale = scale_,
+                                  .foreground = color_of(grid->default_foreground()),
+                                  .background = color_of(grid->default_background()),
+                                  .cursor = color_of(grid->default_foreground())};
+    sqterm::paint_cells(
+        painter, glyphs_,
+        {.columns = std::min(grid->columns(), columns_),
+         .rows = std::min(grid->rows(), rows_),
+         .source = grid,
+         .row = [](const void* g,
+                   std::uint16_t r) { return static_cast<const sq::nvim::NvimGrid*>(g)->row(r); }},
+        place, cursor);
+}
+
+std::pair<std::uint16_t, std::uint16_t> CodeEditor::cell_at(float x, float y) const noexcept {
+    if (cell_w_ <= 0.0F || cell_h_ <= 0.0F || columns_ == 0 || rows_ == 0) {
+        return {0, 0};
+    }
+    const auto column = static_cast<int>(std::max(0.0F, x) / cell_w_);
+    const auto row = static_cast<int>(std::max(0.0F, y) / cell_h_);
+    return {static_cast<std::uint16_t>(std::min<int>(row, rows_ - 1)),
+            static_cast<std::uint16_t>(std::min<int>(column, columns_ - 1))};
+}
+
+bool CodeEditor::pointer_event(const sq::gui::PointerEvent& event) {
+    using sq::gui::PointerAction;
+    Session* session = shown_session();
+    if (session == nullptr || !session->nvim.running() || cell_h_ <= 0.0F) {
+        return true;
+    }
+    sq::nvim::NvimClient& nvim = session->nvim;
+    if (event.action == PointerAction::down) {
+        down_ = true;
+        moved_ = false;
+        press_x_ = last_x_ = event.x;
+        press_y_ = last_y_ = event.y;
+        rest_x_ = rest_y_ = 0.0F;
+        return true;
+    }
+    if (!down_) {
+        return true;
+    }
+    if (event.action == PointerAction::move) {
+        if (!moved_ && std::hypot(event.x - press_x_, event.y - press_y_) <= slop_units) {
+            return true;
+        }
+        moved_ = true;
+        // A drag is nvim's wheel, a line (a column) a cell: up the screen, down the file.
+        rest_y_ += last_y_ - event.y;
+        rest_x_ += last_x_ - event.x;
+        last_x_ = event.x;
+        last_y_ = event.y;
+        const auto [row, column] = cell_at(event.x, event.y);
+        while (std::abs(rest_y_) >= cell_h_) {
+            nvim.input_mouse("wheel", rest_y_ > 0.0F ? "down" : "up", "", row, column);
+            rest_y_ -= std::copysign(cell_h_, rest_y_);
+        }
+        while (std::abs(rest_x_) >= cell_w_) {
+            nvim.input_mouse("wheel", rest_x_ > 0.0F ? "right" : "left", "", row, column);
+            rest_x_ -= std::copysign(cell_w_, rest_x_);
+        }
+        return true;
+    }
+    down_ = false;
+    if (event.action == PointerAction::up && !moved_) {
+        // A tap: a click at its cell (the cursor there, a tab chosen).
+        const auto [row, column] = cell_at(press_x_, press_y_);
+        nvim.input_mouse("left", "press", "", row, column);
+        nvim.input_mouse("left", "release", "", row, column);
+    }
+    return true;
+}
+
+bool CodeEditor::pinch(const sq::gui::PinchEvent& event) {
+    using sq::gui::PinchPhase;
+    if (font_percent == 0) {
+        return false;
+    }
+    if (event.phase == PinchPhase::begin) {
+        pinch_start_ = font_percent;
+        pinch_began_ = std::chrono::steady_clock::now();
+        pinch_moved_ = false;
+        down_ = false;  // a finger's touch was the pinch's
+        return true;
+    }
+    if (event.phase == PinchPhase::change) {
+        pinch_moved_ = true;
+    }
+    constexpr auto tap_time = std::chrono::milliseconds(400);
+    if (event.phase == PinchPhase::end && !pinch_moved_ &&
+        std::chrono::steady_clock::now() - pinch_began_ < tap_time) {
+        stage_.toggle_keyboard();
+        return true;
+    }
+    const int percent = to_font_step(static_cast<float>(pinch_start_) * event.scale);
+    if (percent != font_percent) {
+        font_percent = percent;
+        scale_ = 0.0F;  // made again, at the new size: nvim resized to fit
+        fit();
+    }
+    if (event.phase == PinchPhase::end && font_percent != pinch_start_) {
+        if (sq::files::FileSystem* files = stage_.files()) {
+            keep_font(*files, font_percent);
+        }
+    }
+    return true;
+}
+
+bool CodeEditor::key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) {
+    Session* session = shown_session();
+    const std::string keys = sq::nvim::key_keys(key, modifiers);
+    if (session == nullptr || keys.empty()) {
+        return false;
+    }
+    session->nvim.input(keys);
+    return true;
+}
+
+bool CodeEditor::text_input(std::string_view text) {
+    Session* session = shown_session();
+    if (session == nullptr || text.empty()) {
+        return false;
+    }
+    session->nvim.input(sq::nvim::text_keys(text));
+    return true;
+}
+
+bool CodeEditor::key_text(std::string_view text, sq::app::KeyModifiers modifiers) {
+    Session* session = shown_session();
+    if (session == nullptr || text.empty()) {
+        return false;
+    }
+    session->nvim.input(sq::nvim::text_keys(text, modifiers));
+    return true;
+}
+
+void CodeEditor::input_event(sq::gui::InputEvent& event) {
+    // Tab and the arrows are nvim's, not the focus's.
+    if (event.type == sq::gui::InputType::navigation) {
+        event.handle();
+        event.stop();
+        return;
+    }
+    sq::gui::Widget::input_event(event);
+}
+
+void CodeScreen::build(sq::gui::LayoutWriter& root) {
+    root.add_custom("code_view").grow();
+}
+
+std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage) {
+    return std::make_unique<CodeEditor>(stage);
+}
+
+}  // namespace sqide
