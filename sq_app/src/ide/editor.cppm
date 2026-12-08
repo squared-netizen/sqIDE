@@ -174,6 +174,7 @@ private:
     std::vector<char> text_;
     std::vector<float> numbers_;
     std::vector<sq::gui::NodeExtra> extras_;  ///< a node's tooltip, beside the nodes
+    std::vector<sq::gui::ClassRule> rules_;   ///< a node's cell per width class ("when")
 };
 
 /// The GUI editor's screen: a Table of squared's widgets (the file and
