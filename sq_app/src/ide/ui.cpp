@@ -270,16 +270,6 @@ std::unique_ptr<sq::gui::Drawer> Drawers::make(Side side) {
             .grow_x()
             .pad(4.0F);
         table->add(std::move(foot)).fill_x().grow_x();
-        // Opened: Keyboard says what a tap on it will do.
-        made->set_on_change(
-            [](void* context, sq::gui::Drawer&, bool open) noexcept {
-                auto& self = *static_cast<Drawers*>(context);
-                if (open && self.keyboard_ != nullptr) {
-                    self.keyboard_->set_text(self.stage_.keyboard_shown() ? "Hide keyboard"
-                                                                          : "Keyboard");
-                }
-            },
-            this);
     }
     static_cast<void>(drawer->set_content(std::move(table)));
     return drawer;
@@ -296,7 +286,21 @@ void Drawers::set(std::vector<Item> left, std::unique_ptr<sq::gui::Widget> right
     right_content_ = std::move(right);
 }
 
+void Drawers::changed(void* context, sq::gui::Drawer& /*drawer*/, bool open) noexcept {
+    auto& self = *static_cast<Drawers*>(context);
+    if (open && self.keyboard_ != nullptr) {
+        // Opened: Keyboard says what a tap on it will do.
+        self.keyboard_->set_text(self.stage_.keyboard_shown() ? "Hide keyboard" : "Keyboard");
+    } else if (!open && self.owner_ != nullptr) {
+        // Closed (a button in it tapped, before what it does): the focus back
+        // on the screen, which the button took; the keyboard is shown for the
+        // focused widget, and what is typed goes to it.
+        static_cast<void>(self.stage_.focus(*self.owner_));
+    }
+}
+
 void Drawers::attach(sq::gui::Widget& owner) {
+    owner_ = &owner;
     // Its last children, so over everything else it draws and first to be touched.
     if (!left_.empty()) {
         left_drawer_ = &static_cast<sq::gui::Drawer&>(owner.add_actor(make(Side::left)));
@@ -307,6 +311,11 @@ void Drawers::attach(sq::gui::Widget& owner) {
         right_drawer_ = &static_cast<sq::gui::Drawer&>(owner.add_actor(std::move(drawer)));
     } else if (!right_.empty()) {
         right_drawer_ = &static_cast<sq::gui::Drawer&>(owner.add_actor(make(Side::right)));
+    }
+    for (sq::gui::Drawer* drawer : {left_drawer_, right_drawer_}) {
+        if (drawer != nullptr) {
+            drawer->set_on_change(&Drawers::changed, this);
+        }
     }
 }
 
