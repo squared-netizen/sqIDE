@@ -2718,19 +2718,9 @@ void EditorView::open_code(std::string_view file, std::int64_t line) {
                                ", \"line\": " + std::to_string(line) + "}";
         static_cast<void>(stage_.telegraph().do_(addresses::go_to, std::string_view(go)));
     }
-    std::string nvim = "cd " + shell_quoted(workspace_) +
-                       " && mkdir -p build && exec nvim --listen build/.nvim.sock";
-    if (!running) {
-        nvim += " +" + std::to_string(std::max<std::int64_t>(1, line)) + " " +
-                shell_quoted(std::string(file));
-    }
-    const std::string folder = workspace_.substr(workspace_.find_last_of('/') + 1);
-    const std::string request = "{\"name\": " + json_string("code:" + workspace_) +
-                                ", \"label\": " + json_string("Code | " + folder) +
-                                ", \"command\": " + json_string(nvim) + "}";
-    static_cast<void>(
-        stage_.telegraph().do_(sqterm::addresses::open_session, std::string_view(request)));
-    go_terminal(stage_);
+    // Code: the workspace's nvim, embedded (code_editor.cppm), started at
+    // the file when it is not running.
+    open_code_editor(stage_, workspace_, std::string(file), line);
 }
 
 bool EditorView::open_address_code(std::string_view address) {

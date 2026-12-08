@@ -103,23 +103,29 @@ std::vector<sqterm::DrawerButton> screens() {
             {.label = "Settings", .tap = &sqterm::show_settings}};
 }
 
+std::vector<std::pair<std::string, std::string>> code_action_paths() {
+    return {{"Build", "Build/build"},
+            {"Run", "Build/run"},
+            {"Test", "Build/test"},
+            {"Problems", "Build/problems"},
+            {"Next problem", "Build/next problem"},
+            {"Go to definition", "Code/definition"},
+            {"Save all", "Files/save all"},
+            {"File tree", "Files/tree"},
+            {"Git status", "Git/status"},
+            {"All actions...", ""}};
+}
+
 std::vector<sqterm::SessionAction> code_actions() {
     // Ctrl-\ Ctrl-N first: normal mode from wherever nvim is (insert mode, a
     // terminal tab), so the command line is there to type into.
-    const auto action = [](std::string label, std::string_view path) {
-        return sqterm::SessionAction{.label = std::move(label),
-                                     .input = "\x1c\x0e:SqAction " + std::string(path) + "\r"};
-    };
-    return {action("Build", "Build/build"),
-            action("Run", "Build/run"),
-            action("Test", "Build/test"),
-            action("Problems", "Build/problems"),
-            action("Next problem", "Build/next problem"),
-            action("Go to definition", "Code/definition"),
-            action("Save all", "Files/save all"),
-            action("File tree", "Files/tree"),
-            action("Git status", "Git/status"),
-            {.label = "All actions...", .input = "\x1c\x0e:SqActions\r"}};
+    std::vector<sqterm::SessionAction> out;
+    for (auto& [label, path] : code_action_paths()) {
+        out.push_back({.label = std::move(label),
+                       .input = path.empty() ? std::string("\x1c\x0e:SqActions\r")
+                                             : "\x1c\x0e:SqAction " + path + "\r"});
+    }
+    return out;
 }
 
 std::vector<Item> screen_items(sq::Stage& stage) {

@@ -27,8 +27,9 @@ app = {
   -- (sq_app/src/ide); squared's default is 4, and past it one is not published.
   shared = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=12"},
   -- The Settings screen (sq_app/src/settings.cpp, sqterm's).
-  -- And sq.icons (the GUI editor's icons and its icon picker).
-  libraries = {"settings", "icons"},
+  -- And sq.icons (the GUI editor's icons and its icon picker), and sq.nvim
+  -- (Code: nvim embedded, sq_app/src/ide/code_editor.cpp).
+  libraries = {"settings", "icons", "nvim"},
 }
 local built = include("sq/build/template.lua")
 

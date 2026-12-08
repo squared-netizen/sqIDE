@@ -64,6 +64,10 @@ void go_terminal(sq::Stage& stage, InWorkspace in = InWorkspace::as_left);
 /// The Code session's right drawer (set_drawer's actions, for sessions named
 /// "code:..."): nvim-sqide's actions, each typed as `:SqAction Group/name`.
 [[nodiscard]] std::vector<sqterm::SessionAction> code_actions();
+/// nvim-sqide's actions the drawers offer, each its label and its path
+/// (`Group/name`; empty: all of them, :SqActions): Code's right drawer and
+/// the terminal's.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> code_action_paths();
 
 // ---- the drawers --------------------------------------------------------------------------------
 

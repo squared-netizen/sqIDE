@@ -503,23 +503,9 @@ void HomeView::open_code(std::string_view file, std::int64_t line) {
                                ", \"line\": " + std::to_string(line) + "}";
         static_cast<void>(stage_.telegraph().do_(addresses::go_to, std::string_view(go)));
     }
-    // One nvim a workspace, found again by its name: shown if it runs, run
-    // again if it was quit (at the file, when there is one). It listens on
-    // build/.nvim.sock, for what Home opens in it later. Its touches scroll
-    // the file (sqterm's ProgramPane).
-    std::string nvim =
-        "cd " + shell_quoted(path_) + " && mkdir -p build && exec nvim --listen build/.nvim.sock";
-    if (!file.empty() && !running) {
-        nvim += " +" + std::to_string(std::max<std::int64_t>(1, line)) + " " +
-                shell_quoted(std::string(file));
-    }
-    const std::string folder = path_.substr(path_.find_last_of('/') + 1);
-    const std::string request = "{\"name\": " + json_string("code:" + path_) + ", \"label\": " +
-                                json_string("Code | " + (title_.empty() ? folder : title_)) +
-                                ", \"command\": " + json_string(nvim) + "}";
-    static_cast<void>(
-        stage_.telegraph().do_(sqterm::addresses::open_session, std::string_view(request)));
-    go_terminal(stage_);
+    // Code: the workspace's nvim, embedded (code_editor.cppm), started at
+    // the file when it is not running.
+    open_code_editor(stage_, path_, std::string(file), line);
 }
 
 void HomeView::run(std::size_t action) {

@@ -138,26 +138,37 @@ In two stages:
   full-screen pane (squared's terminal grid draws the cells); completion is
   a list for fingers; `:` is a text field with its history.
 
-**Now** (2026-12-01): Home's **Code** button opens the workspace's own
-nvim in a session of its own (sqterm's `term.open_session`, named
-`code:PATH`): shown again on the next tap while it runs, run again if it was
-quit, listed in the left drawer as "Code · NAME". Touches scroll the file,
-not the shell (sqterm's ProgramPane). Its right drawer (behind its
-tag at the right edge) has the actions: Build, Run, Test, Problems, Next problem, Go
-to definition, Save all, File tree, Git status, All actions; each types nvim-sqide's `:SqAction Group/name`, so a
-button and the command are one thing. nvim-sqide (`pkg install
-nvim-sqide`, a plugin package nvim-sq loads; the plugin this design called
-`sqide.nvim`) makes every window a tab and holds the actions, sqide's and
-`~/.config/sqide/actions.lua`'s (the design's `actions.lua`). On Home, after a
-run, the build's problems (clang's and lld's `file:line:col: error:`) are
-the output's magenta lines: a tap opens that file at that line in the
-workspace's nvim, through its socket (Code starts it with `--listen
-build/.nvim.sock`; the model's Editor part sends `:edit +LINE FILE`), or
-starts it there. A build's problems
-(clang's and lld's) fill nvim's quickfix list as it ends: Problems lists
-them, a tap opens one at its line. clangd (llvm-tools') reads the
-compile_commands.json every sqmake build writes, so it needs no `square
-intel` yet: Code/definition, references, rename, hover, fixes.
+**Now** (2026-12-08, Sprint 5): Home's **Code** button opens the
+**Code screen**: the workspace's own nvim, embedded (`nvim --embed`,
+squared's sq.nvim: `NvimClient`), its grid kept as sq.term's cells and
+painted by sqterm's cell painter in the terminal's glyphs
+(`sq_app/src/ide/code_editor.cpp`). Keys and typed text go to nvim as
+`nvim_input` reads them (nvim owns its modes; the cursor's shape follows
+`mode_change`); a tap is a click at its cell, a drag nvim's wheel (a line a
+cell), a pinch the font's size (kept in `code.font`), two fingers the
+keyboard. One nvim a workspace, the process's: shown again on the next tap
+while it runs, started again if it was quit (`:q` closes the screen, back
+to Home). It still listens on `build/.nvim.sock`, so Home's problems and the
+GUI editor reach it there, and nvim-sqide's `:SqShow` (OSC 7766, on its
+stderr when embedded) shows an address in the GUI editor. Its right drawer
+has the actions: Build, Run, Test, Problems, Next problem, Go to definition,
+Save all, File tree, Git status, All actions; each runs nvim-sqide's
+`:SqAction Group/name`, so a button and the command are one thing. Still to
+come: the tab strip, completion and the command line as widgets
+(`ext_tabline`, `ext_popupmenu`, `ext_cmdline`), and a key row above the
+keyboard.
+
+nvim-sqide (`pkg install nvim-sqide`, a plugin package nvim-sq loads; the
+plugin this design called `sqide.nvim`) makes every window a tab and holds
+the actions, sqide's and `~/.config/sqide/actions.lua`'s (the design's
+`actions.lua`). On Home, after a run, the build's problems (clang's and
+lld's `file:line:col: error:`) are the output's magenta lines: a tap opens
+that file at that line in the workspace's nvim, through its socket (the
+model's Editor part sends `:edit +LINE FILE`), or starts it there. A
+build's problems (clang's and lld's) fill nvim's quickfix list as it ends:
+Problems lists them, a tap opens one at its line. clangd (llvm-tools')
+reads the compile_commands.json every sqmake build writes, so it needs no
+`square intel` yet: Code/definition, references, rename, hover, fixes.
 
 **What nvim knows of the workspace, from square:**
 

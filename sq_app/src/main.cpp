@@ -101,12 +101,14 @@ void squared_main(sq::App& app) {
     app.stage.add<sqide::HomeScreen>();
     app.stage.add<sqide::NewScreen>();
     app.stage.add<sqide::EditorScreen>();
+    app.stage.add<sqide::CodeScreen>();
     app.stage.add<sqterm::Screen>();
     app.stage.custom("terminal_view", &sqterm::make_terminal);
     app.stage.custom("workspaces_view", &sqide::make_workspaces);
     app.stage.custom("home_view", &sqide::make_home);
     app.stage.custom("new_view", &sqide::make_new);
     app.stage.custom("editor_view", &sqide::make_editor);
+    app.stage.custom("code_view", &sqide::make_code);
     // A surface made again: the terminal's glyphs and the icons come back.
     app.stage.on_surface(&sqide::surface, &app.stage);
     // Two fingers tapped where no widget takes the pinch (a pinch zooms the
