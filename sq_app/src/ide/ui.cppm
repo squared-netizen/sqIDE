@@ -1,5 +1,5 @@
 // sqIDE: what every screen of its own shares (docs/design.md, "The two
-// drawers"): the colours, the navigation, and the drawers.
+// drawers"): the navigation, the drawers, and a screen's background (the skin's: no colours of sqIDE's own).
 //
 // This file is sqIDE's own (sqterm has none of it).
 //
@@ -22,25 +22,15 @@ export module sqide:ui;
 
 export namespace sqide {
 
-/// The colours: the theme's (cyberpunk dream), as the terminal draws them.
-namespace colour {
-inline constexpr sq::graphics::Color background{
-    .red = 0.043F, .green = 0.027F, .blue = 0.098F, .alpha = 1.0F};
-inline constexpr sq::graphics::Color card{
-    .red = 0.106F, .green = 0.063F, .blue = 0.208F, .alpha = 1.0F};
-inline constexpr sq::graphics::Color pressed{
-    .red = 0.18F, .green = 0.11F, .blue = 0.33F, .alpha = 1.0F};
-inline constexpr sq::graphics::Color text{
-    .red = 0.90F, .green = 0.88F, .blue = 1.0F, .alpha = 1.0F};
-inline constexpr sq::graphics::Color dim{
-    .red = 0.62F, .green = 0.58F, .blue = 0.78F, .alpha = 1.0F};
-inline constexpr sq::graphics::Color cyan{
-    .red = 0.02F, .green = 0.85F, .blue = 0.91F, .alpha = 1.0F};
-inline constexpr sq::graphics::Color magenta{
-    .red = 1.0F, .green = 0.16F, .blue = 0.43F, .alpha = 1.0F};
-inline constexpr sq::graphics::Color shade{
-    .red = 0.0F, .green = 0.0F, .blue = 0.0F, .alpha = 0.45F};
-}  // namespace colour
+/// A screen's background, as the skin has it: its panel, or its surface.
+inline void paint_background(sq::gui::Painter& painter, const sq::gui::Skin& skin,
+                             const sq::gui::Rectangle& at) {
+    if (const sq::gui::DrawablePtr& panel = skin.panel_style("default").background) {
+        panel->draw(painter, at);
+    } else {
+        painter.fill_rectangle(at, skin.surface);
+    }
+}
 
 [[nodiscard]] inline bool inside(const sq::gui::Rectangle& r, float x, float y) noexcept {
     return r.width > 0.0F && x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;

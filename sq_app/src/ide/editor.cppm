@@ -196,7 +196,8 @@ private:
     bool canvas_pointer(const sq::gui::PointerEvent& event);
     [[nodiscard]] bool canvas_keeps_fingers(float x, float y) const;
     bool canvas_pinch(const sq::gui::PinchEvent& event);
-    void paint_overlay(sq::gui::Painter& painter, float stage_x, float stage_y) const;
+    void paint_overlay(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
+                       float stage_y) const;
     /// A palette entry's finger, handed on by the strip toward the canvas.
     static void palette_dragged(void* context, sq::gui::Widget& pressed, float stage_x,
                                 float stage_y, Scroller::DragPhase phase) noexcept;
