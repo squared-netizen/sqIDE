@@ -275,7 +275,10 @@ has the rest, fitted again when its size changes. A pinch on the preview
 moves its camera (not while Lock is on); anywhere else it zooms the UI, as
 on every screen, and two fingers tapped bring the keyboard. A drawer opened
 leaves the editor beside it, the canvas whole. Sizes shows the file at a
-phone's, a small tablet's and a big one's size, side by side. Every colour is
+phone's, a small tablet's and a big one's size, side by side, each laid out in
+its own width class (2026-12-08), so a file's `"when"` (a cell's keys per
+class, squared 1.36.0) shows as each would lay it out; the preview itself
+is in its phone's class, upright or turned. Every colour is
 the skin's.
 
 **Read-only first** (sq_app/src/ide/editor.cpp): Home's **GUI editor**

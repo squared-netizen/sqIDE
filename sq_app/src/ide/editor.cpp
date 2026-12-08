@@ -209,6 +209,13 @@ constexpr sq::gui::Size landscape{760.0F, 360.0F};
 /// Sizes: a phone (compact), a small tablet (medium), a big one on its side
 /// (expanded), as squared's size classes have them.
 constexpr std::array<sq::gui::Size, 3> class_sizes{{{360.0F, 760.0F}, {600.0F, 960.0F}, {1280.0F, 800.0F}}};
+
+/// A preview's screen: its size (in dp, as a phone's or a tablet's window) and
+/// the size classes that size has, so a layout's "when" shows as it would there.
+void show_screen(sq::gui::LayoutView& view, sq::gui::Size size) {
+    view.set_design_size(size);
+    view.set_layout_class(sq::gui::layout_class_for(size.width, size.height));
+}
 constexpr std::array<std::string_view, 3> class_names{"compact", "medium", "expanded"};
 
 std::string editor_workspace;
@@ -744,9 +751,10 @@ std::optional<Layout> LayoutBook::compile(std::size_t i) {
         text_.resize(65535);
         numbers_.resize(65535);
         extras_.resize(65535);
+        rules_.resize(65535);
     }
     const File& file = files_[i];
-    sq::gui::LayoutWriter writer(nodes_, text_, numbers_, extras_, file.name, file.kind);
+    sq::gui::LayoutWriter writer(nodes_, text_, numbers_, extras_, rules_, file.name, file.kind);
     if (!sq::gui::read_layout(file.name + ".json", file.root, schema_, targets_, writer,
                               problems_)) {
         return std::nullopt;
@@ -1167,7 +1175,7 @@ EditorView::EditorView(sq::Stage& stage)
     problems_ = &static_cast<sq::gui::MarginContainer&>(canvas->add_actor(std::move(problems)));
     for (std::size_t k = 0; k < size_views_.size(); ++k) {
         auto size = std::make_unique<sq::gui::LayoutView>();
-        size->set_design_size(class_sizes[k]);
+        show_screen(*size, class_sizes[k]);
         size->set_preview(true);
         size->set_visible(false);
         size_views_[k] = &static_cast<sq::gui::LayoutView&>(canvas->add_actor(std::move(size)));
@@ -1181,7 +1189,7 @@ EditorView::EditorView(sq::Stage& stage)
     overlay_ = &static_cast<Overlay&>(add_actor(std::make_unique<Overlay>(*this)));
     view_->set_on_select(&EditorView::selected, this);
     view_->set_on_grab(&EditorView::grabbed, this);
-    view_->set_design_size(portrait);
+    show_screen(*view_, portrait);
     camera_->set_on_held(&EditorView::held, this);
     camera_->set_dead_zone(camera_dead_zone);
     pad_->set_on_move(&EditorView::moved, this);
@@ -2368,7 +2376,7 @@ std::unique_ptr<sq::gui::Widget> EditorView::make_tabs() {
     item("Fit", [this] { view_->fit(); });
     item("Turn", [this] {
         landscape_ = !landscape_;
-        view_->set_design_size(landscape_ ? landscape : portrait);
+        show_screen(*view_, landscape_ ? landscape : portrait);
         view_->fit();
         invalidate_layout();
     });
