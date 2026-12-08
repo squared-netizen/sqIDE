@@ -189,6 +189,9 @@ CodeEditor::CodeEditor(sq::Stage& stage) noexcept
     auto strip = std::make_unique<Scroller>(Scroller::Axis::x);
     strip->set_visible(false);
     tab_strip_ = &static_cast<Scroller&>(add_actor(std::move(strip)));
+    auto list = std::make_unique<Scroller>(Scroller::Axis::y);
+    list->set_visible(false);
+    completions_ = &static_cast<Scroller&>(add_actor(std::move(list)));
     std::vector<Item> actions;
     for (const auto& [label, path] : code_action_paths()) {
         actions.push_back({label, [p = path] { code_action(p); }});
@@ -278,6 +281,67 @@ void CodeEditor::fill_tabs() {
     invalidate_layout();
 }
 
+void CodeEditor::fill_completions() {
+    Session* session = shown_session();
+    const sq::nvim::NvimPopup* popup = session != nullptr ? &session->nvim.grid().popup() : nullptr;
+    const bool shown = popup != nullptr && popup->shown && !popup->items.empty();
+    completions_->set_visible(shown);
+    invalidate_layout();
+    if (!shown) {
+        return;
+    }
+    auto column = std::make_unique<sq::gui::Table>();
+    for (std::size_t i = 0; i < popup->items.size(); ++i) {
+        const sq::nvim::NvimPopupItem& item = popup->items[i];
+        std::string label = item.word;
+        if (!item.kind.empty()) {
+            label += "  " + item.kind;
+        }
+        auto button = std::make_unique<sq::gui::ToggleButton>(
+            std::move(label), static_cast<std::int64_t>(i) == popup->selected);
+        button->set_on_change([index = static_cast<std::int64_t>(i)](bool /*checked*/) {
+            // Put in, the menu closed: nvim's popupmenu_hide makes the list go.
+            if (Session* s = shown_session()) {
+                s->nvim.select_popup_item(index, true, true);
+            }
+        });
+        column->add(std::move(button)).fill_x().grow_x();
+        column->row();
+    }
+    static_cast<void>(completions_->set_content(std::move(column)));
+}
+
+void CodeEditor::place_completions(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    const Session* session = shown_session();
+    if (!completions_->visible() || session == nullptr || cell_h_ <= 0.0F) {
+        return;
+    }
+    const sq::nvim::NvimPopup& popup = session->nvim.grid().popup();
+    const sq::gui::Size wanted = completions_->content() != nullptr
+                                     ? completions_->content()->preferred_size(painter, skin)
+                                     : sq::gui::Size{};
+    const std::size_t count = std::max<std::size_t>(1, popup.items.size());
+    const float item_h = wanted.height / static_cast<float>(count);
+    // Five and a half items at most: the half says there are more.
+    const float w = std::clamp(wanted.width, std::min(160.0F, width()), width());
+    const float h = std::min(wanted.height, item_h * 5.5F);
+    const float x = std::clamp(static_cast<float>(popup.column) * cell_w_, 0.0F, width() - w);
+    const float word_top = grid_top_ + (static_cast<float>(popup.row) * cell_h_);
+    const float below = word_top + cell_h_;
+    // Under the word when it fits above the grid's foot, else over it.
+    const float y = below + h <= grid_top_ + grid_height_ ? below : std::max(0.0F, word_top - h);
+    completions_->set_bounds(x, y, w, h);
+    completions_->invalidate_layout();
+    completions_->validate_layout(painter, skin);
+    if (popup.selected >= 0) {
+        // The chosen one in sight.
+        const float at = item_h * static_cast<float>(popup.selected);
+        if (at < completions_->scroll() || at + item_h > completions_->scroll() + h) {
+            completions_->set_scroll(at + item_h - h * 0.5F);
+        }
+    }
+}
+
 sq::app::KeyModifiers CodeEditor::held(sq::app::KeyModifiers modifiers) noexcept {
     if (ctrl_ != nullptr && ctrl_->checked()) {
         modifiers.control = true;
@@ -316,6 +380,7 @@ void CodeEditor::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
         key_row_->invalidate_layout();
         key_row_->validate_layout(painter, skin);
     }
+    place_completions(painter, skin);
     drawers_.place(width(), height(), painter, skin);
     sq::gui::Widget::layout(painter, skin);
 }
@@ -352,7 +417,8 @@ void CodeEditor::fit() noexcept {
     }
     if (!session->attached) {
         session->attached = true;
-        static_cast<void>(session->nvim.attach(columns_, rows_, {.tabline = true}));
+        static_cast<void>(
+            session->nvim.attach(columns_, rows_, {.tabline = true, .popupmenu = true}));
     } else if (session->nvim.grid().columns() != columns_ || session->nvim.grid().rows() != rows_) {
         session->nvim.resize(columns_, rows_);
     }
@@ -395,6 +461,10 @@ void CodeEditor::act(double delta_seconds) {
         tabs_seen_ = seen;
         tabs_dirty_ = false;
         fill_tabs();
+    }
+    if (const std::uint32_t seen = session->nvim.grid().popup_version(); seen != popup_seen_) {
+        popup_seen_ = seen;
+        fill_completions();
     }
     if (!glyphs_.ready()) {
         return;

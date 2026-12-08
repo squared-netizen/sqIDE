@@ -14,7 +14,8 @@
 //   Tab, Ctrl (held for the next key), the arrows and `:`, the keys a
 //   phone's keyboard has not. With more than one tab page, the tab strip
 //   along the top (nvim's tabs, ext_tabline): a tap shows one, x closes the
-//   one shown. The right drawer: nvim-sqide's actions
+//   one shown. Completion (ext_popupmenu) is a list under the word, each
+//   item a button: a tap puts it in. The right drawer: nvim-sqide's actions
 //   (:SqAction).
 //
 //   One nvim a workspace, the process's: a rotation makes the widget again,
@@ -75,6 +76,10 @@ private:
     /// The tab strip's buttons made again from nvim's tabs (in act: never
     /// from inside one of their own taps).
     void fill_tabs();
+    /// The completion list made again from nvim's menu (in act, as the tabs).
+    void fill_completions();
+    /// The list under its word's cell (above it when there is no room below).
+    void place_completions(sq::gui::Painter& painter, const sq::gui::Skin& skin);
     /// Keys to nvim, as a key row's button sends them: Ctrl held with them
     /// when the Ctrl button is checked, which lets go after one.
     void press(sq::app::Key key);
@@ -94,6 +99,8 @@ private:
     Scroller* tab_strip_ = nullptr;
     std::uint32_t tabs_seen_ = 0;  ///< the grid's tabs_version, as the strip shows it
     bool tabs_dirty_ = true;       ///< to be filled again (fill_tabs), in act
+    Scroller* completions_ = nullptr;
+    std::uint32_t popup_seen_ = 0;  ///< the grid's popup_version, as the list shows it
     sq::gui::Table* key_row_ = nullptr;
     sq::gui::ToggleButton* ctrl_ = nullptr;
     std::uint16_t columns_ = 0;  ///< the grid asked of nvim
