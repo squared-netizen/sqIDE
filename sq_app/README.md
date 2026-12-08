@@ -66,9 +66,10 @@ src/prefix.cpp         the prefix: the APK's packages copied out, unpacked (tar 
   from 50 to 300. Each step makes the glyphs again at the new pixel size
   (the atlas cleared, the texture uploaded whole) and sends the new grid as
   `term.size`; between steps nothing happens. The size is the process's (a
-  rotation makes the widget again), read from the app's files
-  (`terminal.font`, the percent and a newline) at the first fit and written
-  as the fingers lift.
+  rotation makes the widget again), kept in the app's preferences
+  (`terminal.font`, a percent; Settings' Terminal section shows it), read at
+  the first fit and again when the preferences change, and written as the
+  fingers lift. A `terminal.font` file from before is moved into them once.
 - **The prefix** (12.5, `prefix.cpp`): `squared_main` makes `files/home`
   and `files/usr/tmp`, and calls `stage_packages`: the APK's
   `assets/packages/index` against `usr/var/lib/sqterm/packages`, the one

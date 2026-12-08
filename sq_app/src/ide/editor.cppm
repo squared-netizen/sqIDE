@@ -399,6 +399,8 @@ private:
     /// slides within `regrab` of it on the selected widget, grabs it; the
     /// finger lifted drops it where the pointer is.
     double since_tap_ = 1e9;
+    /// The preferences' generation Settings' GUI editor was read at (none yet).
+    std::uint64_t settings_seen_ = std::numeric_limits<std::uint64_t>::max();
     bool pointer_grab_ = false;
     bool preview_ = false;
     bool sizes_ = false;
@@ -510,5 +512,13 @@ struct EditorScreen {
 
 /// The custom node's maker (Stage::custom).
 std::unique_ptr<sq::gui::Widget> make_editor(sq::Stage& stage);
+
+/// The GUI editor's settings: its pads' side, in the UI's units; the pointer
+/// pad's speed (times the finger); the pointer's speed at the pad's edges.
+inline constexpr std::string_view pad_size_key = "editor.pad_size";
+inline constexpr std::string_view pointer_speed_key = "editor.pointer_speed";
+inline constexpr std::string_view edge_speed_key = "editor.edge_speed";
+/// Settings' GUI editor section (sqterm::add_settings).
+[[nodiscard]] sq::SettingSection editor_settings() noexcept;
 
 }  // namespace sqide

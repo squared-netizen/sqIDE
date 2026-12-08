@@ -16,7 +16,8 @@ constexpr float font_units = 20.0F;
 constexpr int least_font = 50;
 constexpr int most_font = 300;
 constexpr int font_step = 5;
-constexpr std::string_view font_file = "code.font";
+/// Where Code's font size was kept before the preferences: moved in once.
+constexpr std::string_view old_font_file = "code.font";
 /// How far a finger may move and still be a tap, in units.
 constexpr float slop_units = 10.0F;
 /// nvim-sqide's OSC to the app (:SqShow), written to its stderr when embedded.
@@ -24,6 +25,13 @@ constexpr std::string_view osc_show = "\x1b]7766;show ";
 
 /// The process's: 0 until read.
 int font_percent = 0;
+/// The preferences' generation it was read at (Settings' change: read again).
+std::uint64_t font_generation = 0;
+
+/// Code: the font's size, as the terminal's.
+constexpr std::array code_entries{
+    sq::SettingEntry::number(code_font_key, "Font size (%)", 50.0, 300.0, 5.0, 100.0),
+};
 
 [[nodiscard]] int to_font_step(float percent) noexcept {
     const auto steps = std::lround(percent / static_cast<float>(font_step));
@@ -31,21 +39,31 @@ int font_percent = 0;
 }
 
 [[nodiscard]] int read_font(sq::files::FileSystem& files) noexcept {
-    const sq::files::FileReadResult read = files.read(sq::files::FileType::Local, font_file);
-    if (!read) {
-        return 100;
+    sq::preferences::Preferences* kept = sqterm::preferences();
+    if (kept != nullptr && kept->find(code_font_key) != nullptr) {
+        return to_font_step(static_cast<float>(kept->get_number(code_font_key, 100.0)));
     }
-    const auto* text = reinterpret_cast<const char*>(read.bytes.data());
-    int percent = 0;
-    const auto parsed = std::from_chars(text, text + read.bytes.size(), percent);
-    return parsed.ec == std::errc{} ? to_font_step(static_cast<float>(percent)) : 100;
+    int percent = 100;
+    if (const sq::files::FileReadResult read =
+            files.read(sq::files::FileType::Local, old_font_file)) {
+        const auto* text = reinterpret_cast<const char*>(read.bytes.data());
+        int was = 0;
+        if (std::from_chars(text, text + read.bytes.size(), was).ec == std::errc{}) {
+            percent = to_font_step(static_cast<float>(was));
+        }
+        if (kept != nullptr) {
+            static_cast<void>(kept->set(code_font_key, sq::data::JsonValue(std::int64_t{percent})));
+            static_cast<void>(files.remove(sq::files::FileType::Local, old_font_file));
+        }
+    }
+    return percent;
 }
 
-void keep_font(sq::files::FileSystem& files, int percent) noexcept {
-    // Quietly: not kept, the next start has 100% again.
-    const std::string text = std::to_string(percent) + "\n";
-    static_cast<void>(files.write_atomically(sq::files::FileType::Local, font_file,
-                                             std::as_bytes(std::span(text))));
+void keep_font(int percent) noexcept {
+    // Quietly: not kept, the next start has the last kept size.
+    if (sq::preferences::Preferences* kept = sqterm::preferences()) {
+        static_cast<void>(kept->set(code_font_key, sq::data::JsonValue(std::int64_t{percent})));
+    }
 }
 
 /// UTF-8 text as its scalars (a broken byte as U+FFFD).
@@ -612,8 +630,14 @@ void CodeEditor::fit() noexcept {
     if (scale <= 0.0F || files == nullptr) {
         return;
     }
-    if (font_percent == 0) {
-        font_percent = read_font(*files);
+    const sq::preferences::Preferences* kept = sqterm::preferences();
+    if (font_percent == 0 || (kept != nullptr && kept->generation() != font_generation)) {
+        // The first time, or the preferences changed (Settings): read again.
+        font_generation = kept != nullptr ? kept->generation() : 0;
+        if (const int percent = read_font(*files); percent != font_percent) {
+            font_percent = percent;
+            scale_ = 0.0F;  // made again at the new size: nvim resized to fit
+        }
     }
     if (scale != scale_) {
         const float units = font_units * static_cast<float>(font_percent) / 100.0F;
@@ -873,9 +897,7 @@ bool CodeEditor::pinch(const sq::gui::PinchEvent& event) {
         fit();
     }
     if (event.phase == PinchPhase::end && font_percent != pinch_start_) {
-        if (sq::files::FileSystem* files = stage_.files()) {
-            keep_font(*files, font_percent);
-        }
+        keep_font(font_percent);
     }
     return true;
 }
@@ -920,6 +942,10 @@ void CodeEditor::input_event(sq::gui::InputEvent& event) {
 
 void CodeScreen::build(sq::gui::LayoutWriter& root) {
     root.add_custom("code_view").grow();
+}
+
+sq::SettingSection code_settings() noexcept {
+    return {.title = "Code", .entries = code_entries};
 }
 
 std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage) {

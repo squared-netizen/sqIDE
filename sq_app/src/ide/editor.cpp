@@ -28,16 +28,32 @@ constexpr float top_bar = (line * 2.0F) + margin;
 constexpr std::size_t detail_lines = 3;
 /// How fast the camera's joystick pans, pushed all the way: view units a second.
 constexpr float pan_speed = 700.0F;
-/// The pads' side, in the UI's units: in their strip under the preview.
+/// The pads' side, in the UI's units: in their strip under the preview
+/// (Settings' GUI editor: Pad size).
 constexpr float pad_small = 120.0F;
 /// How fast the camera zooms in its zoom mode, pushed all the way: e-folds a second.
 constexpr float zoom_speed = 1.6F;
 /// The share of the pointer pad, from each edge, where a finger keeps the
 /// pointer going, at one speed (view units a second): steady, so it can be
-/// aimed. TODO(settings): let the user set this, and the pad's own speed,
-/// once sqIDE's Settings screen is in.
+/// aimed (Settings' GUI editor: Edge speed; the pad's own is Pointer speed).
 constexpr float edge_band = 0.18F;
 constexpr float edge_speed = 360.0F;
+/// The pointer pad's own speed: the pointer moves this many times the finger.
+constexpr float pointer_speed = 1.5F;
+
+/// Settings' GUI editor: the pads' size, the pointer pad's speed, and the
+/// speed at its edges.
+constexpr std::array editor_entries{
+    sq::SettingEntry::number(pad_size_key, "Pad size", 80.0, 220.0, 10.0, pad_small),
+    sq::SettingEntry::number(pointer_speed_key, "Pointer speed", 0.5, 4.0, 0.1, pointer_speed),
+    sq::SettingEntry::number(edge_speed_key, "Edge speed", 100.0, 1200.0, 20.0, edge_speed),
+};
+
+/// A number of Settings', or `fallback` without preferences.
+[[nodiscard]] float setting(std::string_view key, float fallback) noexcept {
+    const sq::preferences::Preferences* kept = sqterm::preferences();
+    return kept != nullptr ? static_cast<float>(kept->get_number(key, fallback)) : fallback;
+}
 /// The camera pad's dead zone, a share of its radius: a press held still to
 /// lock it does not pan first.
 constexpr float camera_dead_zone = 0.35F;
@@ -805,7 +821,7 @@ public:
         // Pixel Studio's): the camera's on the left, Lock and Zoom beside
         // it, the pointer's on the right. Nothing over the preview. The pads
         // are the same in the UI's units at any zoom: the preview has the rest.
-        const float side = std::min(pad_small, height() * 0.4F);
+        const float side = std::min(setting(pad_size_key, pad_small), height() * 0.4F);
         const float strip = side + (2.0F * gap);
         const sq::gui::Size room{width(), std::max(0.0F, height() - strip)};
         o.view_->set_bounds(0.0F, 0.0F, room.width, room.height);
@@ -1337,6 +1353,13 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
 
 void EditorView::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
+    // Settings' GUI editor, changed (or at first): the pointer's speed, the pads' size.
+    if (const sq::preferences::Preferences* kept = sqterm::preferences();
+        kept != nullptr && kept->generation() != settings_seen_) {
+        settings_seen_ = kept->generation();
+        pad_->set_speed(setting(pointer_speed_key, pointer_speed));
+        invalidate_layout();
+    }
     since_tap_ += delta_seconds;
     if (pointer_grab_ && !pad_->touched()) {
         // The pad's finger lifted: the grabbed widget goes where the pointer is.
@@ -1425,7 +1448,8 @@ void EditorView::act_pads(double seconds) {
             // The same speed into a corner as along an edge.
             const float across =
                 px != 0.0F && py != 0.0F ? std::numbers::sqrt2_v<float> * 0.5F : 1.0F;
-            const float step = edge_speed * across * static_cast<float>(seconds);
+            const float step =
+                setting(edge_speed_key, edge_speed) * across * static_cast<float>(seconds);
             moved(this, px * step, py * step);
         }
     }
@@ -3296,6 +3320,10 @@ bool EditorView::canvas_pinch(const sq::gui::PinchEvent& event) {
     return false;
 }
 
+
+sq::SettingSection editor_settings() noexcept {
+    return {.title = "GUI editor", .entries = editor_entries};
+}
 
 void EditorScreen::build(sq::gui::LayoutWriter& root) {
     root.add_custom("editor_view").grow();
