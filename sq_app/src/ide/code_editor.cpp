@@ -70,6 +70,56 @@ void keep_font(sq::files::FileSystem& files, int percent) noexcept {
     return out;
 }
 
+/// The most message lines the strip shows at once; more scroll.
+constexpr float most_message_lines = 6.0F;
+
+/// The messages strip: the skin's panel behind its lines; a tap anywhere on
+/// it is the owner's.
+class MessageStrip final : public sq::gui::Widget {
+public:
+    MessageStrip(std::unique_ptr<Scroller> lines, std::function<void()> tapped)
+        : lines_(&static_cast<Scroller&>(add_actor(std::move(lines)))),
+          tapped_(std::move(tapped)) {}
+
+    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
+                                               const sq::gui::Skin& skin) const override {
+        const sq::gui::Size inner = lines_->content() != nullptr
+                                        ? lines_->content()->preferred_size(painter, skin)
+                                        : sq::gui::Size{};
+        return {inner.width + (2.0F * pad), inner.height + (2.0F * pad)};
+    }
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override {
+        lines_->set_bounds(pad, pad, std::max(0.0F, width() - (2.0F * pad)),
+                           std::max(0.0F, height() - (2.0F * pad)));
+        lines_->invalidate_layout();
+        lines_->validate_layout(painter, skin);
+    }
+    void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float x,
+               float y) const override {
+        paint_background(painter, skin, {x, y, width(), height()});
+    }
+    bool pointer_event(const sq::gui::PointerEvent& event) override {
+        if (event.action == sq::gui::PointerAction::up && tapped_) {
+            tapped_();
+        }
+        return true;
+    }
+
+private:
+    static constexpr float pad = 8.0F;
+    Scroller* lines_;
+    std::function<void()> tapped_;
+};
+
+/// A message's label style, by its kind: the skin's `error` or `warning`
+/// where it has them (its `default` where not).
+[[nodiscard]] std::string_view style_of(std::string_view kind) noexcept {
+    if (kind == "emsg" || kind == "echoerr" || kind == "lua_error" || kind == "rpc_error") {
+        return "error";
+    }
+    return kind == "wmsg" ? "warning" : "default";
+}
+
 /// The command line bar's height, in cells.
 constexpr float cmdline_cells_tall = 1.6F;
 
@@ -217,6 +267,15 @@ CodeEditor::CodeEditor(sq::Stage& stage) noexcept
     auto list = std::make_unique<Scroller>(Scroller::Axis::y);
     list->set_visible(false);
     completions_ = &static_cast<Scroller&>(add_actor(std::move(list)));
+    auto lines = std::make_unique<Scroller>(Scroller::Axis::y);
+    message_lines_ = lines.get();
+    auto shown = std::make_unique<MessageStrip>(std::move(lines), [this] { messages_tapped(); });
+    shown->set_visible(false);
+    messages_ = &static_cast<sq::gui::Widget&>(add_actor(std::move(shown)));
+    auto tag = std::make_unique<sq::gui::Label>();
+    tag->set_muted(true);
+    tag->set_visible(false);
+    mode_tag_ = &static_cast<sq::gui::Label&>(add_actor(std::move(tag)));
     std::vector<Item> actions;
     for (const auto& [label, path] : code_action_paths()) {
         actions.push_back({label, [p = path] { code_action(p); }});
@@ -431,6 +490,54 @@ void CodeEditor::paint_cmdline(sq::gui::Painter& painter, const sq::gui::Skin& s
         place, cursor);
 }
 
+void CodeEditor::fill_messages() {
+    const Session* session = shown_session();
+    if (session == nullptr) {
+        return;
+    }
+    const sq::nvim::NvimGrid& grid = session->nvim.grid();
+    // The mode tag: nvim's showmode and what is being typed, at the corner.
+    std::string tag(grid.showmode());
+    if (!grid.showcmd().empty()) {
+        tag += (tag.empty() ? "" : "  ") + std::string(grid.showcmd());
+    }
+    mode_tag_->set_text(tag);
+    mode_tag_->set_visible(!tag.empty());
+    // The strip: each message's lines, the newest last, in its kind's style.
+    auto column = std::make_unique<sq::gui::Table>();
+    std::size_t count = 0;
+    for (const sq::nvim::NvimMessage& message : grid.messages()) {
+        std::string_view rest = message.text;
+        while (!rest.empty()) {
+            const std::size_t end = std::min(rest.find('\n'), rest.size());
+            auto label = std::make_unique<sq::gui::Label>(std::string(rest.substr(0, end)));
+            label->set_style(std::string(style_of(message.kind)));
+            column->add(std::move(label)).fill_x().grow_x();
+            column->row();
+            ++count;
+            rest = rest.substr(std::min(end + 1, rest.size()));
+        }
+    }
+    messages_->set_visible(count > 0 && !messages_away_);
+    static_cast<void>(message_lines_->set_content(std::move(column)));
+    invalidate_layout();
+}
+
+void CodeEditor::messages_tapped() {
+    Session* session = shown_session();
+    if (session == nullptr) {
+        return;
+    }
+    const auto messages = session->nvim.grid().messages();
+    if (!messages.empty() && messages.back().kind == "return_prompt") {
+        session->nvim.input("<CR>");  // what nvim waits for
+        return;
+    }
+    messages_away_ = true;
+    messages_->set_visible(false);
+    invalidate_layout();
+}
+
 sq::app::KeyModifiers CodeEditor::held(sq::app::KeyModifiers modifiers) noexcept {
     if (ctrl_ != nullptr && ctrl_->checked()) {
         modifiers.control = true;
@@ -468,6 +575,31 @@ void CodeEditor::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
         key_row_->set_bounds(0.0F, grid_top_ + grid_height_, width(), h);
         key_row_->invalidate_layout();
         key_row_->validate_layout(painter, skin);
+    }
+    // The messages over the grid's foot (over the command line bar while it
+    // is up); the mode tag at the grid's bottom right.
+    const float foot =
+        grid_top_ + grid_height_ - (cmdline_cells_.empty() ? 0.0F : cell_h_ * cmdline_cells_tall);
+    if (messages_->visible()) {
+        const sq::gui::Size wanted = messages_->preferred_size(painter, skin);
+        const float line =
+            message_lines_->content() != nullptr
+                ? std::max(1.0F, wanted.height) /
+                      std::max(1.0F, static_cast<float>(
+                                         static_cast<sq::gui::Table*>(message_lines_->content())
+                                             ->child_count()))
+                : wanted.height;
+        const float h = std::min(wanted.height, (line * most_message_lines) + 16.0F);
+        messages_->set_bounds(0.0F, std::max(grid_top_, foot - h), width(), h);
+        messages_->invalidate_layout();
+        messages_->validate_layout(painter, skin);
+        message_lines_->set_scroll(1.0e9F);  // the newest in sight (kept inside)
+    }
+    if (mode_tag_->visible()) {
+        const sq::gui::Size size = mode_tag_->preferred_size(painter, skin);
+        const float below = messages_->visible() ? messages_->y() : foot;
+        mode_tag_->set_bounds(width() - size.width - 8.0F, below - size.height - 4.0F, size.width,
+                              size.height);
     }
     place_completions(painter, skin);
     drawers_.place(width(), height(), painter, skin);
@@ -507,7 +639,8 @@ void CodeEditor::fit() noexcept {
     if (!session->attached) {
         session->attached = true;
         static_cast<void>(session->nvim.attach(
-            columns_, rows_, {.tabline = true, .popupmenu = true, .cmdline = true}));
+            columns_, rows_,
+            {.tabline = true, .popupmenu = true, .cmdline = true, .messages = true}));
     } else if (session->nvim.grid().columns() != columns_ || session->nvim.grid().rows() != rows_) {
         session->nvim.resize(columns_, rows_);
     }
@@ -554,6 +687,13 @@ void CodeEditor::act(double delta_seconds) {
     if (const std::uint32_t seen = session->nvim.grid().cmdline_version(); seen != cmdline_seen_) {
         cmdline_seen_ = seen;
         read_cmdline();
+        invalidate_layout();  // the strip sits over the bar
+    }
+    if (const std::uint32_t seen = session->nvim.grid().messages_version();
+        seen != messages_seen_) {
+        messages_seen_ = seen;
+        messages_away_ = false;  // nvim's new ones, shown again
+        fill_messages();
     }
     if (const std::uint32_t seen = session->nvim.grid().popup_version(); seen != popup_seen_) {
         popup_seen_ = seen;

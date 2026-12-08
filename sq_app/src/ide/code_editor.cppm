@@ -17,7 +17,11 @@
 //   one shown. Completion (ext_popupmenu) is a list under the word, each
 //   item a button: a tap puts it in. The command line (ext_cmdline), what
 //   is typed after `:`, `/` or `?`, is a bar of its own over the grid's
-//   foot, in the editor's font on the skin's ground. The right drawer: nvim-sqide's actions
+//   foot, in the editor's font on the skin's ground. Messages
+//   (ext_messages: errors, warnings, :echo, a press-Enter) are a strip over
+//   the grid's foot, the newest last, until nvim clears them; a tap answers
+//   a press-Enter, or puts the strip away. nvim's mode and a command being
+//   typed are a small muted tag at the grid's corner. The right drawer: nvim-sqide's actions
 //   (:SqAction).
 //
 //   One nvim a workspace, the process's: a rotation makes the widget again,
@@ -84,6 +88,10 @@ private:
     void place_completions(sq::gui::Painter& painter, const sq::gui::Skin& skin);
     /// nvim's command line into cmdline_cells_ (in act).
     void read_cmdline();
+    /// The messages strip and the mode tag made again from nvim's (in act).
+    void fill_messages();
+    /// A tap on the strip: Enter for a press-Enter, else the strip put away.
+    void messages_tapped();
     /// The bar, over the grid's foot.
     void paint_cmdline(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                        float stage_y) const;
@@ -112,7 +120,12 @@ private:
     /// empty while there is none.
     std::vector<sq::term::Cell> cmdline_cells_;
     std::uint16_t cmdline_cursor_ = 0;
-    std::uint32_t cmdline_seen_ = 0;  ///< the grid's cmdline_version, as the bar shows it
+    std::uint32_t cmdline_seen_ = 0;       ///< the grid's cmdline_version, as the bar shows it
+    sq::gui::Widget* messages_ = nullptr;  ///< the strip: a panel over a Scroller of labels
+    Scroller* message_lines_ = nullptr;
+    sq::gui::Label* mode_tag_ = nullptr;
+    std::uint32_t messages_seen_ = 0;  ///< the grid's messages_version, as the strip shows it
+    bool messages_away_ = false;       ///< put away by a tap, until nvim's change
     sq::gui::Table* key_row_ = nullptr;
     sq::gui::ToggleButton* ctrl_ = nullptr;
     std::uint16_t columns_ = 0;  ///< the grid asked of nvim
