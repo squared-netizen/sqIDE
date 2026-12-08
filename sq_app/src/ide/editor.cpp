@@ -2371,6 +2371,23 @@ void EditorView::show_screens() {
         card->set_lines({"C++ screen  ·  from code"});
         add(std::move(card));
     }
+    // squared's built-in screens, added by name (`sqgui add`): its line in
+    // squared_main, its import, names.json and build.lua. Once added, it is
+    // one of names.json's C++ screens above.
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 1> built_ins{{
+        {"settings", "squared's Settings screen"},
+    }};
+    for (const auto& [name, what] : built_ins) {
+        if (std::ranges::contains(book_.schema().screens, name)) {
+            continue;
+        }
+        auto card = std::make_unique<sq::gui::Card>(std::string(name), [this, name] {
+            close_drawer();
+            ask_sqgui({"add", std::string(name)});
+        });
+        card->set_lines({"built-in screen  ·  tap to add", std::string(what)});
+        add(std::move(card));
+    }
     if (book_.size() == 0 && book_.schema().screens.empty()) {
         rows->add(quiet("No screens yet")).fill_x().grow_x().pad(margin);
         rows->row();
