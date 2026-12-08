@@ -743,9 +743,10 @@ std::optional<Layout> LayoutBook::compile(std::size_t i) {
         nodes_.resize(65535 - 2);
         text_.resize(65535);
         numbers_.resize(65535);
+        extras_.resize(65535);
     }
     const File& file = files_[i];
-    sq::gui::LayoutWriter writer(nodes_, text_, numbers_, file.name, file.kind);
+    sq::gui::LayoutWriter writer(nodes_, text_, numbers_, extras_, file.name, file.kind);
     if (!sq::gui::read_layout(file.name + ".json", file.root, schema_, targets_, writer,
                               problems_)) {
         return std::nullopt;
@@ -1666,6 +1667,8 @@ void EditorView::open_properties() {
         default:
             break;  // no words: its cell's options only
     }
+    // Its tooltip: one of the layout's extras, beside the nodes.
+    add("tooltip", layout_->extra(node, sq::gui::NodeKey::tooltip));
     // Its help card: the words of a help marker beside it in its row.
     if (n.type != NodeType::help) {
         const auto marker = help_beside(node);

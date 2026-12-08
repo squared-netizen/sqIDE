@@ -309,6 +309,8 @@ the C++ screens from then on. New's shapes include Confirm, a pane's
 question with No and Yes. **A pane's shape** (Edit with nothing selected on
 a pane): place (center, left, right, top, bottom), modal, fit, title and
 close, the file's own keys; false or center is the file without the key.
+**A widget's tooltip** (its Properties' tooltip): one of the layout's
+extras, beside the nodes (squared 1.35.0), saved as the node's "tooltip".
 **A widget's help card** (its Properties' help): the words of a help
 marker beside it in its row; typed, a marker is put in after it (or its
 words set), emptied, taken out. **New** opens a sheet at the top
