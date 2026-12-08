@@ -299,7 +299,10 @@ squared_main pushes first, read from its C++ as `sqgui landing` reads it)
 is marked; **Landing** makes the open screen it (`sqgui landing NAME`). The
 cards are in the flow's order (2026-12-08): the landing, then what its
 taps push, replace or open, breadth first, then what no tap reaches (said
-so); each says where its own taps go ("to settings, numbers", "opens quit"). **New** opens a sheet at the top
+so); each says where its own taps go ("to settings, numbers", "opens quit").
+Under the open screen's card, a button for each pane it opens and the
+widget whose tap opens it (`opens quit · button "Quit"`), which selects
+that widget; a pane no layout opens says "from code". **New** opens a sheet at the top
 (the keyboard has the bottom): a name, Screen or Pane, and a first shape
 (Empty, List, Form, or Sheet, a pane's at the bottom); Make runs `sqgui new`
 (one undo step: Undo takes the file away) and opens the file it made.

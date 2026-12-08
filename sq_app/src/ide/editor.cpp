@@ -2316,7 +2316,8 @@ void EditorView::show_screens() {
             open(i);
         });
         if (!reached[i] && book_.name(i) != book_.landing()) {
-            what += "  ·  no tap reaches it";
+            // A pane no layout opens is opened by the app's C++, if at all.
+            what += pane ? "  ·  from code" : "  ·  no tap reaches it";
         }
         // Where its taps go, a line each: "to settings, numbers", "opens quit".
         std::string to;
@@ -2334,6 +2335,31 @@ void EditorView::show_screens() {
         }
         card->set_lines(std::move(lines));
         add(std::move(card));
+        // Under the open screen: each pane it opens and the widget whose tap
+        // opens it; tapped, that widget selected.
+        if (i == file_ && layout_) {
+            const Layout::Nodes nodes = layout_->nodes();
+            for (std::size_t n = 0; n < nodes.size(); ++n) {
+                const std::string_view tap = layout_->text(nodes[n].tap);
+                if (!tap.starts_with("open ")) {
+                    continue;
+                }
+                std::string by(sq::gui::node_type_name(nodes[n].type));
+                if (const std::string_view text = layout_->text(nodes[n].text); !text.empty()) {
+                    by += " \"" + std::string(text) + "\"";
+                }
+                rows->add(std::make_unique<sq::gui::Button>(
+                              "opens " + std::string(tap.substr(5)) + "  ·  " + by,
+                              [this, n] {
+                                  close_drawer();
+                                  view_->select(n);
+                                  selected(this, n);
+                              }))
+                    .align(sq::gui::Alignment::start)
+                    .pad(sq::gui::Insets{.left = margin * 3.0F, .top = 2.0F, .right = margin});
+                rows->row();
+            }
+        }
     }
     // names.json's C++ screens: drawn by code, so not in the canvas.
     for (const std::string& name : book_.schema().screens) {
