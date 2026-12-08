@@ -163,7 +163,12 @@ under the word, its items buttons, the chosen one checked; a tap puts one
 in. The command line (`ext_cmdline`) is a bar of its own over
 the grid's foot while it is up: what is typed after `:`, `/` or `?` (or an
 `input()` prompt), in the editor's font on the skin's ground, the cursor a
-bar, scrolled to keep it in sight.
+bar, scrolled to keep it in sight. Messages (`ext_messages`: errors,
+warnings, `:echo`, a press-Enter) are a strip over the grid's foot, the
+newest last, each in the skin's `error` or `warning` label style where it
+has them, until nvim clears them; a tap answers a press-Enter, or puts the
+strip away. nvim's mode (`-- INSERT --`) and a command being typed are a
+small muted tag at the grid's corner.
 
 nvim-sqide (`pkg install nvim-sqide`, a plugin package nvim-sq loads; the
 plugin this design called `sqide.nvim`) makes every window a tab and holds
