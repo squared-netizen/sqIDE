@@ -22,6 +22,8 @@ export import sq.files;
 export import sq.font;
 export import sq.graphics;
 export import sq.term;
+export import sq.preferences;
+export import sq.settings;
 import std;
 
 export namespace sqterm {
@@ -151,6 +153,17 @@ void set_drawer(Drawer drawer);
 void start_settings(sq::Stage& stage, std::string_view app_id);
 /// The Settings screen shown: a drawer button's tap.
 void show_settings(sq::Stage& stage);
+/// The app's preferences (start_settings opened them); nullptr before, or
+/// when they could not be opened (squared's defaults, then).
+[[nodiscard]] sq::preferences::Preferences* preferences() noexcept;
+/// A section of an app's own on the Settings screen, after sqterm's
+/// (Terminal): an app built on sqterm adds its own (sqIDE's Code). After
+/// start_settings; its entries live as long as the process. False when
+/// there is no Settings, or no room for another.
+bool add_settings(sq::SettingSection section) noexcept;
+/// The terminal's font, in percent of its size at 100 (terminal.font): what
+/// a pinch on it keeps, and Settings' Terminal shows.
+inline constexpr std::string_view terminal_font_key = "terminal.font";
 
 struct Places {
     /// The app's name, as the terminal says it ("[sqterm: unpacking zsh]"):
