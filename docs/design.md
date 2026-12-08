@@ -306,7 +306,9 @@ that widget; a pane no layout opens says "from code". squared's built-in
 screens not yet added follow (Settings): tapped, `sqgui add NAME` puts it
 in squared_main, its import, names.json and build.lua, and it is one of
 the C++ screens from then on. New's shapes include Confirm, a pane's
-question with No and Yes. **New** opens a sheet at the top
+question with No and Yes. **A pane's shape** (Edit with nothing selected on
+a pane): place (center, left, right, top, bottom), modal, fit, title and
+close, the file's own keys; false or center is the file without the key. **New** opens a sheet at the top
 (the keyboard has the bottom): a name, Screen or Pane, and a first shape
 (Empty, List, Form, or Sheet, a pane's at the bottom); Make runs `sqgui new`
 (one undo step: Undo takes the file away) and opens the file it made.

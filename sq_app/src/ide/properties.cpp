@@ -23,6 +23,31 @@ constexpr std::array<std::string_view, 9> alignments{
     "", "start", "end", "start start", "start end", "center start", "center end", "end start", "end end",
 };
 
+/// A pane's place; "" is the middle.
+constexpr std::array<std::string_view, 5> places{"", "left", "right", "top", "bottom"};
+/// A pane's modal, fit and close: "" is false, as the file leaves it.
+constexpr std::array<std::string_view, 2> flags{"", "true"};
+
+/// The words a key with a Choice can be, and what "" is shown as; none for
+/// a key typed or stepped.
+[[nodiscard]] std::optional<std::pair<std::span<const std::string_view>, std::string_view>>
+choices(std::string_view key) noexcept {
+    using Words = std::span<const std::string_view>;
+    if (key == "align") {
+        return std::pair{Words(alignments), std::string_view("center")};
+    }
+    if (key == "grow" || key == "fill") {
+        return std::pair{Words(axes), std::string_view("none")};
+    }
+    if (key == "place") {
+        return std::pair{Words(places), std::string_view("center")};
+    }
+    if (key == "modal" || key == "fit" || key == "close") {
+        return std::pair{Words(flags), std::string_view("false")};
+    }
+    return std::nullopt;
+}
+
 [[nodiscard]] bool numeric(std::string_view key) noexcept {
     return key == "pad" || key == "span" || key == "min" || key == "max" || key == "step";
 }
@@ -74,23 +99,14 @@ PropertiesSheet::PropertiesSheet(std::string title, std::vector<PropertyField> f
             }
             c.number = n.get();
             control = std::move(n);
-        } else if (f.key == "grow" || f.key == "fill" || f.key == "align") {
+        } else if (const auto words = choices(f.key)) {
             std::vector<std::string> items;
             std::size_t chosen = 0;
-            const auto offer = [&](std::string_view words, std::string_view none) {
-                if (words == f.value) {
+            for (const std::string_view w : words->first) {
+                if (w == f.value) {
                     chosen = items.size();
                 }
-                items.push_back(shown(words, none));
-            };
-            if (f.key == "align") {
-                for (const std::string_view a : alignments) {
-                    offer(a, "center");
-                }
-            } else {
-                for (const std::string_view a : axes) {
-                    offer(a, "none");
-                }
+                items.push_back(shown(w, words->second));
             }
             auto choice = std::make_unique<sq::gui::Choice>(std::move(items), chosen);
             c.choice = choice.get();
@@ -181,10 +197,8 @@ std::string PropertiesSheet::value_of(std::size_t i) const {
     }
     if (c.choice != nullptr) {
         const std::size_t at = c.choice->selected();
-        if (f.key == "align") {
-            return at < alignments.size() ? std::string(alignments[at]) : std::string{};
-        }
-        return at < axes.size() ? std::string(axes[at]) : std::string{};
+        const auto words = choices(f.key);
+        return words && at < words->first.size() ? std::string(words->first[at]) : std::string{};
     }
     if (c.text != nullptr) {
         return c.text->text();

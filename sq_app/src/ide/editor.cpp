@@ -1574,16 +1574,39 @@ constexpr std::size_t suggestion_count = 200;
 
 void EditorView::open_properties() {
     const std::size_t node = view_->selected();
+    fields_.clear();
+    const auto add = [&](std::string key, std::string_view value) {
+        fields_.push_back({std::move(key), std::string(value), std::string(value)});
+    };
+    if (layout_ && path_.empty() && book_.size() > 0 &&
+        book_.kind(file_) == sq::gui::LayoutKind::pane) {
+        // Nothing selected on a pane: the pane's own shape, its file's keys.
+        const sq::data::JsonValue& root = book_.root(file_);
+        const auto word = [&](std::string_view key) -> std::string {
+            const sq::data::JsonValue* v = root.find(key);
+            if (v == nullptr) {
+                return {};
+            }
+            if (const std::string* s = v->string_if()) {
+                return *s == "center" ? std::string() : *s;
+            }
+            if (const bool* b = v->boolean_if()) {
+                return *b ? "true" : "";
+            }
+            return {};
+        };
+        for (const std::string_view key : {"place", "modal", "fit", "title", "close"}) {
+            add(std::string(key), word(key));
+        }
+        open_sheet("Pane  |  " + book_.name(file_), {});
+        return;
+    }
     if (!layout_ || node == sq::gui::LayoutView::none || path_.empty()) {
         message_ = "select a widget first";
         message_bad_ = true;
         return;
     }
     const LayoutNode& n = layout_->nodes()[node];
-    fields_.clear();
-    const auto add = [&](std::string key, std::string_view value) {
-        fields_.push_back({std::move(key), std::string(value), std::string(value)});
-    };
     switch (n.type) {
         case NodeType::label:
         case NodeType::check_box:
@@ -1664,6 +1687,10 @@ void EditorView::open_properties() {
                   : n.align_y == sq::gui::Alignment::center
                       ? name(n.align_x)
                       : name(n.align_x) + " " + name(n.align_y));
+    open_sheet("Properties  |  " + path_, path_);
+}
+
+void EditorView::open_sheet(std::string title, std::string path) {
     // A popup at the top, over the palette and the preview: the keyboard
     // covers the bottom.
     sq::gui::Popups* popups = sq::gui::popups_of(*this);
@@ -1681,7 +1708,7 @@ void EditorView::open_properties() {
     // three rows. Upright, the top 60%: the keyboard covers the rest.
     const float tall = wide() ? here.height - top_bar - margin : (here.height * 0.6F) - top_bar;
     const sq::gui::Size size{here.width, std::max(240.0F, tall)};
-    auto sheet = std::make_unique<PropertiesSheet>("Properties  |  " + path_, fields_, hooks, size);
+    auto sheet = std::make_unique<PropertiesSheet>(std::move(title), fields_, hooks, size);
     PropertiesSheet* made = sheet.get();
     if (popups->open(*this, std::move(sheet), {here.x, here.y + top_bar, here.width, 0.0F},
                      sq::gui::PopupPlace::below, &EditorView::sheet_closed, this) == nullptr) {
@@ -1690,7 +1717,7 @@ void EditorView::open_properties() {
     sheet_ = made;
     popups_ = popups;
     sheet_open_ = true;
-    sheet_path_ = path_;
+    sheet_path_ = std::move(path);
 }
 
 void EditorView::close_properties() {
@@ -1835,7 +1862,14 @@ void EditorView::save_properties() {
             }
             continue;
         }
-        const std::string at = sheet_path_ + "." + f.key;
+        // The file's own key (a pane's shape), or the selected widget's.
+        const std::string at = sheet_path_.empty() ? f.key : sheet_path_ + "." + f.key;
+        if (f.key == "modal" || f.key == "fit" || f.key == "close") {
+            // true, as JSON; false is the file without it.
+            edits.push_back(f.value.empty() ? std::vector<std::string>{"unset", at}
+                                            : std::vector<std::string>{"set", at, "true"});
+            continue;
+        }
         if (f.key == "items") {
             // "Off, On": a list of words, each trimmed; none empty.
             std::string list = "[";
