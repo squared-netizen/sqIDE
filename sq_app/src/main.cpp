@@ -109,6 +109,13 @@ void squared_main(sq::App& app) {
     app.stage.custom("editor_view", &sqide::make_editor);
     // A surface made again: the terminal's glyphs and the icons come back.
     app.stage.on_surface(&sqide::surface, &app.stage);
+    // Two fingers tapped where no widget takes the pinch (a pinch zooms the
+    // UI): the soft keyboard up or away, as on the terminal.
+    app.stage.set_on_two_finger_tap(
+        [](void* stage, float /*x*/, float /*y*/) noexcept {
+            static_cast<sq::Stage*>(stage)->toggle_keyboard();
+        },
+        &app.stage);
     // A layout's icons ("icon": "md-pencil"), from the APK's Nerd Font symbols.
     app.stage.set_icons(&sqide::icon_for, &app.stage);
     app.stage.push<sqide::WorkspacesScreen>();

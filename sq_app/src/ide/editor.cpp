@@ -2821,9 +2821,9 @@ bool EditorView::canvas_pinch(const sq::gui::PinchEvent& event) {
     if (sizes_) {
         return true;  // the three sizes keep their fit
     }
-    // On the preview, it zooms (not while the camera is locked: then the
-    // editor's UI does, as on any screen); elsewhere in the canvas, two
-    // fingers tapped bring the keyboard.
+    // On the preview, it moves the preview's camera (not while the camera
+    // is locked); anywhere else the Stage has it: the UI zooms, and two
+    // fingers tapped bring the keyboard (the app's two-finger tap).
     if (event.phase == sq::gui::PinchPhase::begin) {
         pinch_on_view_ =
             inside({view_->x(), view_->y(), view_->width(), view_->height()}, event.x, event.y);
@@ -2838,15 +2838,7 @@ bool EditorView::canvas_pinch(const sq::gui::PinchEvent& event) {
         static_cast<void>(view_->pinch(local));
         return true;
     }
-    static_cast<void>(drawers_.pinch(event));
-    return true;
-}
-
-bool EditorView::pinch(const sq::gui::PinchEvent& event) {
-    if (pinch_on_view_ && camera_mode_ == CameraMode::locked) {
-        return false;  // the canvas let a locked camera's pinch through: the UI zooms
-    }
-    return drawers_.pinch(event);
+    return false;
 }
 
 

@@ -84,10 +84,10 @@ struct Item {
 ///
 /// A screen's widget makes them its last children (`attach`, in its
 /// constructor), places them over its whole size in its layout (`place`),
-/// and is quiet otherwise: they draw and take their own touches. Two
-/// fingers tapped anywhere bring the keyboard up or away, as on the terminal
-/// (`pinch`); the widget says it takes text (wants_text_input), or the
-/// keyboard is not shown for it.
+/// and is quiet otherwise: they draw and take their own touches. A pinch
+/// zooms the UI, as on any screen; two fingers tapped bring the keyboard up
+/// or away (the Stage's two-finger tap, set in squared_main); the widget
+/// says it takes text (wants_text_input), or the keyboard is not shown for it.
 class Drawers {
 public:
     explicit Drawers(sq::Stage& stage) noexcept : stage_(stage) {}
@@ -103,8 +103,6 @@ public:
     void attach(sq::gui::Widget& owner);
     /// Over the whole of the owner, `width` by `height`.
     void place(float width, float height, sq::gui::Painter& painter, const sq::gui::Skin& skin);
-    /// Two fingers: tapped, the keyboard up or away. True when it was a tap.
-    bool pinch(const sq::gui::PinchEvent& event);
     [[nodiscard]] bool open() const noexcept;
     /// How much of the owner's width an open drawer's panel covers now, as it
     /// slides: from the left, positive; from the right, negative; 0 when
@@ -127,8 +125,6 @@ private:
     sq::gui::Widget* close_sheet_ = nullptr;  ///< the close-workspace popup, while open
     sq::gui::Widget* owner_ = nullptr;        ///< the screen's widget (attach)
     static void changed(void* context, sq::gui::Drawer& drawer, bool open) noexcept;
-    std::chrono::steady_clock::time_point pinch_began_{};
-    bool pinch_moved_ = false;
 };
 
 }  // namespace sqide
