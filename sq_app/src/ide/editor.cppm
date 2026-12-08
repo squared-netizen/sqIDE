@@ -173,6 +173,7 @@ private:
     std::vector<sq::gui::LayoutNode> nodes_;
     std::vector<char> text_;
     std::vector<float> numbers_;
+    std::vector<sq::gui::NodeExtra> extras_;  ///< a node's tooltip, beside the nodes
 };
 
 /// The GUI editor's screen: a Table of squared's widgets (the file and
