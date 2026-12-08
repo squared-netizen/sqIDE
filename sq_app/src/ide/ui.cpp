@@ -223,11 +223,14 @@ std::unique_ptr<sq::gui::Drawer> Drawers::make(Side side) {
         const std::string& path = workspace_path();
         const std::string name = path.substr(path.find_last_of('/') + 1);
         table
-            ->add(std::make_unique<sq::gui::Button>(name,
-                                                    [this, made, name] {
-                                                        made->close();
-                                                        ask_close(name);
-                                                    }))
+            ->add([&] {
+                auto card = std::make_unique<sq::gui::Card>(name, [this, made, name] {
+                    made->close();
+                    ask_close(name);
+                });
+                card->set_lines({path});
+                return card;
+            }())
             .fill_x()
             .grow_x()
             .pad(sq::gui::Insets{.left = 4.0F, .top = 0.0F, .right = 4.0F, .bottom = margin});

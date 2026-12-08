@@ -29,6 +29,7 @@ module;
 export module sqide:wizard;
 
 import :ui;
+import :scroller;
 
 export namespace sqide {
 
@@ -88,7 +89,7 @@ private:
     Drawers drawers_;
     sq::gui::Table* body_ = nullptr;
     sq::gui::Label* title_ = nullptr;
-    sq::gui::ScrollPane* scroll_ = nullptr;
+    Scroller* scroll_ = nullptr;  ///< dragged from anywhere, a card included
     std::vector<sq::gui::TextField*> boxes_;  ///< the form's fields, while shown
 
     Step step_ = Step::pick;

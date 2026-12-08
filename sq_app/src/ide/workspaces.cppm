@@ -29,6 +29,7 @@ module;
 export module sqide:workspaces;
 
 import :ui;
+import :scroller;
 
 export namespace sqide {
 
@@ -121,7 +122,7 @@ private:
     sq::Stage& stage_;
     Drawers drawers_;
     sq::gui::Table* body_ = nullptr;
-    sq::gui::ScrollPane* scroll_ = nullptr;
+    Scroller* scroll_ = nullptr;  ///< dragged from anywhere, a card included
     std::uint64_t sequence_ = 0;
     bool have_cards_ = false;
     std::vector<Card> cards_;
