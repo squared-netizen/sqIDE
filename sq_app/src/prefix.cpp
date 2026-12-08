@@ -19,6 +19,8 @@
 //                    The Shell then records the index as installed and
 //                    removes the copies.
 
+module;
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -26,8 +28,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "sqterm.hpp"
-#include "unpack.hpp"
+module sqterm;
+
+import sqterm.unpack;
 
 namespace sqterm {
 

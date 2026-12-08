@@ -76,8 +76,8 @@
 // the packages in its APK.
 //
 // Built as a package of its own (packages/pkg), with the archive reader the
-// app uses (sq_app/src/unpack.cpp) and squared's yyjson. Standard headers,
-// no squared: it is a small program in the prefix.
+// app uses (sqterm.unpack: sq_app/src/unpack.cppm) and squared's yyjson;
+// `import std`, no squared: it is a small program in the prefix.
 
 #include <dirent.h>
 #include <errno.h>
@@ -92,20 +92,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <algorithm>
-#include <array>
-#include <cstdint>
-#include <cstdlib>
-#include <cstring>
-#include <map>
-#include <optional>
-#include <set>
-#include <string>
-#include <string_view>
-#include <vector>
-
-#include "unpack.hpp"
 #include "yyjson.h"
+
+import std;
+import sqterm.unpack;
 
 extern char** environ;
 

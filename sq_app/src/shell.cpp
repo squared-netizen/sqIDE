@@ -31,9 +31,11 @@
 // terminal saying which as it goes. Without zsh (a build with no packages,
 // or one that did not unpack) it is Android's sh, as before.
 
+module;
+
 #include <unistd.h>
 
-#include "sqterm.hpp"
+module sqterm;
 
 namespace sqterm {
 

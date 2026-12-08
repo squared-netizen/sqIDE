@@ -23,9 +23,11 @@
 // or a colour that is not one, is said on stderr (the app's log) and the
 // default kept for it.
 
+module;
+
 #include <stdio.h>
 
-#include "sqterm.hpp"
+module sqterm;
 
 namespace sqterm {
 
