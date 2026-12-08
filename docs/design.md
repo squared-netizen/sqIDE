@@ -289,8 +289,12 @@ for the pad); a double tap on the pad, the one holding it. The selected
 widget's path is the build's (`rows[1][0].nodes[2]`), and below the preview,
 what it is: its type and words, its bind and tap, its cell. The right
 drawer, quiet tabs along its foot (pinned beside the work on a tablet):
-File (the next and the previous file, Fit, Portrait or landscape, Read
-again), Tree and Model.
+Screens, Tree and Model.
+
+**Screens** (the drawer's first tab, 2026-12-08): the workspace's screens
+and panes, a card each (its kind; the open one said; tapped, opened in the
+canvas), then names.json's C++ screens (from code, so not opened here);
+Fit, Turn and Read again at its foot.
 
 **Editing, first round** (2026-12-01): the palette (Label, Button, Check,
 Field, Slider, Line, Table) puts a widget in after the selected one, or at
