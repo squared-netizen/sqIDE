@@ -1027,6 +1027,10 @@ void EditorView::show_texts() {
         title += "  |  " + book_.name(file_) + ".json  (" + std::to_string(file_ + 1) + "/" +
                  std::to_string(book_.size()) + ")";
     }
+    // How many the audit found here: each said when its widget is selected.
+    if (const std::size_t found = findings().size(); found > 0) {
+        title += "  |  " + std::to_string(found) + " to check";
+    }
     now.push_back(std::move(title));
     now.push_back(path_.empty() ? "nothing selected" : path_);
     const std::vector<std::string> lines = describe();
@@ -1271,6 +1275,7 @@ sq::gui::Size EditorView::preferred_size(sq::gui::Painter& /*painter*/,
 }
 
 void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    skin_ = &skin;  // the audit's (findings())
     {
         // The preview in the skin's colours: what is selected and the pointer
         // in its accent.
@@ -1474,6 +1479,22 @@ void EditorView::keep_camera() noexcept {
     }
 }
 
+std::vector<sq::gui::AuditFinding> EditorView::findings() const {
+    // squared's audit over the widgets the view built, at the size and the
+    // classes it shows: a touch's size, an exit in a thumb's reach.
+    if (!layout_ || skin_ == nullptr || preview_ || sizes_) {
+        return {};
+    }
+    std::vector<sq::gui::Widget*> widgets(layout_->nodes().size(), nullptr);
+    for (std::size_t i = 0; i < widgets.size(); ++i) {
+        widgets[i] = view_->widget_of(i);
+    }
+    const sq::gui::Size screen = view_->design_size();
+    const sq::gui::LayoutClass classes =
+        view_->layout_class().value_or(sq::gui::layout_class_of(*view_));
+    return sq::gui::audit(*layout_, widgets, *skin_, screen, classes);
+}
+
 std::vector<std::string> EditorView::describe() const {
     const std::size_t node = view_->selected();
     if (!layout_ || node == sq::gui::LayoutView::none) {
@@ -1481,6 +1502,13 @@ std::vector<std::string> EditorView::describe() const {
     }
     const LayoutNode& n = layout_->nodes()[node];
     std::vector<std::string> lines;
+    // Its audit's finding first: what to change, before what it is.
+    for (const sq::gui::AuditFinding& found : findings()) {
+        if (found.node == node) {
+            lines.push_back("To check: " + found.what);
+            break;
+        }
+    }
     std::string what(sq::gui::node_type_name(n.type));
     if (const std::string_view text = layout_->text(n.text); !text.empty()) {
         what +=

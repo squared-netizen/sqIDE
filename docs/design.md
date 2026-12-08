@@ -402,6 +402,13 @@ pointer does; two fingers on the preview still zoom.
 - **Every edit is checked** as the build checks it; one that gives the
   layout a problem is not saved, and the bar says why in the build's words.
 
+
+**Accessibility** (Sprint 6, squared 1.46.0's `gui::audit`): the editor
+audits the layout it shows, at its size and classes: a widget under a
+touch's size, and on a phone a screen's back, close or quit in the top
+third, out of a thumb's reach. The title says how many (`2 to check`); a
+selected widget's finding is the first of its lines. `sqgui check` runs
+the same audit at a phone's, a phone on its side's and a tablet's size.
 ## Order
 
 1. sqterm: the drawer's list, `term.type`, `term.theme`, Shell's `takes`

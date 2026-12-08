@@ -186,6 +186,10 @@ public:
     [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
                                                const sq::gui::Skin& skin) const override;
     void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
+    /// squared's accessibility audit of the layout shown, at its size and
+    /// classes: a widget under a touch's size, an exit out of a thumb's reach.
+    /// The count is in the title; a selected widget's finding, in its lines.
+    [[nodiscard]] std::vector<sq::gui::AuditFinding> findings() const;
     void act(double delta_seconds) override;
     void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                float stage_y) const override;
@@ -375,6 +379,7 @@ private:
     LayoutBook book_;
     std::size_t file_ = 0;
     std::optional<sq::gui::Layout> layout_;  ///< the open file's, in book_'s tables
+    const sq::gui::Skin* skin_ = nullptr;    ///< the skin it was laid out in (findings)
     bool show_pending_ = false;
     bool landscape_ = false;
     std::string path_;  ///< the selected node's
