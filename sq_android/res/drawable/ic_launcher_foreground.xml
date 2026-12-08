@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The Squared mark: a square ring with a smaller solid square centred inside
-  it. A square, squared.
+  sqterm's mark: a shell's prompt, zsh's %, with the cursor after it, a
+  solid block. Tells sqterm from sqIDE (the Squared mark) at a glance.
 
-  This file is YOURS (ownership class: seeded). It is a vector path rather than
-  a PNG on purpose — the default icon is text, reviewable in a diff, and
-  editable without an image editor on a phone.
+  This file is YOURS (ownership class: seeded). A vector path rather than a
+  PNG on purpose: text, reviewable in a diff, editable without an image editor
+  on a phone.
 
   Adaptive icons are cropped to the centre 72 of 108 units by the launcher, so
   all geometry stays inside 18..90. res/mipmap-hdpi/ic_launcher.png is the
@@ -17,10 +17,18 @@
         android:viewportWidth="108"
         android:viewportHeight="108">
 
+    <!-- The %: two rings and the stroke between them. -->
     <path
-        android:fillColor="#FFFFFF"
+        android:fillColor="#E6E1FF"
         android:fillType="evenOdd"
-        android:pathData="M26,26 h56 v56 h-56 z
-                          M35,35 h38 v38 h-38 z
-                          M46,46 h16 v16 h-16 z" />
+        android:pathData="M28,43 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0 z
+                          M31,43 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0 z
+                          M42,65 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0 z
+                          M45,65 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0 z
+                          M47,36 h6 l-22,36 h-6 z" />
+
+    <!-- The cursor: a solid block after the prompt. -->
+    <path
+        android:fillColor="#05D9E8"
+        android:pathData="M60,36 h18 v36 h-18 z" />
 </vector>
