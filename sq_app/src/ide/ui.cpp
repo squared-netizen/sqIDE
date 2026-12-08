@@ -349,24 +349,4 @@ bool Drawers::open() const noexcept {
            (right_drawer_ != nullptr && right_drawer_->is_open());
 }
 
-bool Drawers::pinch(const sq::gui::PinchEvent& event) {
-    using sq::gui::PinchPhase;
-    if (event.phase == PinchPhase::begin) {
-        pinch_began_ = std::chrono::steady_clock::now();
-        pinch_moved_ = false;
-        return true;
-    }
-    if (event.phase == PinchPhase::change) {
-        pinch_moved_ = true;  // spread: not a tap
-        return true;
-    }
-    // Two fingers down and up again, not spread: the soft keyboard up or away.
-    constexpr auto tap_time = std::chrono::milliseconds(400);
-    if (event.phase == PinchPhase::end && !pinch_moved_ &&
-        std::chrono::steady_clock::now() - pinch_began_ < tap_time) {
-        stage_.toggle_keyboard();
-    }
-    return true;
-}
-
 }  // namespace sqide

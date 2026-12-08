@@ -171,8 +171,6 @@ public:
     void act(double delta_seconds) override;
     void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                float stage_y) const override;
-    /// Two fingers tapped, away from the canvas: the keyboard.
-    bool pinch(const sq::gui::PinchEvent& event) override;
     /// Focusable, for the keys; the properties sheet's fields (a popup of
     /// their own) take what is typed.
     [[nodiscard]] bool focusable() const noexcept override { return true; }
