@@ -2226,6 +2226,9 @@ std::vector<std::string> EditorView::suggestions(std::string_view key) const {
         for (const sq::gui::LayoutTarget& t : book_.targets()) {
             offer((t.kind == sq::gui::LayoutKind::pane ? "open " : "push ") + t.name);
         }
+        for (const std::string& name : book_.schema().screens) {
+            offer("push " + name);  // a C++ screen (squared's Settings, or the app's)
+        }
         for (const sq::gui::NameEntry& e : book_.schema().names) {
             if (e.verbs.has(sq::messaging::Verb::do_)) {
                 offer("do " + e.name);
@@ -2555,14 +2558,22 @@ void EditorView::show_screens() {
             }
         }
     }
-    // names.json's C++ screens: drawn by code, so not in the canvas.
+    // names.json's C++ screens: drawn by code, so not in the canvas. A tap
+    // makes the selected button open it (its tap: `push NAME`).
     for (const std::string& name : book_.schema().screens) {
         auto card = std::make_unique<sq::gui::Card>(name, [this, name] {
             close_drawer();
-            message_ = name + " is a C++ screen: Code has it";
-            message_bad_ = false;
+            const std::size_t node = view_->selected();
+            if (!layout_ || node == sq::gui::LayoutView::none ||
+                layout_->nodes()[node].type != sq::gui::NodeType::button) {
+                message_ = "select a button, then tap " + name + ": the button opens it";
+                message_bad_ = true;
+                return;
+            }
+            const std::string at = path_of(*layout_, node);
+            request_all({{"set", at + ".tap", json_string("push " + name)}}, at);
         });
-        card->set_lines({"C++ screen  ·  from code"});
+        card->set_lines({"C++ screen  ·  tap: the selected button opens it"});
         add(std::move(card));
     }
     // squared's built-in screens, added by name (`sqgui add`): its line in
