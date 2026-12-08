@@ -15,7 +15,9 @@
 //   phone's keyboard has not. With more than one tab page, the tab strip
 //   along the top (nvim's tabs, ext_tabline): a tap shows one, x closes the
 //   one shown. Completion (ext_popupmenu) is a list under the word, each
-//   item a button: a tap puts it in. The right drawer: nvim-sqide's actions
+//   item a button: a tap puts it in. The command line (ext_cmdline), what
+//   is typed after `:`, `/` or `?`, is a bar of its own over the grid's
+//   foot, in the editor's font on the skin's ground. The right drawer: nvim-sqide's actions
 //   (:SqAction).
 //
 //   One nvim a workspace, the process's: a rotation makes the widget again,
@@ -80,6 +82,11 @@ private:
     void fill_completions();
     /// The list under its word's cell (above it when there is no room below).
     void place_completions(sq::gui::Painter& painter, const sq::gui::Skin& skin);
+    /// nvim's command line into cmdline_cells_ (in act).
+    void read_cmdline();
+    /// The bar, over the grid's foot.
+    void paint_cmdline(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
+                       float stage_y) const;
     /// Keys to nvim, as a key row's button sends them: Ctrl held with them
     /// when the Ctrl button is checked, which lets go after one.
     void press(sq::app::Key key);
@@ -101,6 +108,11 @@ private:
     bool tabs_dirty_ = true;       ///< to be filled again (fill_tabs), in act
     Scroller* completions_ = nullptr;
     std::uint32_t popup_seen_ = 0;  ///< the grid's popup_version, as the list shows it
+    /// The command line as one row of cells, and the cursor's column in it;
+    /// empty while there is none.
+    std::vector<sq::term::Cell> cmdline_cells_;
+    std::uint16_t cmdline_cursor_ = 0;
+    std::uint32_t cmdline_seen_ = 0;  ///< the grid's cmdline_version, as the bar shows it
     sq::gui::Table* key_row_ = nullptr;
     sq::gui::ToggleButton* ctrl_ = nullptr;
     std::uint16_t columns_ = 0;  ///< the grid asked of nvim

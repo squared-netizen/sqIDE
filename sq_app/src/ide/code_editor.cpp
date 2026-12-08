@@ -48,6 +48,31 @@ void keep_font(sq::files::FileSystem& files, int percent) noexcept {
                                              std::as_bytes(std::span(text))));
 }
 
+/// UTF-8 text as its scalars (a broken byte as U+FFFD).
+[[nodiscard]] std::u32string scalars(std::string_view text) {
+    std::u32string out;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        const std::size_t n = lead < 0x80U ? 1 : lead < 0xE0U ? 2 : lead < 0xF0U ? 3 : 4;
+        if (lead >= 0x80U && (lead < 0xC0U || i + n > text.size())) {
+            out += U'\uFFFD';
+            ++i;
+            continue;
+        }
+        char32_t code = n == 1 ? lead : lead & (0xFFU >> (n + 1));
+        for (std::size_t k = 1; k < n; ++k) {
+            code = (code << 6U) | (static_cast<unsigned char>(text[i + k]) & 0x3FU);
+        }
+        out += code;
+        i += n;
+    }
+    return out;
+}
+
+/// The command line bar's height, in cells.
+constexpr float cmdline_cells_tall = 1.6F;
+
 [[nodiscard]] float snap(float units, float scale) noexcept {
     return scale > 0.0F ? std::round(units * scale) / scale : units;
 }
@@ -342,6 +367,70 @@ void CodeEditor::place_completions(sq::gui::Painter& painter, const sq::gui::Ski
     }
 }
 
+void CodeEditor::read_cmdline() {
+    cmdline_cells_.clear();
+    const Session* session = shown_session();
+    if (session == nullptr || !session->nvim.grid().cmdline().shown) {
+        return;
+    }
+    const sq::nvim::NvimCmdline& line = session->nvim.grid().cmdline();
+    // What it starts with (`:`, or an input()'s prompt), its indent, then the
+    // text; the cursor in the text, counted in scalars, after the rest.
+    const std::u32string head =
+        scalars(line.first + line.prompt) +
+        std::u32string(static_cast<std::size_t>(std::max<std::int64_t>(0, line.indent)), U' ');
+    const std::u32string before = scalars(std::string_view(line.text).substr(0, line.cursor));
+    const std::u32string all = head + scalars(line.text);
+    cmdline_cells_.reserve(all.size() + 1);
+    for (const char32_t code : all) {
+        sq::term::Cell cell;
+        cell.code = code;
+        cmdline_cells_.push_back(cell);
+    }
+    cmdline_cells_.push_back(sq::term::Cell{});  // the cursor's room at the end
+    cmdline_cursor_ = static_cast<std::uint16_t>(
+        std::min<std::size_t>(head.size() + before.size(), cmdline_cells_.size() - 1));
+}
+
+void CodeEditor::paint_cmdline(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
+                               float stage_y) const {
+    if (cmdline_cells_.empty() || cell_w_ <= 0.0F || cell_h_ <= 0.0F) {
+        return;
+    }
+    const float h = cell_h_ * cmdline_cells_tall;
+    const float top = stage_y + grid_top_ + grid_height_ - h;
+    paint_background(painter, skin, {stage_x, top, width(), h});
+    // As much as fits, the cursor in sight: the start scrolled past when not.
+    const float pad = cell_w_;
+    const auto fits =
+        static_cast<std::uint16_t>(std::max(1.0F, (width() - (2.0F * pad)) / cell_w_));
+    const std::uint16_t start = cmdline_cursor_ >= fits ? cmdline_cursor_ - fits + 1 : 0;
+    const std::span<const sq::term::Cell> shown = std::span(cmdline_cells_).subspan(start);
+    sqterm::CellCursor cursor;
+    cursor.shown = true;
+    cursor.column = static_cast<std::uint16_t>(cmdline_cursor_ - start);
+    cursor.shape = sqterm::CellCursor::Shape::vertical;
+    cursor.percent = 25;
+    const sqterm::CellPlace place{.x = snap(stage_x + pad, scale_),
+                                  .y = snap(top + ((h - cell_h_) * 0.5F), scale_),
+                                  .cell_width = cell_w_,
+                                  .cell_height = cell_h_,
+                                  .scale = scale_,
+                                  .foreground = skin.text,
+                                  .background = skin.surface,
+                                  .cursor = skin.text};
+    sqterm::paint_cells(
+        painter, glyphs_,
+        {.columns = static_cast<std::uint16_t>(std::min<std::size_t>(shown.size(), fits)),
+         .rows = 1,
+         .source = &shown,
+         .row =
+             [](const void* s, std::uint16_t /*row*/) {
+                 return *static_cast<const std::span<const sq::term::Cell>*>(s);
+             }},
+        place, cursor);
+}
+
 sq::app::KeyModifiers CodeEditor::held(sq::app::KeyModifiers modifiers) noexcept {
     if (ctrl_ != nullptr && ctrl_->checked()) {
         modifiers.control = true;
@@ -417,8 +506,8 @@ void CodeEditor::fit() noexcept {
     }
     if (!session->attached) {
         session->attached = true;
-        static_cast<void>(
-            session->nvim.attach(columns_, rows_, {.tabline = true, .popupmenu = true}));
+        static_cast<void>(session->nvim.attach(
+            columns_, rows_, {.tabline = true, .popupmenu = true, .cmdline = true}));
     } else if (session->nvim.grid().columns() != columns_ || session->nvim.grid().rows() != rows_) {
         session->nvim.resize(columns_, rows_);
     }
@@ -462,6 +551,10 @@ void CodeEditor::act(double delta_seconds) {
         tabs_dirty_ = false;
         fill_tabs();
     }
+    if (const std::uint32_t seen = session->nvim.grid().cmdline_version(); seen != cmdline_seen_) {
+        cmdline_seen_ = seen;
+        read_cmdline();
+    }
     if (const std::uint32_t seen = session->nvim.grid().popup_version(); seen != popup_seen_) {
         popup_seen_ = seen;
         fill_completions();
@@ -476,6 +569,17 @@ void CodeEditor::act(double delta_seconds) {
                                     .row = [](const void* g, std::uint16_t r) {
                                         return static_cast<const sq::nvim::NvimGrid*>(g)->row(r);
                                     }});
+    if (!cmdline_cells_.empty()) {
+        sqterm::prepare_cells(glyphs_, {.columns = static_cast<std::uint16_t>(
+                                            std::min<std::size_t>(cmdline_cells_.size(), 0xFFFF)),
+                                        .rows = 1,
+                                        .source = &cmdline_cells_,
+                                        .row = [](const void* c, std::uint16_t /*row*/) {
+                                            const auto& cells =
+                                                *static_cast<const std::vector<sq::term::Cell>*>(c);
+                                            return std::span<const sq::term::Cell>(cells);
+                                        }});
+    }
 }
 
 void CodeEditor::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
@@ -508,7 +612,7 @@ void CodeEditor::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
         return;
     }
     sqterm::CellCursor cursor;
-    cursor.shown = true;
+    cursor.shown = cmdline_cells_.empty();  // the command line's own, while it is up
     cursor.column = grid->cursor().column;
     cursor.row = grid->cursor().row;
     cursor.percent = grid->cursor_percentage();
@@ -539,6 +643,7 @@ void CodeEditor::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
          .row = [](const void* g,
                    std::uint16_t r) { return static_cast<const sq::nvim::NvimGrid*>(g)->row(r); }},
         place, cursor);
+    paint_cmdline(painter, skin, stage_x, stage_y);
 }
 
 std::pair<std::uint16_t, std::uint16_t> CodeEditor::cell_at(float x, float y) const noexcept {
