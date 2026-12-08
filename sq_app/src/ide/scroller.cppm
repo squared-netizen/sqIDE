@@ -9,12 +9,9 @@
 // the canvas), is told to its owner (set_on_drag_out) until it is lifted,
 // the button under it let go.
 
-module;
-
-#include "../sqterm.hpp"
-
 export module sqide:scroller;
 
+import sqterm;
 import std;
 
 export namespace sqide {

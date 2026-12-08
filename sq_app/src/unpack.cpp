@@ -22,11 +22,11 @@
 // (packages/build.sh compresses with a 1 MB window), 64 KB in and 128 KB out,
 // freed when it is done. Nothing after.
 //
-// Standard headers, no modules: pkg is built without squared. The interface
-// (unpack.hpp) names no standard type, so the app's files, which import std,
-// can include it.
+// sqterm.unpack's (unpack.cppm), which names no standard type: the app
+// imports it, and so does pkg, whose own file is built from the standard
+// headers.
 
-#include "unpack.hpp"
+module;
 
 #include <errno.h>
 #include <fcntl.h>
@@ -37,18 +37,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <algorithm>
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <cstring>
-#include <memory>
-#include <optional>
-#include <span>
-#include <string>
-#include <string_view>
-
 #include "zstd.h"
+
+module sqterm.unpack;
+
+import std;
 
 namespace sqterm {
 

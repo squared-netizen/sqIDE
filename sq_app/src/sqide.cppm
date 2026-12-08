@@ -1,5 +1,6 @@
-// sqIDE: its own code, as one module (sqterm's stays as sqterm.hpp, shared
-// with sqterm as it is). Every screen of sqIDE's own is a part of it:
+// sqIDE: its own code, as one module, on sqterm's (module sqterm, shared
+// with sqterm as it is: each part imports it). Every screen of sqIDE's own
+// is a part of it:
 //
 //   :ui          the navigation, the drawers
 //   :workspaces  the Workspaces screen, and the model's part that knows them

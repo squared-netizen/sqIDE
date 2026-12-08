@@ -25,7 +25,7 @@
 // unpacked into it at the first start, relocated from sqterm's folder as they
 // land (sq_app/src/unpack.cpp).
 
-#include "sqterm.hpp"
+import sqterm;
 
 import sqide;
 

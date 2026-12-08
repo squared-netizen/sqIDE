@@ -2,14 +2,9 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 
-module;
-
-#include <stdio.h>
-
-#include "../sqterm.hpp"
-
 module sqide;
 
+import sqterm;
 import sq.nvim;
 
 namespace sqide {
@@ -47,12 +42,10 @@ int font_percent = 0;
 }
 
 void keep_font(sq::files::FileSystem& files, int percent) noexcept {
+    // Quietly: not kept, the next start has 100% again.
     const std::string text = std::to_string(percent) + "\n";
-    if (const sq::files::FileError error = files.write_atomically(
-            sq::files::FileType::Local, font_file, std::as_bytes(std::span(text)))) {
-        std::fprintf(stderr, "sqide: Code's font size could not be kept: %s\n",
-                     error.message.c_str());
-    }
+    static_cast<void>(files.write_atomically(sq::files::FileType::Local, font_file,
+                                             std::as_bytes(std::span(text))));
 }
 
 [[nodiscard]] float snap(float units, float scale) noexcept {

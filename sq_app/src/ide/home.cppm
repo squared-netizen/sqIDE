@@ -17,12 +17,9 @@
 //   While one runs, Stop under its output, in a thumb's reach (gone when
 //   it ends). The right drawer: Terminal here, Refresh.
 
-module;
-
-#include "../sqterm.hpp"
-
 export module sqide:home;
 
+import sqterm;
 import :ui;
 
 export namespace sqide {

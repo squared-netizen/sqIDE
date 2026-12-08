@@ -25,7 +25,7 @@ top=
 depends="sysroot runtimes"
 # What it is built from: these decide its key (a PINNED lists its folder's
 # sources' sha256s).
-inputs="sq_app/pkg/pkg.cpp sq_app/src/unpack.cpp sq_app/src/unpack.hpp sq_app/src/unpack_cartridge.cpp
+inputs="sq_app/pkg/pkg.cpp sq_app/src/unpack.cpp sq_app/src/unpack.cppm sq_app/src/unpack_cartridge.cpp
         squared/third_party/zstd/zstd.h squared/third_party/yyjson/yyjson.h
         third_party/sqcart/PINNED packages/sqmake.sh"
 keep="bin/pkg"

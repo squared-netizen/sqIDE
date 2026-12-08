@@ -15,11 +15,9 @@
 // The child gets the environment the Shell gives zsh (environment()), so
 // sqmake finds the prefix's toolchain as it does in the terminal.
 
-module;
-
-#include "../sqterm.hpp"
-
 export module sqide:runner;
+
+import sqterm;
 
 export namespace sqide {
 

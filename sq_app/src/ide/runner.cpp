@@ -10,9 +10,9 @@ module;
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "../sqterm.hpp"
-
 module sqide;
+
+import sqterm;
 
 namespace sqide {
 

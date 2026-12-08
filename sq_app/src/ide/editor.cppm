@@ -25,12 +25,9 @@
 //   addresses, a card for the one tapped); pinned beside the work on a
 //   tablet.
 
-module;
-
-#include "../sqterm.hpp"
-
 export module sqide:editor;
 
+import sqterm;
 import :ui;
 import :palette;
 import :properties;

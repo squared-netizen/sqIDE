@@ -22,12 +22,9 @@
 // itself, as programs from the prefix (they are packages); the design
 // links libsquare later, when sqIDE's build builds it.
 
-module;
-
-#include "../sqterm.hpp"
-
 export module sqide:workspaces;
 
+import sqterm;
 import :ui;
 import :scroller;
 

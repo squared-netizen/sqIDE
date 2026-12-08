@@ -14,11 +14,9 @@
 // sqterm's terminal keeps its own drawer, from the left (set_drawer gives it
 // the same screens); its keyboard button is the terminal's own.
 
-module;
-
-#include "../sqterm.hpp"
-
 export module sqide:ui;
+
+import sqterm;
 
 export namespace sqide {
 

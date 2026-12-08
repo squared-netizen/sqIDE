@@ -22,12 +22,9 @@
 // The model does the work (Workspaces: ws.templates, ws.create); the
 // "ran:" lines say what it ran, so the same can be typed in the terminal.
 
-module;
-
-#include "../sqterm.hpp"
-
 export module sqide:wizard;
 
+import sqterm;
 import :ui;
 import :scroller;
 

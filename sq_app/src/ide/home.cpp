@@ -2,12 +2,9 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 
-module;
-
-#include "../sqterm.hpp"
-
 module sqide;
 
+import sqterm;
 import sq.dialogs;
 
 namespace sqide {
