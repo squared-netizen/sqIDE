@@ -247,25 +247,36 @@ for a hex value; Reset puts back cyberpunk dream.
 
 ## The GUI editor
 
-Portrait, the palette on top (as the pixel editor does), two pads at the
-bottom: a joystick for the camera, a track pad for a pointer, so a finger
-never covers what it picks (2026-11-30).
+As Pixel Studio is laid out (2026-11-30; squared's widgets since 2026-12-07,
+the pads' strip 2026-12-08): the palette on top, the canvas in the middle,
+a strip of its own under it for two pads (a joystick for the camera, a
+track pad for a pointer, so a finger never covers what it picks), the tools
+at the foot. Nothing lies over the preview.
 
 ```
 ┌─────────────────────────────────┐
-│ [lbl][btn][sld][tgl][txt][img]… │  widget palette, two rows, scrolls
-│ [row][stk][scr][lst][pane]…     │
+│ GUI editor · settings.json      │  the file, the selected path
+│ rows[1][0]                      │
+│ [Label][Button][Check][Field]…  │  the palette, scrolled along (a Scroller:
+├─────────────────────────────────┤  dragged from a button too; one dragged
+│        live preview, scaled     │  down is put in where it is dropped)
+│              ┼                  │  the selected widget outlined; the pointer
 ├─────────────────────────────────┤
-│ settings.json · rows[1][0]      │  the file, the selected path
-│        live preview, scaled     │  the selected widget outlined; the
-│              ┼                  │  pointer; drag pans, pinch zooms
-├─────────────────────────────────┤
-│ button "Start" · tap push game  │  what the selected widget is
-│ ( camera )        [ pointer   ] │  joystick: pans while held; track pad:
-└─────────────────────────────────┘  moves the pointer, tap selects
+│ (camera)[L][Z]        [pointer] │  the pads' strip: Lock and Zoom beside the
+├─────────────────────────────────┤  camera pad, toggles the skin draws
+│ button "Start" · tap push game  │  what the selected widget is; the message
+│ [Edit][Delete][Grow][Fill]…     │  the tools: buttons in a Flow that wraps
+└─────────────────────────────────┘
 ```
 
-Landscape: the palette on the left, the tools on the right.
+Landscape: the tools down the left, the palette down the right, the canvas
+between. The pads keep their size in the UI's units at any zoom; the preview
+has the rest, fitted again when its size changes. A pinch on the preview
+moves its camera (not while Lock is on); anywhere else it zooms the UI, as
+on every screen, and two fingers tapped bring the keyboard. A drawer opened
+leaves the editor beside it, the canvas whole. Sizes shows the file at a
+phone's, a small tablet's and a big one's size, side by side. Every colour is
+the skin's.
 
 **Read-only first** (sq_app/src/ide/editor.cpp): Home's **GUI editor**
 button, on a workspace with `sq_app/layouts/`, shows its layouts, read as
@@ -277,8 +288,9 @@ on the preview, or on the track pad, selects the widget there (the pointer's,
 for the pad); a double tap on the pad, the one holding it. The selected
 widget's path is the build's (`rows[1][0].nodes[2]`), and below the preview,
 what it is: its type and words, its bind and tap, its cell. The right
-drawer: the next and the previous file, Fit, Portrait or landscape, Read
-again.
+drawer, quiet tabs along its foot (pinned beside the work on a tablet):
+File (the next and the previous file, Fit, Portrait or landscape, Read
+again), Tree and Model.
 
 **Editing, first round** (2026-12-01): the palette (Label, Button, Check,
 Field, Slider, Line, Table) puts a widget in after the selected one, or at
@@ -301,10 +313,16 @@ address that takes do, for a tap. Save sends what changed as sqgui `set`
 (a string, always) or `unset` (emptied), in turn, stopping at the first the
 build would stop for.
 
-**Tree** (the right drawer): every node of the file, a row each, indented
-by depth, with its words and bind; a list's row's nodes greyed (they have
-no widget of their own); dragged to scroll, tapped to select what is hard
-to touch in the preview.
+**Tree** (the right drawer's tab): every node of the file, a button each,
+indented by depth, with its words and bind, the selected one marked; a
+list's row's nodes say so (they have no widget of their own); dragged to
+scroll, tapped to select what is hard to touch in the preview.
+
+**Model** (the right drawer's tab, and the Model tool): names.json's
+addresses, each with its type and verbs and how many widgets here bind it;
+tapped, a card at the bottom with Widget (the next one using it, selected),
+Code (the C++ that names it, in Code), Types (what clangd says of it) and
+Close.
 
 Both pads at once: a finger on either keeps the next from making a pinch
 (squared 1.5.0's Widget::keeps_fingers), so the camera moves while the
