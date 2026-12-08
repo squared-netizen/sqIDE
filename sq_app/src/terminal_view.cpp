@@ -232,18 +232,23 @@ TerminalView::TerminalView(sq::Stage& stage, Glyphs& glyphs) noexcept
     }
     // The drawers, squared's, behind their tags: filled in act (fill_drawers).
     auto left = std::make_unique<sq::gui::Drawer>(sq::gui::Drawer::Edge::left);
-    // Opened: Keyboard says what a tap on it will do.
-    left->set_on_change(
-        [](void* context, sq::gui::Drawer& /*drawer*/, bool open) noexcept {
-            auto& self = *static_cast<TerminalView*>(context);
-            if (open && self.keyboard_ != nullptr) {
-                self.keyboard_->set_text(self.stage_.keyboard_shown() ? "Hide keyboard"
-                                                                      : "Keyboard");
-            }
-        },
-        this);
+    // Opened: Keyboard says what a tap on it will do. Closed (a button in it
+    // tapped, before what it does): the focus back on the terminal, which
+    // the button took; the keyboard is shown for the focused widget, and
+    // what is typed goes to it.
+    const sq::gui::Drawer::Changed changed = [](void* context, sq::gui::Drawer& /*drawer*/,
+                                                bool open) noexcept {
+        auto& self = *static_cast<TerminalView*>(context);
+        if (open && self.keyboard_ != nullptr) {
+            self.keyboard_->set_text(self.stage_.keyboard_shown() ? "Hide keyboard" : "Keyboard");
+        } else if (!open) {
+            static_cast<void>(self.stage_.focus(self));
+        }
+    };
+    left->set_on_change(changed, this);
     left_ = &static_cast<sq::gui::Drawer&>(add_actor(std::move(left)));
     auto right = std::make_unique<sq::gui::Drawer>(sq::gui::Drawer::Edge::right);
+    right->set_on_change(changed, this);
     right->set_visible(false);  // while the session shown has actions
     right_ = &static_cast<sq::gui::Drawer&>(add_actor(std::move(right)));
 }
@@ -829,6 +834,7 @@ void TerminalView::menu_closed(void* context) noexcept {
     self.menu_ = nullptr;
     self.rename_field_ = nullptr;
     self.menu_session_.reset();
+    static_cast<void>(self.stage_.focus(self));  // typing goes to the terminal again
 }
 
 void TerminalView::save_rename() {
