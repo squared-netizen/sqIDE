@@ -250,6 +250,9 @@ private:
     /// The sheet over the preview with fields_, titled; `path` is whose keys
     /// they are (a widget's path, or "" for the file's own: a pane's shape).
     void open_sheet(std::string title, std::string path);
+    /// The help marker beside `node` in its row (the next in its list), if
+    /// there is one: its help card, the Properties' "help".
+    [[nodiscard]] std::optional<std::size_t> help_beside(std::size_t node) const;
     void save_properties();
     /// What a key might be: names.json's addresses, the layouts, ...
     [[nodiscard]] std::vector<std::string> suggestions(std::string_view key) const;

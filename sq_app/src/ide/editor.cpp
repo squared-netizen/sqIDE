@@ -1666,6 +1666,11 @@ void EditorView::open_properties() {
         default:
             break;  // no words: its cell's options only
     }
+    // Its help card: the words of a help marker beside it in its row.
+    if (n.type != NodeType::help) {
+        const auto marker = help_beside(node);
+        add("help", marker ? layout_->text(layout_->nodes()[*marker].text) : std::string_view());
+    }
     // Its cell: pad, span, grow, fill, align, as words.
     const auto cell = [&](std::string key, std::string value) {
         fields_.push_back({std::move(key), value, value, true});
@@ -1688,6 +1693,21 @@ void EditorView::open_properties() {
                       ? name(n.align_x)
                       : name(n.align_x) + " " + name(n.align_y));
     open_sheet("Properties  |  " + path_, path_);
+}
+
+std::optional<std::size_t> EditorView::help_beside(std::size_t node) const {
+    if (!layout_ || node >= layout_->nodes().size()) {
+        return std::nullopt;
+    }
+    // The next node in the same list (past what this one holds), in the
+    // same row: a help marker there is this widget's.
+    const Layout::Nodes nodes = layout_->nodes();
+    const std::size_t next = node + 1 + nodes[node].inside;
+    if (next < nodes.size() && nodes[next].type == NodeType::help && !nodes[next].new_row &&
+        parent_of(*layout_, next) == parent_of(*layout_, node)) {
+        return next;
+    }
+    return std::nullopt;
 }
 
 void EditorView::open_sheet(std::string title, std::string path) {
@@ -1847,8 +1867,8 @@ void EditorView::picker_closed(void* context) noexcept {
 void EditorView::save_properties() {
     std::vector<std::vector<std::string>> edits;
     for (const Field& f : fields_) {
-        if (f.value == f.was) {
-            continue;
+        if (f.value == f.was || f.key == "help") {
+            continue;  // help: a marker of its own, last (below)
         }
         if (f.cell) {
             auto made = cell_edits(f);
@@ -1913,6 +1933,25 @@ void EditorView::save_properties() {
         } else {
             // As a JSON string, always: sqgui reads "true" or "3" as JSON.
             edits.push_back({"set", at, json_string(f.value)});
+        }
+    }
+    // The help card last: putting a marker in after the widget moves none
+    // of the paths the edits above name.
+    for (const Field& f : fields_) {
+        if (f.key != "help" || f.value == f.was || !layout_) {
+            continue;
+        }
+        const std::size_t node = view_->selected();
+        if (const auto marker = help_beside(node)) {
+            const std::string at = path_of(*layout_, *marker);
+            edits.push_back(f.value.empty()
+                                ? std::vector<std::string>{"remove", at}
+                                : std::vector<std::string>{"set", at + ".text", json_string(f.value)});
+        } else if (const std::size_t open = sheet_path_.rfind('['); open != std::string::npos) {
+            // After the widget in its list: its index, one on.
+            const std::size_t index = std::stoul(sheet_path_.substr(open + 1));
+            edits.push_back({"insert", sheet_path_.substr(0, open) + "[" + std::to_string(index + 1) + "]",
+                             "{\"type\": \"help\", \"text\": " + json_string(f.value) + "}"});
         }
     }
     const std::string path = sheet_path_;
