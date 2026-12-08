@@ -14,7 +14,7 @@
 // keeps sqterm running in the background while the shell runs (12.6): the
 // notification Termux has, with Exit and the wake lock (BACKGROUND=1).
 
-#include "sqterm.hpp"
+import sqterm;
 
 namespace sqterm {
 

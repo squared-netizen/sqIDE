@@ -2,10 +2,13 @@
 
 Everything here is sqterm's; the generator does not write here again. No
 layouts and no names.json: one screen, written in C++, holding one custom
-widget, and the addresses written by hand (`src/sqterm.hpp`).
+widget, and the addresses written by hand (`src/sqterm.cppm`). C++ modules:
+`module sqterm` (every file but main.cpp, which imports it) and
+`sqterm.unpack` (the archive reader, shared with pkg).
 
 ```text
-src/sqterm.hpp         what the files share: the addresses, Shell, Glyphs, TerminalView
+src/sqterm.cppm        module sqterm: the addresses, Shell, Glyphs, TerminalView
+src/unpack.cppm        module sqterm.unpack: the package reader, the app's and pkg's
 src/main.cpp           squared_main: the model, the widget, the screen
 src/shell.cpp          the model: the shell in a pty, on the model's thread
 src/terminal_view.cpp  the widget: the screen drawn, keys sent

@@ -13,9 +13,11 @@
 // path or target would leave the prefix is refused, as the tar reader
 // refuses an absolute name or a "..".
 //
-// Modules (sq.cart reads through `import std`); its interface is
-// unpack.hpp's, which names no standard type, so pkg's files, built from
-// standard headers, call it as they call unpack_archive.
+// Part of sqterm.unpack (unpack.cppm), whose interface names no standard
+// type, so pkg's file, built from the standard headers, calls it as it
+// calls unpack_archive.
+
+module;
 
 #include <errno.h>
 #include <fcntl.h>
@@ -24,7 +26,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "unpack.hpp"
+module sqterm.unpack;
 
 import std;
 import sq.data;

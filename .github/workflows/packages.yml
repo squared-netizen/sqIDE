@@ -26,7 +26,7 @@ on:
       - sq_app/pkg/**
       - sq_app/cli/**
       - sq_app/src/unpack.cpp
-      - sq_app/src/unpack.hpp
+      - sq_app/src/unpack.cppm
       - sq_app/src/unpack_cartridge.cpp
       - SQUARED_REV
       - squared/build/squared.lua
@@ -46,7 +46,7 @@ on:
       - sq_app/pkg/**
       - sq_app/cli/**
       - sq_app/src/unpack.cpp
-      - sq_app/src/unpack.hpp
+      - sq_app/src/unpack.cppm
       - sq_app/src/unpack_cartridge.cpp
       - SQUARED_REV
       - squared/build/squared.lua

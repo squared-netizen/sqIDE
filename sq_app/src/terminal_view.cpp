@@ -30,9 +30,11 @@
 // sent again at each step. The size is kept in the app's files
 // (`terminal.font`), written as the fingers lift.
 
+module;
+
 #include <stdio.h>
 
-#include "sqterm.hpp"
+module sqterm;
 
 namespace sqterm {
 
