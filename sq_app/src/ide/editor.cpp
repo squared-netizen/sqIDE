@@ -28,7 +28,7 @@ constexpr float top_bar = (line * 2.0F) + margin;
 constexpr std::size_t detail_lines = 3;
 /// How fast the camera's joystick pans, pushed all the way: view units a second.
 constexpr float pan_speed = 700.0F;
-/// The pads' side: small, over the canvas's bottom corners.
+/// The pads' side, in the UI's units: in their strip under the preview.
 constexpr float pad_small = 120.0F;
 /// How fast the camera zooms in its zoom mode, pushed all the way: e-folds a second.
 constexpr float zoom_speed = 1.6F;
@@ -691,8 +691,18 @@ public:
             }
             return;
         }
-        o.view_->set_bounds(0.0F, 0.0F, width(), height());
-        const float side = std::min(pad_small, std::min(o.width(), o.height()) * 0.22F);
+        // The preview on top; under it, a strip of its own for the pads (as
+        // Pixel Studio's): the camera's on the left, Lock and Zoom beside
+        // it, the pointer's on the right. Nothing over the preview. The pads
+        // are the same in the UI's units at any zoom: the preview has the rest.
+        const float side = std::min(pad_small, height() * 0.4F);
+        const float strip = side + (2.0F * gap);
+        const sq::gui::Size room{width(), std::max(0.0F, height() - strip)};
+        o.view_->set_bounds(0.0F, 0.0F, room.width, room.height);
+        if (room.width != o.view_room_.width || room.height != o.view_room_.height) {
+            o.view_room_ = room;
+            o.view_->fit();  // another size (a turn, the UI's zoom): the screen fitted again
+        }
         const float top = std::max(0.0F, height() - side - gap);
         o.camera_->set_bounds(gap, top, side, side);
         o.pad_->set_bounds(std::max(0.0F, width() - side - gap), top, side, side);

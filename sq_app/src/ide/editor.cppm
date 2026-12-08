@@ -353,6 +353,7 @@ private:
 
     // The canvas's children.
     sq::gui::LayoutView* view_ = nullptr;
+    sq::gui::Size view_room_{};  ///< the preview's size as last fitted
     sq::gui::Joystick* camera_ = nullptr;
     sq::gui::TrackPad* pad_ = nullptr;
     sq::gui::Label* camera_name_ = nullptr;   ///< over the camera pad: its mode
