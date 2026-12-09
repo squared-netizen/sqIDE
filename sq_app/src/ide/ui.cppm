@@ -114,8 +114,12 @@ public:
 private:
     enum class Side : std::uint8_t { left, right };
     [[nodiscard]] std::unique_ptr<sq::gui::Drawer> make(Side side);
-    /// A small popup: close the open workspace `name`, or not.
-    void ask_close(const std::string& name);
+    /// What a drawer shows: on the left, the open workspace's card first.
+    [[nodiscard]] std::unique_ptr<sq::gui::Table> make_content(Side side, sq::gui::Drawer* made);
+    /// The left drawer made again if the open workspace changed since.
+    void refresh();
+    /// A small popup: what to do with the open workspace `name`.
+    void ask_workspace(const std::string& name);
 
     sq::Stage& stage_;
     std::vector<Item> left_;
@@ -124,7 +128,8 @@ private:
     sq::gui::Drawer* left_drawer_ = nullptr;
     sq::gui::Drawer* right_drawer_ = nullptr;
     sq::gui::Button* keyboard_ = nullptr;
-    sq::gui::Widget* close_sheet_ = nullptr;  ///< the close-workspace popup, while open
+    sq::gui::Widget* close_sheet_ = nullptr;  ///< the open workspace's popup, while open
+    std::string shown_path_;                  ///< the workspace the left drawer's card shows
     sq::gui::Widget* owner_ = nullptr;        ///< the screen's widget (attach)
     static void changed(void* context, sq::gui::Drawer& drawer, bool open) noexcept;
 };
