@@ -32,7 +32,7 @@ std::uint64_t font_generation = 0;
 constexpr std::array code_entries{
     sq::SettingEntry::number(code_font_key, "Font size (%)", 50.0, 300.0, 5.0, 100.0),
     sq::SettingEntry::toggle(code_key_row_key, "Key row with the keyboard (Esc, Tab, arrows)",
-                             true),
+                             false),
 };
 
 [[nodiscard]] int to_font_step(float percent) noexcept {
@@ -679,9 +679,10 @@ void CodeEditor::act(double delta_seconds) {
         go_home(stage_);
         return;
     }
-    // With the keyboard, unless Settings turned it off.
     const sq::preferences::Preferences* kept = sqterm::preferences();
-    const bool wanted = kept == nullptr || kept->get_bool(code_key_row_key, true);
+    // Off unless Settings turns it on: a keyboard such as Clever Keys has
+    // Esc, Tab and the arrows of its own.
+    const bool wanted = kept != nullptr && kept->get_bool(code_key_row_key, false);
     if (const bool shown = wanted && stage_.keyboard_shown(); shown != key_row_->visible()) {
         key_row_->set_visible(shown);
         invalidate_layout();  // the grid's height, again
