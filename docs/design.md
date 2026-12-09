@@ -118,6 +118,47 @@ ships a default; yours adds to it or changes it.
 
 ## The Code screen
 
+**Now (Stage C): the native Code screen** (the reference: *sqIDE Code
+Screen: Reference*). Code is squared's own `sq.code` CodeView, not a grid of
+terminal cells. The terminal-grid view below stays as a setting (Settings →
+Code → "Vim in the terminal-grid view", off).
+
+- **The code**, the whole height:
+  - a file of any size (mapped; its lines found by a thread of their own);
+  - line numbers, the current line's band, indent guides;
+  - smooth scroll and fling;
+  - a pinch that zooms the code smoothly, its size kept for the workspace
+    (`build/.code_size`);
+  - colours from a lexer, in the look's code palette.
+- **Under it**, over the keyboard:
+  - nvim's status line (the command line, its messages, its mode);
+  - the open files' tabs (a dot on one with unsaved changes; held: Close
+    Current, Close Others, Close All);
+  - the symbol row (Esc, → = . '' "" () {} []; off by default).
+- **The left drawer:** the workspace's card, then its file tree: type icons;
+  a folder opens with a tap; held, a row offers New file, New folder, Copy
+  path, Rename and Delete.
+- **The right drawer:** the pinned commands, then Commands…, a sheet with a
+  search, the pinned commands (to reorder and unpin), and the sections with
+  their counts (File, Edit, Run, Navigate, Vim).
+- **Vim keys** (on by default): nvim edits the text over its RPC channel
+  (`NvimMode`). The view shows; nvim owns the buffer, its modes, undo and
+  writes, and still listens on `build/.nvim.sock` for Home's problems. Off,
+  the view edits itself: a caret, selection with handles and a bar, the
+  clipboard, undo, Enter keeping the indent.
+- **Saving** is by hand (Save, Ctrl+S, `:w`). Settings' Autosave saves two
+  seconds after the typing stops.
+- **clangd** (llvm-tools'), when it is installed, gets every C and C++ file
+  and its edits (`LspClient`):
+  - its problems are marked in the gutter and underlined (a tap on a mark
+    says what they are);
+  - its completions are a list under the caret;
+  - Go to definition opens the file at the line.
+- **The look:** Settings → Look: Motif (industrial greys, the default) or
+  Dark.
+
+What follows is how it came to be.
+
 **Only code.** nvim fills the screen; every other nvim window (help, the
 quickfix list, a file tree, a terminal, git) opens as its own full-screen
 tab, and the tabs are a strip to swipe along. The tools are in the right

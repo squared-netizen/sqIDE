@@ -35,6 +35,7 @@ export module sqide:code_editor;
 import sqterm;
 import :ui;
 import :scroller;
+import :native_code;
 import sq.nvim;
 
 export namespace sqide {

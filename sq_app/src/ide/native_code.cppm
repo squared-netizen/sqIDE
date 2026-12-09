@@ -1,0 +1,158 @@
+// sqIDE: Code without Vim keys: squared's own code view (sq.code's
+// CodeView), not nvim's grid (the reference: "sqIDE Code Screen:
+// Reference").
+//
+//   The code, the whole height: a file of any size (mapped, its lines found
+//   by a thread of their own), edited (EditText: the edits laid over the
+//   mapping), line numbers, the current line's band, indent guides, smooth
+//   scroll and fling, a pinch that zooms the code smoothly (its size kept
+//   for the workspace).
+//   Under it, over the keyboard where the thumbs are: the open files' tabs
+//   (a dot on one with unsaved changes; held, Close Current, Close Others,
+//   Close All), and the symbol row when Settings has it on (off by
+//   default): → = . '' "" () {} [] ; a pair puts both halves in, the caret
+//   between.
+//   Saving is by hand (the right drawer's Save, Ctrl+S); Settings' Autosave
+//   saves two seconds after the typing stops.
+//
+// The glyphs are the terminal's (JetBrains Mono, sqterm::Glyphs), the
+// colours the look's (the skin's code style). The files are the process's:
+// a rotation makes the widget again, not the files or their edits.
+//
+// This file is sqIDE's own (sqterm has none of it).
+
+export module sqide:native_code;
+
+import sqterm;
+import :ui;
+import :scroller;
+import :file_tree;
+import :commands;
+import sq.code;
+
+export namespace sqide {
+
+/// Whether Code is nvim's (Vim keys, the default) or the native view.
+inline constexpr std::string_view code_vim_key = "code.vim";
+/// Vim keys shown in the terminal-grid view of before (off: the native view, nvim behind it).
+inline constexpr std::string_view code_grid_key = "code.grid";
+/// Save two seconds after the typing stops (off: by hand).
+inline constexpr std::string_view code_autosave_key = "code.autosave";
+/// The symbol row under the tabs (off by default).
+inline constexpr std::string_view code_symbols_key = "code.symbols";
+
+/// Show `file` (a workspace's, relative to it or absolute; empty: the one
+/// shown, or the workspace's main.cpp) natively, at `line` (1-based; 0: where
+/// it was). Opened beside the files open already. False when it cannot be
+/// mapped. UI thread.
+bool open_native_file(sq::Stage& stage, const std::string& workspace, const std::string& file,
+                      std::int64_t line);
+
+/// The widget: the file shown, its tabs, the screens' drawers.
+class NativeCode final : public sq::gui::Widget {
+public:
+    /// At `font_units` logical units (Settings' Code font size), unless the
+    /// workspace keeps a size of its own (a pinch's).
+    NativeCode(sq::Stage& stage, float font_units);
+    ~NativeCode() override;
+    NativeCode(const NativeCode&) = delete;
+    NativeCode& operator=(const NativeCode&) = delete;
+    NativeCode(NativeCode&&) = delete;
+    NativeCode& operator=(NativeCode&&) = delete;
+
+    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
+                                               const sq::gui::Skin& skin) const override;
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
+    void act(double delta_seconds) override;
+    void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
+               float stage_y) const override;
+
+private:
+    /// sqterm's glyphs, as a CodeView asks for them.
+    class Glyphs final : public sq::code::CodeGlyphs {
+    public:
+        Glyphs(sq::Stage& stage, sqterm::Glyphs& glyphs) noexcept
+            : stage_(stage), glyphs_(glyphs) {}
+        bool prepare(std::uint16_t pixels) override;
+        [[nodiscard]] sq::font::FontMetrics metrics() const noexcept override {
+            return glyphs_.metrics();
+        }
+        [[nodiscard]] std::optional<sq::font::AtlasGlyph> glyph(
+            char32_t code, sq::font::GlyphStyle style) noexcept override {
+            return glyphs_.glyph(code, style);
+        }
+        [[nodiscard]] std::uint32_t generation() const noexcept override {
+            return glyphs_.generation();
+        }
+        void upload() noexcept override { glyphs_.upload(); }
+        [[nodiscard]] const sq::graphics::Texture& texture() const noexcept override {
+            return glyphs_.texture();
+        }
+
+    private:
+        sq::Stage& stage_;
+        sqterm::Glyphs& glyphs_;
+    };
+
+    /// The shown file's edits written; said in the tab's place when they cannot be.
+    void save();
+    /// Every open file's edits written (before a build).
+    void save_all();
+    /// What Code can do, by name: the right drawer's and the Commands sheet's.
+    void make_commands();
+    /// The Commands sheet: a search, the pinned, the sections.
+    void open_commands();
+    /// The tabs made again (in act: never from inside one of their own taps).
+    void fill_tabs();
+    /// A tab held: what to close.
+    void ask_close(std::size_t index);
+    /// The symbol row's buttons, made once.
+    void make_symbols();
+    /// The shown file into the view (after a tab, a close, an open).
+    void show();
+    /// The language server's news: diagnostics into the view, completions
+    /// shown, a definition gone to (each frame).
+    void follow_server(double delta_seconds);
+    /// A gutter mark tapped: that line's problems, in a sheet.
+    void show_problems(std::size_t line);
+    /// The completion list made again for the word being typed (empty: away).
+    void fill_completions();
+    /// Where the definition of what is at the caret is: asked of the server.
+    void go_to_definition();
+    /// Vim keys: the workspace's nvim following the file shown, its news
+    /// polled, its command line and messages in the status line (each frame).
+    void follow_vim();
+    /// Undo or redo: nvim's with Vim keys, the view's own without.
+    void undo(bool redo);
+
+    sq::Stage& stage_;
+    sqterm::Glyphs& terminal_glyphs_;
+    Glyphs glyphs_;
+    Drawers drawers_;
+    std::vector<Command> commands_;
+    sq::code::CodeView* view_ = nullptr;
+    Scroller* tabs_ = nullptr;
+    Scroller* symbols_ = nullptr;
+    sq::gui::Widget* sheet_ = nullptr;
+    /// What the tabs show: each file's name and whether it is saved, and which is shown.
+    std::string tabs_shown_;
+    /// The files' generation the view shows (opening, closing move it on).
+    std::uint64_t shown_ = 0;
+    /// The density the view was given its glyphs at.
+    float pixels_per_unit_ = 0.0F;
+    /// Since the last edit, for Autosave; negative: nothing to save.
+    double idle_ = -1.0;
+    /// Since the last edit, for a completion's ask; negative: none to ask.
+    double typed_ = -1.0;
+    Scroller* completions_ = nullptr;
+    /// nvim's command line, its last message, or its mode's: over the tabs.
+    sq::gui::Label* status_ = nullptr;
+    std::int64_t completion_asked_ = 0;
+    std::int64_t completion_shown_ = 0;
+    std::string completion_word_;
+    std::int64_t definition_asked_ = 0;
+    std::uint64_t diagnostics_seen_ = ~std::uint64_t{0};
+    std::string said_;  ///< a save that failed, until the next
+};
+
+}  // namespace sqide

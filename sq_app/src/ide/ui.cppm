@@ -1,5 +1,6 @@
 // sqIDE: what every screen of its own shares (docs/design.md, "The two
-// drawers"): the navigation, the drawers, and a screen's background (the skin's: no colours of sqIDE's own).
+// drawers"): the navigation, the drawers, and a screen's background (the skin's: no colours of
+// sqIDE's own).
 //
 // This file is sqIDE's own (sqterm has none of it).
 //
@@ -47,7 +48,7 @@ void go_workspaces(sq::Stage& stage);  ///< back to the root
 /// The open workspace closed: none open, the terminal's new sessions in
 /// home again, and the Workspaces screen (its cards) shown.
 void close_workspace(sq::Stage& stage);
-void go_home(sq::Stage& stage);        ///< the open workspace's Home
+void go_home(sq::Stage& stage);  ///< the open workspace's Home
 /// Where the terminal's shell goes as it is shown, a workspace being open.
 enum class InWorkspace : std::uint8_t {
     as_left,     ///< where it is (a session just opened, Code's, is shown)
@@ -78,6 +79,16 @@ struct Item {
 /// The left drawer of sqIDE's own screens: Workspaces, Home, Terminal.
 [[nodiscard]] std::vector<Item> screen_items(sq::Stage& stage);
 
+/// The look sqIDE is drawn in (Settings' Look): Motif's industrial greys,
+/// the default, or the dark one.
+inline constexpr std::string_view look_key = "ui.look";
+/// Settings' Look section.
+[[nodiscard]] sq::SettingSection look_settings() noexcept;
+/// The look Settings has, given to the Stage when it changed (at the start,
+/// and after Settings): every screen's drawers ask, so a change shows on
+/// the screen gone back to.
+void apply_look(sq::Stage& stage);
+
 /// The two drawers of a screen, squared's `Drawer`s, each behind a small tag
 /// on its edge: the left one the screens (Workspaces, Home, Terminal,
 /// Settings) with Keyboard and Exit along its foot, in a thumb's reach; the
@@ -105,7 +116,8 @@ public:
         return {size.width + (2.0F * sheet_margin), size.height + (2.0F * sheet_margin)};
     }
     void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override {
-        body_->set_bounds(sheet_margin, sheet_margin, std::max(0.0F, width() - (2.0F * sheet_margin)),
+        body_->set_bounds(sheet_margin, sheet_margin,
+                          std::max(0.0F, width() - (2.0F * sheet_margin)),
                           std::max(0.0F, height() - (2.0F * sheet_margin)));
         body_->invalidate_layout();
         body_->validate_layout(painter, skin);
@@ -132,6 +144,10 @@ public:
     /// The left drawer's items, and the right drawer's own content: for a
     /// screen with more there than a list of buttons (the GUI editor's tabs).
     void set(std::vector<Item> left, std::unique_ptr<sq::gui::Widget> right);
+    /// What the left drawer shows after the open workspace's card (Code's
+    /// file tree): made each time the drawer's content is, given the drawer.
+    using LeftExtra = std::function<std::unique_ptr<sq::gui::Widget>(sq::gui::Drawer& drawer)>;
+    void set_left_extra(LeftExtra extra) { left_extra_ = std::move(extra); }
     /// The right drawer, once attached; nullptr before, or with none.
     [[nodiscard]] sq::gui::Drawer* right() noexcept { return right_drawer_; }
     /// The two drawers, made from the items, as `owner`'s last children.
@@ -157,6 +173,7 @@ private:
     void ask_kit();
 
     sq::Stage& stage_;
+    LeftExtra left_extra_;
     std::vector<Item> left_;
     std::vector<Item> right_;
     std::unique_ptr<sq::gui::Widget> right_content_;
