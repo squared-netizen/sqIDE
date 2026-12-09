@@ -1,7 +1,8 @@
 // sqIDE: the open workspace's files, as Code's left drawer shows them: a
 // tree of rows, a folder's opened with a tap (kept open for the process),
 // each with its type's icon; a file tapped is opened in Code. Held, a row
-// offers New file, New folder, Copy path, Rename and Delete.
+// offers New file, New folder, Import… (a file from anywhere the app may
+// read, copied in), Copy path, Rename and Delete.
 //
 // What the reference's file tree does (the Code screen's reference), in a
 // drawer: left is where, right is what.
@@ -118,7 +119,8 @@ private:
     Scroller* scroller_ = nullptr;
     sq::gui::Widget* sheet_ = nullptr;
     bool dirty_ = true;
-    std::string said_;  ///< what went wrong last, shown atop the tree
+    std::uint64_t seen_changes_ = 0;  ///< an import's, from outside the tree
+    std::string said_;                ///< what went wrong last, shown atop the tree
 };
 
 }  // namespace sqide

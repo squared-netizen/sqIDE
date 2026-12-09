@@ -5,6 +5,7 @@
 module sqide;
 
 import sqterm;
+import sq.dialogs;
 import std;
 
 namespace sqide {
@@ -59,6 +60,30 @@ namespace {
 /// The folders opened, the process's: kept while the drawer is made again.
 std::set<std::string> opened_folders;
 
+/// Import: the folder a chosen file is copied into (the file dialog answers
+/// later, the tree perhaps made again since), and what came of it.
+std::string import_into;
+std::string import_said;
+/// Moves on when something changed the folders from outside a tree's own taps.
+std::uint64_t folders_changed = 0;
+
+void imported(void* /*context*/, std::string_view path) noexcept {
+    if (path.empty() || import_into.empty()) {
+        return;  // cancelled
+    }
+    const std::filesystem::path from(path);
+    const std::filesystem::path to = std::filesystem::path(import_into) / from.filename();
+    std::error_code error;
+    if (std::filesystem::exists(to, error)) {
+        import_said = to.filename().string() + " is there already";
+    } else {
+        std::filesystem::copy_file(from, to, error);
+        import_said = error ? to.filename().string() + ": " + error.message() : std::string();
+    }
+    opened_folders.insert(import_into);
+    ++folders_changed;
+}
+
 /// The most the tree is tall before it scrolls, in logical units.
 constexpr float most_height = 520.0F;
 /// How far a level is indented, in logical units.
@@ -92,6 +117,11 @@ void FileTree::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
 }
 
 void FileTree::act(double delta_seconds) {
+    if (seen_changes_ != folders_changed) {
+        seen_changes_ = folders_changed;
+        said_ = import_said;
+        dirty_ = true;
+    }
     if (dirty_) {
         fill();
     }
@@ -244,6 +274,17 @@ void FileTree::ask(const std::string& path, bool folder) {
                      opened_folders.insert(where);
                      dirty_ = true;
                  });
+    });
+    button("Import…", [this, where] {
+        // A file from anywhere the app may read (Downloads, shared storage),
+        // copied into this folder.
+        import_into = where;
+        sq::FileDialogOptions options;
+        options.mode = sq::FileDialogMode::open;
+        options.title = "Import into " + std::filesystem::path(where).filename().string();
+        options.folder = sq::FileDialog::shared_folder(stage_);
+        options.chosen = &imported;
+        static_cast<void>(sq::FileDialog::show(stage_, std::move(options)));
     });
     button("Copy path", [this, path] {
         if (sq::app::ClipboardService* clip = stage_.clipboard()) {
