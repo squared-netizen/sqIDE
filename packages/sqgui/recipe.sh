@@ -1,6 +1,6 @@
 # sqgui: the squared SDK's UI editor, MIT.
 #
-#   bin/sqgui-gen  an app's sq_app/names.json and sq_app/layouts/*.json into
+#   bin/sqgui-gen  an app's sq/names.json and sq/layouts/*.json into
 #                  C++ (names.hpp, layouts.hpp, layouts.cpp), which an app's
 #                  build runs (squared's sq/build/template.lua and
 #                  mk/pkg_squared_core.mk); once squared's sqgen, the same
@@ -21,11 +21,11 @@
 # its tag's archive (an `extra` file: packages/sqmake.sh); sqgui from its
 # tag's.
 
-version=0.7.1
+version=0.8.0
 license=MIT
 file=sqgui-$version.tar.gz
 url=https://github.com/squared-netizen/sqgui/archive/refs/tags/v$version.tar.gz
-sha256=14f3b5c8de4c661ead849312de7bd0ca2e097f8f6650a2db4aa79493683300e0
+sha256=b45a550c02abd1474bd807ecf7811920bc35dc086d8c8d6aea36b178feb1ae83
 top=sqgui-$version
 # "SUB URL SHA256": sqmake, for the build machine.
 extra="
