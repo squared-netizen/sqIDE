@@ -111,6 +111,10 @@ private:
             console,          ///< sqmake console: asks first unless a console build is installed
             console_rebuild,  ///< the ask's yes: sqmake --debug run, then the Console
             console_cancel,   ///< the ask's no
+            kit_mine,         ///< Add kit's files edited here: keep them
+            kit_theirs,       ///< take the kit's
+            kit_beside,       ///< the kit's beside them, as .new
+            kit_cancel,       ///< not added
         };
         std::string label;
         std::vector<std::string> argv;  ///< what it runs
@@ -142,6 +146,9 @@ private:
     void run(std::size_t action);
     /// argv through the Runner, under the title; what it was kept, for when it ends.
     void start(const std::vector<std::string>& argv, const std::string& title);
+    /// Add kit's ask answered: added again, keeping mine, taking the kit's
+    /// or writing them beside; or not added.
+    void answer_kit(Action::Does does);
     /// Console, with no console build installed: the ask's line and its two
     /// buttons (Rebuild as console build, Cancel); `false` takes them away.
     void ask_console(bool shown);
@@ -178,6 +185,7 @@ private:
     std::string message_;           ///< opening, or square's error
     std::string key_path_;          ///< where an Android app's signing key goes; empty: none needed
     std::string key_said_;          ///< what became of an import
+    std::string asked_kit_;         ///< Add kit's, while Home asks about files edited here
 
     std::string run_title_;
     std::string run_command_;

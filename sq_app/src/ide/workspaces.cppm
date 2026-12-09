@@ -51,9 +51,11 @@ inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> create
 /// What became of it: {"workspace": path, "ran": [...]} (then ws.home has
 /// it, opened), or {"error": "...", "ran": [...]}; {"creating": NAME} first.
 inline constexpr sq::messaging::SnapshotKey created{"ws.created"};
-/// Add a kit (or package) to a workspace: {"path": PATH, "id": ID}. square
-/// adds it (square add); then ws.home has the workspace again, its "note"
-/// what square said.
+/// Add a kit (or package) to a workspace: {"path": PATH, "id": ID,
+/// "on_conflict": "mine" | "theirs" | "beside" (optional)}. square adds it
+/// (square add); then ws.home has the workspace again, its "note" what
+/// square said; and when files it would change were edited here and
+/// on_conflict was not given, "ask": {"kit": ID, "conflicts": [PATH, ...]}.
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> add_kit{"ws.add_kit"};
 }  // namespace addresses
 
@@ -71,8 +73,10 @@ public:
 
 private:
     void find(sq::messaging::Telegraph& t);
-    /// `note`: a line for Home (what a change said), when there is one.
-    void open(sq::messaging::Telegraph& t, std::string path, std::string note = {});
+    /// `note`: a line for Home (what a change said), when there is one;
+    /// `ask`: a question for Home, as JSON (an Add kit's conflicts).
+    void open(sq::messaging::Telegraph& t, std::string path, std::string note = {},
+              std::string ask = {});
     void add_kit(sq::messaging::Telegraph& t, std::string_view request);
     void templates(sq::messaging::Telegraph& t);
     void create(sq::messaging::Telegraph& t, std::string_view request);
