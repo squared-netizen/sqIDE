@@ -119,6 +119,14 @@ void skin_from_tokens()
     skin.text_field_style( "default" ).focused->draw( painter, { 0.0F, 0.0F, 100.0F, 50.0F } );
     CHECK( same( painter.colours.front(), t.background ) &&
            same( painter.colours.back(), t.accent ) );
+    // A drawer's tag, closed: see-through, so text under it shows; held, solid.
+    painter.colours.clear();
+    skin.drawer_style( "default" ).tag->draw( painter, { 0.0F, 0.0F, 21.0F, 60.0F } );
+    CHECK( !painter.colours.empty() && painter.colours.back().alpha < 0.5F &&
+           painter.colours.back().red == t.raised.red );
+    painter.colours.clear();
+    skin.drawer_style( "default" ).tag_pressed->draw( painter, { 0.0F, 0.0F, 21.0F, 60.0F } );
+    CHECK( !painter.colours.empty() && painter.colours.back().alpha == 1.0F );
     // A tint given when drawn multiplies the drawable's own.
     painter.colours.clear();
     const TintedDrawable half(
@@ -132,10 +140,52 @@ void skin_from_tokens()
 
 } // namespace
 
+void looks()
+{
+    // A look.json: the tokens it names, the rest the base's.
+    std::string why;
+    const auto read = parse_look(
+        R"({"colors": {"accent": "#112233", "shade": "#00000080"}, "measures": {"radius": 0, "padding": 9.5}})",
+        why );
+    CHECK( read.has_value() );
+    CHECK( read->accent.blue > 0.19F && read->accent.blue < 0.21F && read->accent.alpha == 1.0F );
+    CHECK( read->shade.alpha > 0.49F && read->shade.alpha < 0.51F );
+    CHECK( read->radius == 0.0F && read->padding == 9.5F &&
+           read->text.red == dark_tokens().text.red );
+    // What is not such a file says why.
+    CHECK( !parse_look( "{", why ) && why == "not JSON" );
+    CHECK( !parse_look( R"({"colors": {"text": "white"}})", why ) &&
+           why.starts_with( "colors.text" ) );
+    CHECK( !parse_look( R"({"measures": {"touch": -1}})", why ) &&
+           why.starts_with( "measures.touch" ) );
+
+    // Motif: square, grey, its text readable on every ground it is on.
+    const Tokens motif = motif_tokens();
+    CHECK( motif.radius == 0.0F );
+    CHECK( contrast_ratio( motif.text, motif.surface ) >= minimum_contrast );
+    CHECK( contrast_ratio( motif.text, motif.raised ) >= minimum_contrast );
+    CHECK( contrast_ratio( motif.text, motif.background ) >= minimum_contrast );
+    CHECK( contrast_ratio( motif.accent_text, motif.accent ) >= minimum_contrast );
+    CHECK( contrast_ratio( motif.muted_text, motif.surface ) >= 3.0F );
+    // Code's colours readable where code is drawn (the surface), in both looks.
+    for( const Tokens &look : { motif, dark_tokens() } ) {
+        for( const sq::graphics::Color c :
+             { look.code_keyword, look.code_type, look.code_string, look.code_number,
+               look.code_comment, look.code_preprocessor, look.code_function } ) {
+            CHECK( contrast_ratio( c, look.surface ) >= minimum_contrast );
+        }
+    }
+    // A look.json's code colours.
+    const auto coded = parse_look( R"({"code": {"comment": "#808080"}})", why );
+    CHECK( coded && coded->code_comment.red > 0.5F && coded->code_comment.red < 0.51F );
+    CHECK( !parse_look( R"({"code": {"string": 3}})", why ) && why.starts_with( "code.string" ) );
+}
+
 int main()
 {
     art_is_white_shapes();
     skin_from_tokens();
+    looks();
     std::puts( "tokens: all assertions passed" );
     return 0;
 }

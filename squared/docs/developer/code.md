@@ -1,0 +1,310 @@
+# code
+
+`sq.code`: code shown by squared's own widgets instead of a terminal's cells.
+It is the base of sqIDE's Code screen (the reference: *sqIDE Code Screen:
+Reference*). The module comes in steps, each its own release:
+
+1. **`CodeView`, read-only** (1.56.0): `MappedText`, the gutter, the
+   current-line band, indent guides, smooth scroll and fling.
+2. **Smooth pinch zoom** (1.57.0): the code scales while pinching, then is
+   drawn again sharp at the new size when the pinch ends.
+3. **Editing** (1.58.0): `EditText`, typing, Backspace, Enter with indent,
+   undo, and a save that renames over the file.
+4. **Selection and the clipboard** (1.60.0).
+5. **Syntax colours** (1.61.0): a line lexer, and a code palette in the look.
+6. **A language server** (1.62.0): `LspClient` (clangd), diagnostics in the
+   view, and the edits that keep the server's copy in step.
+7. **Vim mode** (1.63.0): `NvimMode`, the view's text edited by neovim over
+   its RPC channel.
+
+`import sq.code;` is not part of the umbrella. An app with a code screen links
+`squared.code`, which brings in gui, font, graphics, files and app.
+
+## MappedText
+
+A file's lines, read-only, at any size. The file is mapped
+(`files::FileHandle::map`), not read in. A `std::jthread` of the model's own
+walks it with `string_view::find('\n')` and records where every 64th line
+starts. Finding line *n* means going to mark *n* / 64, then past at most 63
+line breaks. The line found last is cached, so a view drawing lines in order
+pays for one line break per line.
+
+- **Memory.** The marks take 8 bytes per 64 lines: a 1 GB file of 40-byte
+  lines costs 3 MB. Their array is sized for the most a file of that size
+  could need (n / 64 + 2) but not cleared (`make_unique_for_overwrite`), so
+  the system supplies pages only as the marks reach them.
+- **Threads.** The indexer writes only marks the UI has not been told of
+  yet. It then publishes them with a release store of the line count, every
+  4,096 lines. The UI reads that count with an acquire load. Nothing waits
+  or locks. `line_count()` grows until `indexed()`; `version()` moves with
+  it, so a view keyed on it draws the new lines. The destructor stops the
+  thread (its stop token is checked once per batch).
+- **Lines.** No line keeps its '\n', or a '\r' before it. A file ending in
+  '\n' has an empty last line, as `TextBuffer` has. An empty file is one
+  empty line.
+- **The mapping is the file as it was opened.** Editors that save by
+  renaming (nvim, most) leave the mapping as it was. A file cut short in
+  place would take pages from under it, so an app opens a file that may
+  change again when it changes.
+
+## EditText
+
+A file's lines, edited, at any size. The file stays mapped (a `MappedText`),
+and the edits are laid over it:
+
+- **Segments.** The text is a run of segments, each either some of the
+  file's lines in order or some typed lines. An edit replaces the lines it
+  touches with new typed ones, so it costs what those lines do, not the
+  file. Typed lines go into a `std::deque` that only grows, so
+  `string_view`s into it stay good. Lines typed straight after typed lines
+  extend that segment, so typing line after line doesn't grow the run.
+- **Finding a line** is a binary search of the segments' cumulative ends,
+  then the file's line (from its marks) or the typed line.
+- **Undo and redo** keep each edit's place, what it removed and what it
+  inserted, as `TextBuffer` does. `modified()` compares the state the text
+  is in (its last edit's id) with the state last saved, so undoing back to
+  the saved text reads as unmodified.
+- **Edits wait for the index.** Until `ready()` (every line of the file
+  found), it reads as the MappedText does and edits are refused. A file
+  needs a second's walk at most.
+- **Saving** writes `path.sqsave` beside the file, then renames it over the
+  file. The mapping, which is the old file (now unlinked), stays good, and
+  a crash leaves the old file or the new, never half of one. Lines are
+  joined by the ending the file's first line had (CRLF or LF).
+
+## Editing in CodeView
+
+`set_text(EditText*)` shows a text to edit; `set_model` stays read-only.
+
+- **The caret** goes where a tap lands, at the nearest character's edge
+  (tabs expanded). It is drawn as a bar in the style's `caret` colour, with
+  anything being composed (an IME's word in progress) underlined before it.
+- **Keys:**
+  - the arrows (Up and Down keep the column they started from, tabs
+    expanded);
+  - Home (to the first non-blank, then to the start), End, Page Up and
+    Page Down;
+  - Tab (spaces to the next tab stop);
+  - Backspace and Delete (joining lines at the ends);
+  - Enter: see below.
+- **Enter** keeps the line's indent. After `{`, `[`, `(` or `:` it adds one
+  level (a tab when the line is indented with tabs, else `tab_width`
+  spaces). Between a pair (`{|}`) it puts the closer on a line of its own.
+- **Ctrl shortcuts** come through `key_text`: Ctrl+Z undoes, Ctrl+Shift+Z
+  and Ctrl+Y redo, and Ctrl+S calls `set_on_save` (the app saves).
+- **Every change** calls `set_on_change` (an unsaved mark, autosave).
+
+## Selection and the clipboard
+
+- **Holding a finger still** for half a second selects the word under it (or
+  the character, outside a word) and brings up the bar. Moving the finger
+  while it is still held grows the selection.
+- **Handles.** Each end of a selection has a square handle under it. A finger
+  down on one drags that end; the finger is kept half a line above the end,
+  so it doesn't cover it.
+- **The bar** (Cut, Copy, Paste, Select all) is a row of the skin's buttons,
+  a child of the view. It sits above the selection's first line, or below
+  its last when there is no room above, kept inside the view. It goes away
+  when a finger is down and after a command.
+- **Keys.** Shift with an arrow, Home, End or Page grows the selection. An
+  arrow without Shift collapses it to that side. Backspace and Delete take
+  it out, and typing, Enter or a paste replaces it. Ctrl+A, Ctrl+C, Ctrl+X
+  and Ctrl+V do what the bar does.
+- **The clipboard** is the app's (`set_clipboard`: sqIDE gives it the
+  Stage's, Android's). A paste drops '\r', so CRLF text keeps the file's
+  own endings when it is saved.
+
+## Syntax colours
+
+`lex_line(language, line, in_comment, spans)` gives one line's colours
+before a language server has said, and for files it doesn't know.
+
+- **What it finds:** keywords, types, strings (to the same quote, past
+  escaped ones; one left open ends with the line), numbers, comments, C's
+  preprocessor lines, and names followed by `(` (functions).
+- **Languages:** C-like (C++, C, Java, Kotlin, JavaScript, TypeScript, Rust,
+  Go: near enough for colours), Lua, JSON, Python and shell.
+  `language_for(path)` picks one by the extension; anything else is plain.
+- **One line at a time.** `in_comment` carries a block comment (`/* */`,
+  Lua's `--[[ ]]`) from one line to the next. A view lexes only what it
+  shows, starting 200 lines above the first line in view to learn whether
+  that line begins inside a comment. A comment opened further up than that
+  is missed; clangd's colours (step 6) have no such edge.
+- **Colours** are the skin's code style: keyword, type, string, number,
+  comment, preprocessor, function. They come from the look's tokens, which
+  a look.json sets under `"code"`. Each look's are readable (WCAG AA) on
+  the surface code is drawn on: Motif's are deep and quiet on its light
+  grey, the dark look's bright on its violet.
+
+## LspClient
+
+A language server (clangd) driven over its stdin and stdout: JSON-RPC in
+`Content-Length` frames, through sq.data's JSON.
+
+- **Threads.** Two threads of its own move the bytes, as `NvimClient`'s do.
+  The reader also frames and parses, so a large message (a file's
+  diagnostics) costs the UI thread nothing. Everything else is the UI
+  thread's: requests are queued, and `poll` (each frame) handles what has
+  come.
+- **Starting.** `start` spawns the server (sq.term's `PipedProcess`) in the
+  workspace's root and sends `initialize` at once. Anything sent before the
+  answer waits, in order, then follows `initialized`.
+- **Positions** are bytes in a line, as the views keep them. The client asks
+  for UTF-8 positions (`positionEncodings`, and clangd's own
+  `offsetEncoding`).
+- **Documents.** `open` gives a file whole. EditText then reports every
+  edit, undo and redo included, through `set_on_edit` (the range as it was
+  and the new text), and the app passes each one to `change`, an
+  incremental `didChange` with the document's version moved on. `saved` and
+  `close` tell the rest.
+- **Answers:**
+  - **Diagnostics** (`publishDiagnostics`) are kept by file, and
+    `diagnostics_version` moves.
+  - **Completions** (a list, or `{ items }`) keep each item's label (without
+    clangd's leading space or bullet), what it inserts (a `textEdit`'s
+    `newText` before `insertText`) and its detail, under `completed_id`.
+  - **A definition** (a location, a list, or links) is kept under
+    `defined_id`.
+  - **What the server asks** (a progress token, a configuration) is answered
+    with null, so it doesn't wait.
+- **In the view.** `set_diagnostics` marks each problem's line at the
+  gutter's left edge, in the worst one's colour, and underlines its range.
+  The style's `error`, `warning` and `note` colours come from the look's
+  danger, code number and accent. A tap on a mark calls `set_on_diagnostic`
+  with its line, for the app to show the messages. `caret_point` is where a
+  completion list goes.
+
+## Vim mode
+
+`NvimMode` is the view's `KeySink`: keys, typed text and taps go to an
+embedded neovim (`nvim --embed`, sq.nvim's `NvimClient`, whose threads move
+the bytes) instead of the view's own editing. nvim owns the buffer, its
+modes, its undo and its writes; the view only shows them.
+
+- **The channel.** At the start the client asks nvim for its channel id
+  (`nvim_get_api_info`), then runs Lua (`telling()`) that sets up
+  `nvim_buf_attach` and autocommands. These notify that channel with:
+  - `sq_lines`: a buffer's changed lines, as its `on_lines` says them. The
+    same lines are replaced in the EditText (`replace_lines`: no undo step,
+    told to `set_on_edit` like any edit, so a language server follows). A
+    file is never sent whole: both sides open it from disk, and only the
+    changes cross.
+  - `sq_cursor`: the cursor, the mode, and visual mode's other end. The view
+    shows the selection (whole lines for `V`) and the caret's shape: a block
+    in normal mode, a bar inserting, a line under replacing.
+  - `sq_written`: a buffer written; the text is marked saved.
+  - `sq_buffer`: another buffer shown (`:e`, a tag jump). The app opens that
+    file and calls `follow` to mirror it.
+- **The rest.** The UI is attached small with `ext_cmdline`,
+  `ext_messages` and `ext_popupmenu`, so `grid()` has the command line, the
+  messages and the completion menu for the app to draw; its cells are not
+  drawn. A tap sets nvim's cursor (`nvim_win_set_cursor`).
+- **Swappable.** Another editor, or one an app writes, is another
+  `KeySink` with its own channel; the view doesn't know which it has.
+
+## CodeGlyphs
+
+The glyphs a view draws with: an interface, so the font is the app's.
+sqIDE's is JetBrains Mono, shared with its terminal (sqterm's `Glyphs`); later
+it comes from the look. A view calls `prepare(pixels)` at its size in the
+window's pixels, looks up every glyph in view, calls `upload()`, then draws
+from `texture()`. If `generation()` moves during the look-ups (the atlas
+started again), it looks them up again; this is the terminal's two-pass
+paint.
+
+## CodeView
+
+- **Sizes.** `set_font_size(units)` with `set_glyphs(glyphs,
+  pixels_per_unit)`: the glyphs are prepared at
+  `round(units × pixels_per_unit)` pixels. The cell is the font's metrics
+  divided by the density, in logical units.
+- **Drawing.** Only the lines in view are looked at. Each line is walked
+  only as far as the view's right edge. A line that goes on past it counts
+  as wide as its bytes for scrolling, rather than being walked to its end.
+  Tabs go to the next multiple of `tab_width` (4). A bad UTF-8 byte is
+  drawn as U+FFFD. A glyph wider than its cell is drawn smaller, about the
+  same middle, as the terminal does.
+- **The gutter** is as wide as the line count's digits (three at least) plus
+  a cell either side. It stays put when the view scrolls across. The current
+  line's number is drawn in `current_number`, the rest in `line_number`.
+- **Indent guides.** A one-pixel rule at each `tab_width` column within a
+  line's leading blanks. A blank line takes the guides of the line above
+  it, so a block's rule doesn't break at an empty line.
+- **Touch.** A drag scrolls pixel by pixel. On release, the speed over the
+  drag's last 0.1 s (on the view's own clock, advanced by `act`) carries on
+  as a fling that slows by a factor of e every 0.325 s. It stops below
+  20 units a second or at either end. A finger down stops a fling. A tap
+  makes its line current. Up, Down, Page Up and Page Down move the current
+  line, and the view follows.
+- **Scrolling** goes as far as the last line at the top, and across as far
+  as the widest line drawn yet.
+- **Colours** are all the skin's `gui::CodeStyle` (`skin.code_style(name)`):
+  background, text, gutter, line_number, current_number, current_line,
+  indent_guide, selection and caret. `apply_tokens` makes them from the
+  look: on the background, the current line a 6% band of the text's
+  colour, the guides 10%.
+
+## Pinch zoom
+
+A pinch over the view is the view's (`pinch` returns true at `begin`), so the
+interface isn't zoomed under it.
+
+- **While the fingers move**, the code is drawn at `zoom` times its size from
+  the glyphs it already has. The cell and the gutter grow by `zoom`, and each
+  glyph is drawn at `pixels_per_unit / zoom`. No new font is made until the
+  fingers lift, so it follows them every frame.
+- **It zooms about the fingers.** The code under their middle at `begin`
+  (a column and a line, fractions kept) is scrolled to stay under their
+  middle as it moves.
+- **When the fingers lift**, `font_size` becomes `font_size × zoom` (kept
+  within 6 to 72 units). The glyphs are prepared again at that size, so the
+  code ends sharp. The next layout puts the same place back under the
+  fingers, and `set_on_zoom` tells the app the size, for it to keep (sqIDE
+  keeps one for each workspace).
+
+## Tests
+
+`code/test/nvim_mode_test.cpp`, against a real `nvim --embed --clean`
+(skipped when there is no nvim on PATH):
+
+- `dd` and an insert mirrored, with the caret's shape following the mode;
+- visual mode's selection, then Escape clearing it;
+- a tap moving nvim's cursor;
+- `u` mirrored;
+- `:w` writing the file and marking the text saved.
+
+`code/test/code_test.cpp`:
+
+- **EditText:** each edit told (an insert, its undo), lines put in and taken
+  out across the file's lines, undo
+  back to unmodified, redo, typing that keeps one segment, a save that keeps
+  CRLF.
+- **lex_line:** a C++ line of every kind, a preprocessor line, a block
+  comment across three lines, Lua's comments, JSON, plain text, and
+  `language_for`.
+- **LspClient:** frames whole and partial, URIs both ways, diagnostics,
+  completions and a definition handled, and a server on pipes (`sh`
+  printing an `initialize` answer and diagnostics) read and made ready.
+- **MappedText:** an empty file, CRLF, a last line with and without '\n',
+  10,000 lines read from their marks forwards and back, the longest line.
+- **CodeView,** on a fake font 8 × 16 at density 2:
+  - the size asked for;
+  - the gutter's width;
+  - exactly the glyphs of the 42 lines in view drawn;
+  - a drag's scroll;
+  - a fling that slows and stops;
+  - a tap's current line;
+  - Page Down;
+  - the scroll's end;
+  - a pinch: drawn 1.5 times bigger from the same glyphs, the line under the
+    fingers kept under them, the font made again at twice the size when it
+    ends, the new size told, and no bigger than the most;
+  - editing: a tap's caret, typing, Backspace, Enter after `{` between
+    braces and on a tab-indented line, Up across a tab, Home, Backspace
+    joining lines, Ctrl+Z, Ctrl+S;
+  - selection: a held finger's word and the bar, Copy, Shift+Right and Left,
+    typing over a selection, Cut, a CRLF paste, undo, a handle dragged,
+    Select all;
+  - colours: a C++ line drawn in the function and text colours, and not the
+    string colour;
+  - a diagnostic's gutter mark tapped.
