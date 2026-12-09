@@ -50,7 +50,8 @@ public:
     [[nodiscard]] bool keyboard_on_focus() const noexcept override { return false; }
 
 private:
-    enum class Step : std::uint8_t { pick, form, creating };
+    /// A template, its fields, then the kits and packages to add (optional).
+    enum class Step : std::uint8_t { pick, form, extras, creating };
 
     struct Field {
         std::string name;  ///< the parameter's ("" for the workspace's name)
@@ -67,7 +68,19 @@ private:
         std::vector<Field> parameters;
     };
 
+    /// A kit or package the workspace may have besides its template's.
+    struct Extra {
+        std::string id;
+        std::string title;
+        std::string version;
+        std::string description;
+        bool kit = true;  ///< else a package
+        bool chosen = false;
+    };
+
     void read_templates(std::string_view json);
+    /// The form's fields checked, then the kits and packages (or Create, with none).
+    void next();
     void read_created(std::string_view json);
     void choose(std::size_t i);
     void create();
@@ -96,10 +109,11 @@ private:
     std::vector<Template> templates_;
     std::optional<std::size_t> chosen_;
     std::vector<Field> fields_;  ///< the name, then the parameters
+    std::vector<Extra> extras_;  ///< the kits, then the packages (sqpg list's)
     std::string message_;
     bool message_is_error_ = false;
     std::vector<std::string> ran_;
-    bool create_soon_ = false;  ///< Enter in the last field: made after this event
+    bool next_soon_ = false;    ///< Enter in the last field: on after this event
     bool show_soon_ = false;    ///< the list to be made again (show)
     /// Enter in another field: the next one focused after this event.
     std::optional<std::size_t> focus_soon_;

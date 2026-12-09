@@ -228,7 +228,15 @@ void Workspaces::templates(sq::messaging::Telegraph& t) {
         list += (first ? "" : ", ") + text;
         first = false;
     }
-    publish(t, addresses::template_list, list + "]}");
+    // And the kits and packages a workspace may have besides (sqpg list's).
+    const auto listed_json = [this](std::string_view kind) {
+        const auto [code, text] = run("sqpg", "list " + std::string(kind) + " --json", false);
+        const auto read = sq::data::parse_json(text);
+        return code == 0 && read && read.value.array_if() != nullptr ? text : std::string("[]");
+    };
+    publish(t, addresses::template_list,
+            list + "], \"kits\": " + listed_json("kit") +
+                ", \"packages\": " + listed_json("package") + "}");
 }
 
 namespace {
@@ -277,6 +285,24 @@ void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
             }
         }
     }
+    // The kits and packages chosen, in order.
+    std::vector<std::string> kits;
+    const auto chosen = [&](const char* list, const char* option, std::vector<std::string>* keep) {
+        const sq::data::JsonValue* ids = parsed.value.find(list);
+        if (ids == nullptr || ids->array_if() == nullptr) {
+            return;
+        }
+        for (const auto& item : *ids->array_if()) {
+            if (const std::string id = text_of(&item); !id.empty()) {
+                args += std::string(" ") + option + " " + shell_quoted(id);
+                if (keep != nullptr) {
+                    keep->push_back(id);
+                }
+            }
+        }
+    };
+    chosen("kits", "-k", &kits);
+    chosen("packages", "--package", nullptr);
     std::string ran = "[" + json_string("sqpg " + args);
     auto [status, out] = run("sqpg", args + " --json", false);
     auto answer = sq::data::parse_json(out);
@@ -284,11 +310,13 @@ void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
     if (status != 0 && answer) {
         const sq::data::JsonValue* error = answer.value.find("error");
         const sq::data::JsonValue* d = error != nullptr ? error->find("diagnostics") : nullptr;
-        const sq::data::JsonValue* kits = d != nullptr ? d->find("required_kits") : nullptr;
+        const sq::data::JsonValue* needed = d != nullptr ? d->find("required_kits") : nullptr;
         if (text_of(error != nullptr ? error->find("code") : nullptr) == "template.kit.required" &&
-            kits != nullptr && kits->array_if() != nullptr) {
-            for (const auto& k : *kits->array_if()) {
-                args += " -k " + shell_quoted(text_of(&k));
+            needed != nullptr && needed->array_if() != nullptr) {
+            for (const auto& k : *needed->array_if()) {
+                if (const std::string id = text_of(&k); !std::ranges::contains(kits, id)) {
+                    args += " -k " + shell_quoted(id);
+                }
             }
             ran += ", " + json_string("sqpg " + args);
             std::tie(status, out) = run("sqpg", args + " --json", false);

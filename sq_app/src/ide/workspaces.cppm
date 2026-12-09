@@ -42,9 +42,11 @@ inline constexpr sq::messaging::SnapshotKey cards{"ws.cards"};
 inline constexpr sq::messaging::SnapshotKey home{"ws.home"};
 /// Ask sqpg for the templates, each with its parameters (`sqpg show`).
 inline constexpr sq::messaging::Key<void, sq::messaging::do_> templates{"ws.templates"};
-/// {"templates": [sqpg show's, ...]}, or {"error": "..."}.
+/// {"templates": [sqpg show's, ...], "kits": [sqpg list kit's], "packages": [...]},
+/// or {"error": "..."}.
 inline constexpr sq::messaging::SnapshotKey template_list{"ws.template_list"};
-/// Make a workspace: {"template": ID, "name": NAME, "params": {KEY: VALUE}}.
+/// Make a workspace: {"template": ID, "name": NAME, "params": {KEY: VALUE},
+/// "kits": [ID, ...], "packages": [ID, ...]} (kits and packages optional).
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> create{"ws.create"};
 /// What became of it: {"workspace": path, "ran": [...]} (then ws.home has
 /// it, opened), or {"error": "...", "ran": [...]}; {"creating": NAME} first.
