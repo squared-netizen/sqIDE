@@ -172,6 +172,7 @@ void Drawers::ask_workspace(const std::string& name) {
     auto buttons = std::make_unique<sq::gui::Table>();
     buttons->add(choice("Cancel", {})).fill_x().grow_x().pad(4.0F);
     buttons->add(choice("Home", [stage] { go_home(*stage); })).fill_x().grow_x().pad(4.0F);
+    buttons->add(choice("Add kit", [self] { self->ask_kit(); })).fill_x().grow_x().pad(4.0F);
     buttons
         ->add(choice("Close workspace",
                      [stage, self] {
@@ -182,6 +183,68 @@ void Drawers::ask_workspace(const std::string& name) {
         .grow_x()
         .pad(4.0F);
     body->add(std::move(buttons)).fill_x().grow_x();
+    close_sheet_ = popups->open(
+        *left_drawer_, std::make_unique<Sheet>(std::move(body)),
+        sq::gui::root_bounds(*left_drawer_), sq::gui::PopupPlace::sheet,
+        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
+        &close_sheet_);
+}
+
+void Drawers::ask_kit() {
+    sq::gui::Popups* popups = left_drawer_ != nullptr ? sq::gui::popups_of(*left_drawer_) : nullptr;
+    if (popups == nullptr || !workspace_open()) {
+        return;
+    }
+    auto body = std::make_unique<sq::gui::Table>();
+    const auto line = [&](std::unique_ptr<sq::gui::Widget> w) {
+        body->add(std::move(w)).fill_x().grow_x().pad(4.0F);
+        body->row();
+    };
+    line(std::make_unique<sq::gui::Label>("Add a kit"));
+    // sqpg's list, as New asked for it (ws.template_list's kits).
+    std::vector<std::pair<std::string, std::string>> kits;  // id, what
+    if (const auto shot = stage_.telegraph().snapshot(addresses::template_list)) {
+        const auto parsed = sq::data::parse_json(
+            {reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
+        const sq::data::JsonValue* list = parsed ? parsed.value.find("kits") : nullptr;
+        if (list != nullptr && list->array_if() != nullptr) {
+            for (const auto& k : *list->array_if()) {
+                if (std::string id = text_of(k.find("id")); !id.empty()) {
+                    kits.emplace_back(std::move(id), text_of(k.find("title")));
+                }
+            }
+        }
+    }
+    sq::gui::Widget** sheet = &close_sheet_;
+    sq::Stage* stage = &stage_;
+    const std::string path = workspace_path();
+    if (kits.empty()) {
+        // Not asked yet (New asks): asked now, for the next time.
+        static_cast<void>(stage_.telegraph().do_(addresses::templates));
+        auto said = std::make_unique<sq::gui::Label>("Asking sqpg for its kits: open this again in a moment");
+        said->set_muted(true);
+        said->set_overflow(sq::gui::TextOverflow::wrap);
+        line(std::move(said));
+    }
+    for (const auto& [id, what] : kits) {
+        line(std::make_unique<sq::gui::Button>(
+            what.empty() ? id : what + "  (" + id + ")", [popups, sheet, stage, path, id = id] {
+                // Copies first: closing the sheet frees this button.
+                const std::string request =
+                    "{\"path\": " + json_string(path) + ", \"id\": " + json_string(id) + "}";
+                sq::Stage* on = stage;
+                if (*sheet != nullptr) {
+                    popups->close(**sheet);
+                }
+                static_cast<void>(on->telegraph().do_(addresses::add_kit, std::string_view(request)));
+                go_home(*on);  // Home says what square did
+            }));
+    }
+    line(std::make_unique<sq::gui::Button>("Cancel", [popups, sheet] {
+        if (*sheet != nullptr) {
+            popups->close(**sheet);
+        }
+    }));
     close_sheet_ = popups->open(
         *left_drawer_, std::make_unique<Sheet>(std::move(body)),
         sq::gui::root_bounds(*left_drawer_), sq::gui::PopupPlace::sheet,

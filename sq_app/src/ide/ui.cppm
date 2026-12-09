@@ -153,6 +153,8 @@ private:
     void refresh();
     /// A small popup: what to do with the open workspace `name`.
     void ask_workspace(const std::string& name);
+    /// The kits sqpg has, a button each: a tap adds it to the open workspace.
+    void ask_kit();
 
     sq::Stage& stage_;
     std::vector<Item> left_;

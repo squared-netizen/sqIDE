@@ -269,6 +269,7 @@ void HomeView::read_home_json(std::string_view json) {
         return;
     }
     path_ = text_of(home.find("path"));
+    message_ = text_of(home.find("note"));  // what a change said (Add kit)
     set_workspace_path(path_);  // the terminal goes there (go_terminal)
     // A terminal opened now starts here, in the workspace (term.start_in).
     static_cast<void>(
