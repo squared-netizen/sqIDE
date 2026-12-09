@@ -78,8 +78,8 @@ void go_home(sq::Stage& stage) {
 void go_terminal(sq::Stage& stage, InWorkspace in) {
     // With a workspace open, its shell in the workspace: a cd typed for it
     // (the shell runs from the app's start, in home, before any workspace).
-    const bool cd = in == InWorkspace::root ||
-                    (in == InWorkspace::first_time && terminal_in != open_path);
+    const bool cd =
+        in == InWorkspace::root || (in == InWorkspace::first_time && terminal_in != open_path);
     if (cd && open_workspace && !open_path.empty()) {
         terminal_in = open_path;
         const std::string cd = "cd " + shell_quoted(open_path) + "\r";
@@ -136,10 +136,7 @@ std::vector<Item> screen_items(sq::Stage& stage) {
 
 // ---- the drawers --------------------------------------------------------------------------------
 
-namespace {
-
-
-}  // namespace
+namespace {}  // namespace
 
 void Drawers::ask_workspace(const std::string& name) {
     sq::gui::Popups* popups = left_drawer_ != nullptr ? sq::gui::popups_of(*left_drawer_) : nullptr;
@@ -155,16 +152,16 @@ void Drawers::ask_workspace(const std::string& name) {
     // what it needs is copied out first, and only those copies are used.
     sq::gui::Widget** sheet = &close_sheet_;
     const auto choice = [popups, sheet](std::string label, std::function<void()> then) {
-        return std::make_unique<sq::gui::Button>(
-            std::move(label), [popups, sheet, then = std::move(then)] {
-                const std::function<void()> act = then;
-                if (*sheet != nullptr) {
-                    popups->close(**sheet);
-                }
-                if (act) {
-                    act();
-                }
-            });
+        return std::make_unique<sq::gui::Button>(std::move(label),
+                                                 [popups, sheet, then = std::move(then)] {
+                                                     const std::function<void()> act = then;
+                                                     if (*sheet != nullptr) {
+                                                         popups->close(**sheet);
+                                                     }
+                                                     if (act) {
+                                                         act();
+                                                     }
+                                                 });
     };
     sq::Stage* stage = &stage_;
     Drawers* self = this;
@@ -221,7 +218,8 @@ void Drawers::ask_kit() {
     if (kits.empty()) {
         // Not asked yet (New asks): asked now, for the next time.
         static_cast<void>(stage_.telegraph().do_(addresses::templates));
-        auto said = std::make_unique<sq::gui::Label>("Asking sqpg for its kits: open this again in a moment");
+        auto said = std::make_unique<sq::gui::Label>(
+            "Asking sqpg for its kits: open this again in a moment");
         said->set_muted(true);
         said->set_overflow(sq::gui::TextOverflow::wrap);
         line(std::move(said));
@@ -236,7 +234,8 @@ void Drawers::ask_kit() {
                 if (*sheet != nullptr) {
                     popups->close(**sheet);
                 }
-                static_cast<void>(on->telegraph().do_(addresses::add_kit, std::string_view(request)));
+                static_cast<void>(
+                    on->telegraph().do_(addresses::add_kit, std::string_view(request)));
                 go_home(*on);  // Home says what square did
             }));
     }
@@ -291,6 +290,12 @@ std::unique_ptr<sq::gui::Table> Drawers::make_content(Side side, sq::gui::Drawer
             .grow_x()
             .pad(sq::gui::Insets{.left = 4.0F, .top = margin, .right = 4.0F, .bottom = 0.0F});
         table->row();
+    }
+    if (left && left_extra_ && made != nullptr) {
+        if (std::unique_ptr<sq::gui::Widget> extra = left_extra_(*made)) {
+            table->add(std::move(extra)).fill_x().grow_x();
+            table->row();
+        }
     }
     table->add(std::make_unique<sq::gui::Label>(left ? "sqIDE" : "Here"))
         .align(sq::gui::Alignment::start)
@@ -384,8 +389,40 @@ void Drawers::attach(sq::gui::Widget& owner) {
     }
 }
 
+namespace {
+
+constexpr std::array<std::string_view, 2> looks{"Motif", "Dark"};
+constexpr std::array look_entries{
+    sq::SettingEntry::choice(look_key, "Look", looks, "Motif"),
+};
+/// The look given to the Stage, and the preferences' generation it was read at.
+std::string look_given;
+std::uint64_t look_generation = ~std::uint64_t{0};
+
+}  // namespace
+
+sq::SettingSection look_settings() noexcept {
+    return {.title = "Look", .entries = look_entries};
+}
+
+void apply_look(sq::Stage& stage) {
+    const sq::preferences::Preferences* kept = sqterm::preferences();
+    const std::uint64_t generation = kept != nullptr ? kept->generation() : 0;
+    if (generation == look_generation) {
+        return;
+    }
+    look_generation = generation;
+    const std::string look = kept != nullptr ? kept->get_text(look_key, "Motif") : "Motif";
+    if (look == look_given) {
+        return;
+    }
+    look_given = look;
+    stage.set_look(look == "Dark" ? sq::gui::dark_tokens() : sq::gui::motif_tokens());
+}
+
 void Drawers::place(float width, float height, sq::gui::Painter& painter,
                     const sq::gui::Skin& skin) {
+    apply_look(stage_);
     for (sq::gui::Drawer* drawer : {left_drawer_, right_drawer_}) {
         if (drawer != nullptr) {
             drawer->set_bounds(0.0F, 0.0F, width, height);

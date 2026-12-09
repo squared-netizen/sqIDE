@@ -92,6 +92,8 @@ void squared_main(sq::App& app) {
     // sqIDE's own sections, after sqterm's Terminal.
     static_cast<void>(sqterm::add_settings(sqide::code_settings()));
     static_cast<void>(sqterm::add_settings(sqide::editor_settings()));
+    static_cast<void>(sqterm::add_settings(sqide::look_settings()));
+    sqide::apply_look(app.stage);
     // The right drawer of a Code session (Home's Code: "code:PATH"): nvim-sqide's actions.
     sqterm::set_drawer({.title = std::string(sqterm::app_name),
                         .buttons = sqide::screens(),

@@ -1,0 +1,126 @@
+// sqIDE: the open workspace's files, as Code's left drawer shows them: a
+// tree of rows, a folder's opened with a tap (kept open for the process),
+// each with its type's icon; a file tapped is opened in Code. Held, a row
+// offers New file, New folder, Import… (a file from anywhere the app may
+// read, copied in), Copy path, Rename and Delete.
+//
+// What the reference's file tree does (the Code screen's reference), in a
+// drawer: left is where, right is what.
+//
+// This file is sqIDE's own (sqterm has none of it).
+
+export module sqide:file_tree;
+
+import sqterm;
+import :ui;
+import :scroller;
+
+export namespace sqide {
+
+/// A button that, held still for half a second, does `held` instead of its tap.
+template <typename Base>
+class Held final : public Base {
+public:
+    template <typename... Args>
+    explicit Held(std::function<void()> held, Args&&... args)
+        : Base(std::forward<Args>(args)...), held_(std::move(held)) {}
+
+    bool pointer_event(const sq::gui::PointerEvent& event) override {
+        switch (event.action) {
+            case sq::gui::PointerAction::down:
+                down_ = true;
+                fired_ = false;
+                held_for_ = 0.0;
+                x_ = event.x;
+                y_ = event.y;
+                break;
+            case sq::gui::PointerAction::move:
+                if (std::abs(event.x - x_) > slop || std::abs(event.y - y_) > slop) {
+                    down_ = false;
+                }
+                break;
+            case sq::gui::PointerAction::up:
+                down_ = false;
+                if (fired_) {
+                    // Held: not a tap as well.
+                    sq::gui::PointerEvent cancel = event;
+                    cancel.action = sq::gui::PointerAction::cancel;
+                    static_cast<void>(Base::pointer_event(cancel));
+                    return true;
+                }
+                break;
+            case sq::gui::PointerAction::cancel:
+                down_ = false;
+                break;
+        }
+        return Base::pointer_event(event);
+    }
+
+    void act(double delta_seconds) override {
+        Base::act(delta_seconds);
+        if (down_ && !fired_) {
+            held_for_ += delta_seconds;
+            if (held_for_ >= hold_seconds) {
+                fired_ = true;
+                if (held_) {
+                    held_();
+                }
+            }
+        }
+    }
+
+private:
+    static constexpr double hold_seconds = 0.5;
+    static constexpr float slop = 12.0F;
+    std::function<void()> held_;
+    double held_for_ = 0.0;
+    float x_ = 0.0F;
+    float y_ = 0.0F;
+    bool down_ = false;
+    bool fired_ = false;
+};
+
+/// The tree of `root`'s files.
+class FileTree final : public sq::gui::Widget {
+public:
+    /// A file tapped: its path.
+    using Open = std::function<void(const std::string& path)>;
+    /// A file or folder renamed or deleted: its old path, and its new (empty: deleted).
+    using Moved = std::function<void(const std::string& from, const std::string& to)>;
+
+    FileTree(sq::Stage& stage, std::string root, Open open, Moved moved);
+    ~FileTree() override;
+    FileTree(const FileTree&) = delete;
+    FileTree& operator=(const FileTree&) = delete;
+    FileTree(FileTree&&) = delete;
+    FileTree& operator=(FileTree&&) = delete;
+
+    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
+                                               const sq::gui::Skin& skin) const override;
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
+    void act(double delta_seconds) override;
+
+private:
+    /// The rows made again from the folders (in act: never from inside a row's tap).
+    void fill();
+    void add_rows(sq::gui::Table& rows, const std::string& folder, int depth);
+    /// What to do with `path` (held).
+    void ask(const std::string& path, bool folder);
+    /// A name for something new in, or for, `path`: `then` with it.
+    void ask_name(std::string title, std::string start,
+                  std::function<void(const std::string& name)> then);
+    void show_sheet(std::unique_ptr<sq::gui::Table> body);
+    [[nodiscard]] std::function<void()> closing(std::function<void()> then);
+
+    sq::Stage& stage_;
+    std::string root_;
+    Open open_;
+    Moved moved_;
+    Scroller* scroller_ = nullptr;
+    sq::gui::Widget* sheet_ = nullptr;
+    bool dirty_ = true;
+    std::uint64_t seen_changes_ = 0;  ///< an import's, from outside the tree
+    std::string said_;                ///< what went wrong last, shown atop the tree
+};
+
+}  // namespace sqide

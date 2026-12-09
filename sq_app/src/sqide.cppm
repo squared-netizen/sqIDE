@@ -13,6 +13,9 @@
 //   :new_layout  the GUI editor's New sheet: a name, a kind and a shape
 //   :editor      the GUI editor: a workspace's layouts, shown, steered by two pads
 //   :code_editor Code: the workspace's nvim, embedded, painted as the terminal is
+//   :file_tree   the open workspace's files, in Code's left drawer
+//   :commands    Code's commands: the Commands sheet, the right drawer's pins
+//   :native_code Code without Vim keys: squared's own code view (sq.code)
 //
 // This file is sqIDE's own (sqterm has none of it).
 
@@ -28,5 +31,8 @@ export import :properties;
 export import :scroller;
 export import :new_layout;
 export import :editor;
+export import :file_tree;
+export import :commands;
+export import :native_code;
 export import :code_editor;
 export import :settings_edit;

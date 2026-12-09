@@ -33,7 +33,19 @@ constexpr std::array code_entries{
     sq::SettingEntry::number(code_font_key, "Font size (%)", 50.0, 300.0, 5.0, 100.0),
     sq::SettingEntry::toggle(code_key_row_key, "Key row with the keyboard (Esc, Tab, arrows)",
                              false),
+    sq::SettingEntry::toggle(code_vim_key, "Vim keys (neovim)", true),
+    sq::SettingEntry::toggle(code_grid_key, "Vim in the terminal-grid view (as before)", false),
+    sq::SettingEntry::toggle(code_autosave_key, "Autosave (native editor)", false),
+    sq::SettingEntry::toggle(code_symbols_key, "Symbol row under the tabs (native editor)", false),
 };
+
+/// Code as nvim's terminal grid (Vim keys, and the grid view asked for);
+/// else the native view (nvim behind it with Vim keys).
+[[nodiscard]] bool grid_view() noexcept {
+    const sq::preferences::Preferences* kept = sqterm::preferences();
+    return kept != nullptr && kept->get_bool(code_vim_key, true) &&
+           kept->get_bool(code_grid_key, false);
+}
 
 [[nodiscard]] int to_font_step(float percent) noexcept {
     const auto steps = std::lround(percent / static_cast<float>(font_step));
@@ -254,6 +266,12 @@ void go_code(sq::Stage& stage) {
 void open_code_editor(sq::Stage& stage, std::string workspace, std::string file,
                       std::int64_t line) {
     if (workspace.empty()) {
+        return;
+    }
+    if (!grid_view()) {
+        if (open_native_file(stage, workspace, file, line)) {
+            go_code(stage);
+        }
         return;
     }
     auto& session = sessions[workspace];
@@ -970,6 +988,15 @@ sq::SettingSection code_settings() noexcept {
 }
 
 std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage) {
+    if (!grid_view()) {
+        if (sq::files::FileSystem* files = stage.files()) {
+            if (const int percent = read_font(*files); percent > 0) {
+                return std::make_unique<NativeCode>(
+                    stage, font_units * static_cast<float>(percent) / 100.0F);
+            }
+        }
+        return std::make_unique<NativeCode>(stage, font_units);
+    }
     return std::make_unique<CodeEditor>(stage);
 }
 

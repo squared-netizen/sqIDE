@@ -220,8 +220,30 @@ sq::gui::Size HomeView::preferred_size(sq::gui::Painter& /*painter*/,
     return {320.0F, 480.0F};  // it grows to fill the screen
 }
 
+namespace {
+
+/// A verb asked for from another screen (run_on_home), until Home runs it.
+std::string pending_verb;
+
+}  // namespace
+
+void run_on_home(sq::Stage& stage, std::string verb) {
+    pending_verb = std::move(verb);
+    go_home(stage);
+}
+
 void HomeView::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
+    if (!pending_verb.empty() && have_home_) {
+        const std::string label = label_of(pending_verb);
+        for (std::size_t i = 0; i < buttons_.size(); ++i) {
+            if (buttons_[i].does == Action::Does::run && buttons_[i].label == label) {
+                pending_verb.clear();
+                run(i);
+                break;
+            }
+        }
+    }
     auto& t = stage_.telegraph();
     if (const auto shot = t.snapshot(addresses::home);
         shot && (!have_home_ || shot->sequence != home_sequence_)) {

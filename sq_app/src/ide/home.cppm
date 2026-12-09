@@ -24,6 +24,10 @@ import :ui;
 
 export namespace sqide {
 
+/// Home shown, and its `verb`'s button (build, run, test, install) tapped
+/// once it has them: what Code's Run and Build do.
+void run_on_home(sq::Stage& stage, std::string verb);
+
 /// A compiler's or linker's problem in a run's output: its file and line.
 struct Problem {
     std::string file;

@@ -1,0 +1,1009 @@
+// sqIDE: Code without Vim keys (native_code.cppm).
+//
+// This file is sqIDE's own (sqterm has none of it).
+
+module sqide;
+
+import sqterm;
+import sq.code;
+import sq.files;
+import std;
+
+namespace sqide {
+
+namespace {
+
+/// Autosave: this long after the last edit.
+constexpr double autosave_after = 2.0;
+
+/// What a file's edits are sent to: its workspace's language server, its path.
+struct Sync {
+    sq::code::LspClient* lsp = nullptr;
+    std::string path;
+};
+
+/// A file open in Code, and where it was left.
+struct OpenFile {
+    std::string path;
+    std::unique_ptr<sq::code::EditText> text;
+    /// Its edits to the language server, when it has one (a C or C++ file);
+    /// tried once its lines are all found.
+    std::unique_ptr<Sync> sync;
+    bool sync_tried = false;
+    sq::gui::TextPosition caret{};
+    float scroll_x = 0.0F;
+    float scroll_y = 0.0F;
+};
+
+/// A workspace's open files, and the one shown. The process's.
+struct OpenFiles {
+    /// Its language server (clangd), started with its first C or C++ file.
+    std::unique_ptr<sq::code::LspClient> lsp;
+    /// Vim keys: its nvim, the view's text edited by it (over its RPC channel).
+    std::unique_ptr<sq::code::NvimMode> vim;
+    /// The file nvim was last told to show.
+    std::string vim_path;
+    bool lsp_tried = false;
+    std::vector<OpenFile> files;
+    std::size_t shown = 0;
+    /// A line asked for (a problem tapped), 1-based; 0: none.
+    std::int64_t line = 0;
+};
+
+std::map<std::string, OpenFiles> opened;
+std::string shown_workspace;
+/// Moves on with each file opened, closed or shown: the widget shows it.
+std::uint64_t generation = 1;
+
+[[nodiscard]] OpenFiles* current() {
+    const auto at = opened.find(shown_workspace);
+    return at == opened.end() ? nullptr : &at->second;
+}
+
+[[nodiscard]] OpenFile* shown_file() {
+    OpenFiles* files = current();
+    return files == nullptr || files->shown >= files->files.size() ? nullptr
+                                                                   : &files->files[files->shown];
+}
+
+/// The largest file given to the language server whole (bigger: colours by the lexer only).
+constexpr std::size_t most_lsp_bytes = std::size_t{8} << 20U;
+
+/// clangd, from the packages' prefix (llvm-tools); none when it is not installed.
+[[nodiscard]] sq::code::LspClient* language_server(sq::Stage& stage, const std::string& workspace,
+                                                   OpenFiles& open) {
+    if (open.lsp != nullptr || open.lsp_tried) {
+        return open.lsp.get();
+    }
+    open.lsp_tried = true;
+    sq::files::FileSystem* files = stage.files();
+    if (files == nullptr) {
+        return nullptr;
+    }
+    using sq::files::FileType;
+    sqterm::Places places;
+    places.home = files->resolve_platform_path(FileType::Local, "home");
+    places.tmp = files->resolve_platform_path(FileType::Local, "usr/tmp");
+    places.prefix = files->resolve_platform_path(FileType::Local, "usr");
+    const std::string clangd = places.prefix + "/bin/clangd";
+    std::error_code error;
+    if (!std::filesystem::exists(clangd, error)) {
+        return nullptr;  // llvm-tools not installed: quiet, the lexer's colours only
+    }
+    auto lsp = std::make_unique<sq::code::LspClient>();
+    sq::code::LspClient::Options options;
+    options.program = clangd;
+    options.root = workspace;
+    options.environment = environment(places);
+    // compile_commands.json is the build's (sqmake's, or square intel's).
+    options.arguments = {"--compile-commands-dir=build", "--header-insertion=never"};
+    if (lsp->start(options)) {
+        return nullptr;
+    }
+    open.lsp = std::move(lsp);
+    return open.lsp.get();
+}
+
+/// `file` given to its workspace's language server, and its edits after:
+/// once its lines are all found (never waited for), a C or C++ file of a
+/// size clangd takes.
+void sync_file(sq::Stage& stage, const std::string& workspace, OpenFiles& open, OpenFile& file) {
+    if (file.sync_tried || !file.text->ready()) {
+        return;
+    }
+    file.sync_tried = true;
+    if (sq::code::language_for(file.path) != sq::code::Language::cpp ||
+        file.text->file().size() > most_lsp_bytes || file.text->modified()) {
+        return;
+    }
+    sq::code::LspClient* lsp = language_server(stage, workspace, open);
+    if (lsp == nullptr) {
+        return;
+    }
+    const std::string ext = std::filesystem::path(file.path).extension().string();
+    lsp->open(file.path, ext == ".c" ? "c" : "cpp", file.text->file().raw());
+    file.sync = std::make_unique<Sync>(Sync{.lsp = lsp, .path = file.path});
+    file.text->set_on_edit(
+        [](void* context, sq::gui::TextPosition from, sq::gui::TextPosition to,
+           std::string_view text) noexcept {
+            const auto& sync = *static_cast<Sync*>(context);
+            sync.lsp->change(sync.path, from, to, text);
+        },
+        file.sync.get());
+}
+
+/// `file` no longer the language server's (closed, renamed, deleted).
+void unsync_file(OpenFile& file) {
+    if (file.sync != nullptr) {
+        file.text->set_on_edit(nullptr, nullptr);
+        file.sync->lsp->close(file.sync->path);
+        file.sync.reset();
+    }
+    file.sync_tried = false;
+}
+
+[[nodiscard]] std::string resolved(const std::string& workspace, const std::string& file) {
+    if (file.empty()) {
+        return workspace + "/sq_app/src/main.cpp";
+    }
+    return file.front() == '/' ? file : workspace + "/" + file;
+}
+
+[[nodiscard]] std::string base_name(const std::string& path) {
+    return path.substr(path.find_last_of('/') + 1);
+}
+
+[[nodiscard]] bool setting(std::string_view key, bool fallback);
+
+/// `path` as an Ex command's argument: spaces and the specials escaped.
+[[nodiscard]] std::string ex_escaped(std::string_view path) {
+    std::string out;
+    for (const char c : path) {
+        if (c == ' ' || c == '\\' || c == '%' || c == '#' || c == '|' || c == '"') {
+            out += '\\';
+        }
+        out += c;
+    }
+    return out;
+}
+
+/// The workspace's nvim, started on `file` (Vim keys): as the terminal-grid
+/// Code started it, listening on build/.nvim.sock for Home's problems.
+[[nodiscard]] sq::code::NvimMode* vim_for(sq::Stage& stage, const std::string& workspace,
+                                          OpenFiles& open, OpenFile& file) {
+    if (open.vim != nullptr && open.vim->running()) {
+        return open.vim.get();
+    }
+    sq::files::FileSystem* files = stage.files();
+    if (files == nullptr || !file.text->ready()) {
+        return nullptr;
+    }
+    using sq::files::FileType;
+    sqterm::Places places;
+    places.home = files->resolve_platform_path(FileType::Local, "home");
+    places.tmp = files->resolve_platform_path(FileType::Local, "usr/tmp");
+    places.prefix = files->resolve_platform_path(FileType::Local, "usr");
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::path(workspace) / "build", error);
+    std::filesystem::remove(std::filesystem::path(workspace) / "build/.nvim.sock", error);
+    auto vim = std::make_unique<sq::code::NvimMode>();
+    sq::code::NvimMode::Options options;
+    options.program = places.prefix.empty() ? std::string("nvim") : places.prefix + "/bin/nvim";
+    options.environment = environment(places);
+    options.directory = workspace;
+    options.arguments = {"--listen", "build/.nvim.sock"};
+    options.path = file.path;
+    if (vim->start(options, *file.text)) {
+        return nullptr;
+    }
+    open.vim = std::move(vim);
+    open.vim_path = file.path;
+    return open.vim.get();
+}
+
+[[nodiscard]] bool setting(std::string_view key, bool fallback) {
+    const sq::preferences::Preferences* kept = sqterm::preferences();
+    return kept != nullptr ? kept->get_bool(key, fallback) : fallback;
+}
+
+/// The workspace's own code size (a pinch's), kept in its build folder.
+[[nodiscard]] std::string zoom_file(const std::string& workspace) {
+    return workspace + "/build/.code_size";
+}
+
+[[nodiscard]] float kept_size(const std::string& workspace) {
+    std::ifstream in(zoom_file(workspace));
+    float size = 0.0F;
+    if (!(in >> size) || !std::isfinite(size)) {
+        return 0.0F;
+    }
+    return std::clamp(size, sq::code::CodeView::least_font, sq::code::CodeView::most_font);
+}
+
+void keep_size(const std::string& workspace, float size) {
+    std::error_code ignored;
+    std::filesystem::create_directories(workspace + "/build", ignored);
+    std::ofstream out(zoom_file(workspace), std::ios::trunc);
+    out << size << '\n';
+}
+
+/// The open files `keep` says no to, closed (their edits with them).
+void close_where(const std::function<bool(std::size_t)>& keep) {
+    OpenFiles* open = current();
+    if (open == nullptr) {
+        return;
+    }
+    std::vector<OpenFile> kept;
+    std::size_t shown = 0;
+    for (std::size_t i = 0; i < open->files.size(); ++i) {
+        if (keep(i)) {
+            if (i <= open->shown) {
+                shown = kept.size();
+            }
+            kept.push_back(std::move(open->files[i]));
+        } else {
+            unsync_file(open->files[i]);
+        }
+    }
+    open->files = std::move(kept);
+    open->shown = std::min(shown, open->files.empty() ? 0 : open->files.size() - 1);
+    ++generation;
+}
+
+/// The right drawer's pins until the person chooses their own.
+constexpr std::string_view default_pins = "save,undo,redo,run,terminal";
+
+}  // namespace
+
+bool open_native_file(sq::Stage& stage, const std::string& workspace, const std::string& file,
+                      std::int64_t line) {
+    sq::files::FileSystem* files = stage.files();
+    if (files == nullptr || workspace.empty()) {
+        return false;
+    }
+    OpenFiles& open = opened[workspace];
+    shown_workspace = workspace;
+    ++generation;
+    if (file.empty() && !open.files.empty()) {
+        open.line = line;
+        return true;  // as it was left
+    }
+    const std::string path = resolved(workspace, file);
+    for (std::size_t i = 0; i < open.files.size(); ++i) {
+        if (open.files[i].path == path) {
+            open.shown = i;
+            open.line = line;
+            return true;
+        }
+    }
+    sq::files::MapResult mapped = files->map(sq::files::FileType::Absolute, path);
+    if (!mapped) {
+        return !open.files.empty();
+    }
+    open.files.push_back({.path = path,
+                          .text = std::make_unique<sq::code::EditText>(
+                              std::make_unique<sq::code::MappedText>(std::move(mapped.file))),
+                          .sync = nullptr});
+    open.shown = open.files.size() - 1;
+    open.line = line;
+    return true;
+}
+
+bool NativeCode::Glyphs::prepare(std::uint16_t pixels) {
+    sq::files::FileSystem* files = stage_.files();
+    return files != nullptr && glyphs_.prepare(*files, pixels);
+}
+
+NativeCode::NativeCode(sq::Stage& stage, float font_units)
+    : stage_(stage),
+      terminal_glyphs_(sqterm::glyphs()),
+      glyphs_(stage, terminal_glyphs_),
+      drawers_(stage) {
+    auto view = std::make_unique<sq::code::CodeView>();
+    const float kept = kept_size(shown_workspace);
+    view->set_font_size(kept > 0.0F ? kept : font_units);
+    view->set_on_zoom(
+        [](void* /*context*/, float size) noexcept { keep_size(shown_workspace, size); }, nullptr);
+    view->set_on_change(
+        [](void* context, sq::code::CodeView& /*view*/) noexcept {
+            auto& self = *static_cast<NativeCode*>(context);
+            self.idle_ = 0.0;
+            self.typed_ = 0.0;
+        },
+        this);
+    view->set_on_diagnostic(
+        [](void* context, sq::code::CodeView& /*view*/, std::size_t line) noexcept {
+            static_cast<NativeCode*>(context)->show_problems(line);
+        },
+        this);
+    view->set_on_save(
+        [](void* context, sq::code::CodeView& /*view*/) noexcept {
+            static_cast<NativeCode*>(context)->save();
+        },
+        this);
+    view->set_clipboard(stage_.clipboard());
+    view_ = &static_cast<sq::code::CodeView&>(add_actor(std::move(view)));
+    auto strip = std::make_unique<Scroller>(Scroller::Axis::x);
+    tabs_ = &static_cast<Scroller&>(add_actor(std::move(strip)));
+    auto list = std::make_unique<Scroller>(Scroller::Axis::y);
+    list->set_visible(false);
+    completions_ = &static_cast<Scroller&>(add_actor(std::move(list)));
+    auto status = std::make_unique<sq::gui::Label>();
+    status->set_visible(false);
+    status_ = &static_cast<sq::gui::Label&>(add_actor(std::move(status)));
+    make_symbols();
+    make_commands();
+    // The right drawer: the pinned commands, then Commands….
+    drawers_.set(screen_items(stage_), std::make_unique<PinnedPanel>(
+                                           commands_, std::string(default_pins),
+                                           [this] {
+                                               if (sq::gui::Drawer* right = drawers_.right()) {
+                                                   right->close();
+                                               }
+                                           },
+                                           [this] { open_commands(); }));
+    // The left drawer: the workspace's files, after its card.
+    drawers_.set_left_extra([this](sq::gui::Drawer& drawer) -> std::unique_ptr<sq::gui::Widget> {
+        if (shown_workspace.empty()) {
+            return nullptr;
+        }
+        sq::gui::Drawer* made = &drawer;
+        return std::make_unique<FileTree>(
+            stage_, shown_workspace,
+            [this, made](const std::string& path) {
+                made->close();
+                static_cast<void>(open_native_file(stage_, shown_workspace, path, 0));
+            },
+            [](const std::string& from, const std::string& to) {
+                // A file renamed or deleted (or a folder it was in): its
+                // tab follows, or goes when it is gone.
+                OpenFiles* open = current();
+                if (open == nullptr) {
+                    return;
+                }
+                for (OpenFile& file : open->files) {
+                    if (file.path == from || file.path.starts_with(from + "/")) {
+                        unsync_file(file);  // opened again under its new name, in act
+                        file.path = to.empty() ? std::string() : to + file.path.substr(from.size());
+                    }
+                }
+                std::erase_if(open->files, [](const OpenFile& f) { return f.path.empty(); });
+                open->shown =
+                    std::min(open->shown, open->files.empty() ? 0 : open->files.size() - 1);
+                ++generation;
+            });
+    });
+    drawers_.attach(*this);
+}
+
+NativeCode::~NativeCode() {
+    // Where the shown file was left, for when it is shown again.
+    if (OpenFile* file = shown_file(); file != nullptr && view_->text() == file->text.get()) {
+        file->caret = view_->caret();
+        file->scroll_x = view_->scroll_x();
+        file->scroll_y = view_->scroll_y();
+    }
+    if (sheet_ != nullptr) {
+        if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
+            popups->close(*sheet_);
+        }
+    }
+    // As the terminal's: the texture belongs to this activity's context.
+    terminal_glyphs_.forget_texture();
+}
+
+void NativeCode::make_symbols() {
+    auto row = std::make_unique<sq::gui::Table>();
+    const sq::gui::Insets gap{.left = 2.0F, .top = 4.0F, .right = 2.0F, .bottom = 4.0F};
+    // What each puts in; a pair puts the caret between its halves.
+    // Vim keys want Escape, which a phone's keyboard has not: first.
+    row->add(std::make_unique<sq::gui::Button>(
+                 "Esc", [this] { static_cast<void>(view_->key_down(sq::app::Key::escape)); }))
+        .pad(gap);
+    const std::array<std::pair<std::string_view, std::string_view>, 8> keys{{
+        {"→", "->"},
+        {"=", "="},
+        {".", "."},
+        {"''", "''"},
+        {"\"\"", "\"\""},
+        {"()", "()"},
+        {"{}", "{}"},
+        {"[]", "[]"},
+    }};
+    for (const auto& [label, text] : keys) {
+        const bool pair = text.size() == 2 && text != "->";
+        row->add(std::make_unique<sq::gui::Button>(std::string(label),
+                                                   [this, text = std::string(text), pair] {
+                                                       static_cast<void>(view_->text_input(text));
+                                                       if (pair) {
+                                                           static_cast<void>(
+                                                               view_->key_down(sq::app::Key::left));
+                                                       }
+                                                   }))
+            .pad(gap);
+    }
+    auto strip = std::make_unique<Scroller>(Scroller::Axis::x);
+    static_cast<void>(strip->set_content(std::move(row)));
+    strip->set_visible(false);
+    symbols_ = &static_cast<Scroller&>(add_actor(std::move(strip)));
+}
+
+void NativeCode::show() {
+    OpenFiles* files = current();
+    OpenFile* file = shown_file();
+    view_->set_text(file != nullptr ? file->text.get() : nullptr);
+    view_->set_diagnostics({});
+    diagnostics_seen_ = ~std::uint64_t{0};  // this file's, at the next frame
+    completions_->set_visible(false);
+    if (file == nullptr) {
+        return;
+    }
+    view_->set_language(sq::code::language_for(file->path));
+    view_->set_key_sink(nullptr);  // Vim's again once it follows this file (follow_vim)
+    view_->set_caret_shape(sq::code::CaretShape::bar);
+    if (files->line > 0) {
+        view_->set_caret({static_cast<std::size_t>(files->line - 1), 0});
+        files->line = 0;
+    } else {
+        view_->set_scroll(file->scroll_x, file->scroll_y);
+        view_->set_caret(file->caret);
+    }
+}
+
+void NativeCode::save() {
+    if (OpenFiles* files = current();
+        files != nullptr && files->vim != nullptr && view_->key_sink() == files->vim.get()) {
+        files->vim->command("update");  // nvim's buffer is the text: it writes it
+        return;
+    }
+    OpenFile* file = shown_file();
+    if (file == nullptr || !file->text->modified()) {
+        return;
+    }
+    std::string why;
+    if (!file->text->save(file->path, why)) {
+        said_ = why;
+        std::println(std::cerr, "sqide: {}", why);
+    } else {
+        said_.clear();
+        if (file->sync != nullptr) {
+            file->sync->lsp->saved(file->path);
+        }
+    }
+}
+
+void NativeCode::follow_server(double delta_seconds) {
+    OpenFiles* files = current();
+    if (files == nullptr) {
+        return;
+    }
+    for (OpenFile& file : files->files) {
+        sync_file(stage_, shown_workspace, *files, file);
+    }
+    sq::code::LspClient* lsp = files->lsp.get();
+    if (lsp == nullptr) {
+        return;
+    }
+    lsp->poll();
+    const OpenFile* shown = shown_file();
+    if (shown != nullptr && lsp->diagnostics_version() != diagnostics_seen_) {
+        diagnostics_seen_ = lsp->diagnostics_version();
+        view_->set_diagnostics(lsp->diagnostics(shown->path));
+    }
+    // A pause in typing a name (or after `.`, `->`, `::`): its completions asked.
+    if (typed_ >= 0.0) {
+        typed_ += delta_seconds;
+        if (typed_ >= 0.3) {
+            typed_ = -1.0;
+            fill_completions();
+            if (completions_->visible() || !completion_word_.empty()) {
+                if (shown != nullptr && shown->sync != nullptr) {
+                    completion_asked_ = lsp->complete(shown->path, view_->caret());
+                }
+            }
+        }
+    }
+    if (lsp->completed_id() == completion_asked_ && completion_asked_ != completion_shown_) {
+        completion_shown_ = completion_asked_;
+        fill_completions();
+    }
+    if (definition_asked_ != 0 && lsp->defined_id() == definition_asked_) {
+        definition_asked_ = 0;
+        if (const auto& at = lsp->definition()) {
+            static_cast<void>(open_native_file(stage_, shown_workspace, at->path,
+                                               static_cast<std::int64_t>(at->at.line) + 1));
+        }
+    }
+}
+
+void NativeCode::undo(bool redo) {
+    if (OpenFiles* files = current();
+        files != nullptr && files->vim != nullptr && view_->key_sink() == files->vim.get()) {
+        files->vim->command(redo ? "redo" : "undo");  // nvim's undo: the text is its
+        return;
+    }
+    static_cast<void>(redo ? view_->redo() : view_->undo());
+}
+
+void NativeCode::follow_vim() {
+    OpenFiles* files = current();
+    OpenFile* file = shown_file();
+    if (files == nullptr || file == nullptr || !setting(code_vim_key, true)) {
+        if (view_->key_sink() != nullptr) {
+            view_->set_key_sink(nullptr);
+            view_->set_caret_shape(sq::code::CaretShape::bar);
+        }
+        if (status_->visible()) {
+            status_->set_visible(false);
+            invalidate_layout();
+        }
+        return;
+    }
+    sq::code::NvimMode* vim = vim_for(stage_, shown_workspace, *files, *file);
+    if (vim == nullptr) {
+        return;  // its lines not all found yet, or nvim would not start
+    }
+    if (view_->key_sink() != vim) {
+        // nvim shows the file the tab shows, and its edits are mirrored there.
+        if (files->vim_path != file->path) {
+            vim->command("edit " + ex_escaped(file->path));
+            files->vim_path = file->path;
+        }
+        vim->follow(file->path, *file->text);
+        view_->set_key_sink(vim);
+    }
+    vim->poll(*view_);
+    if (const std::optional<std::string> other = vim->switched()) {
+        // `:e`, a tag jump: that file's tab (opened if it was not).
+        files->vim_path = *other;
+        static_cast<void>(open_native_file(stage_, shown_workspace, *other, 0));
+    }
+    // The status line: what is typed after `:`, else the last message, else the mode's.
+    const sq::nvim::NvimGrid& grid = vim->grid();
+    std::string said;
+    if (grid.cmdline().shown) {
+        said = grid.cmdline().first + grid.cmdline().prompt + grid.cmdline().text;
+    } else if (!grid.messages().empty()) {
+        said = grid.messages().back().text;
+    } else {
+        said = std::string(grid.showmode());
+    }
+    if (said != status_->text()) {
+        status_->set_text(said);
+        status_->set_visible(!said.empty());
+        invalidate_layout();
+    }
+}
+
+void NativeCode::fill_completions() {
+    // The name being typed: the word before the caret; after `.`, `->` or
+    // `::`, an empty one (every member).
+    const sq::gui::TextPosition caret = view_->caret();
+    const sq::gui::TextModel* model = view_->model();
+    std::string word;
+    bool after_member = false;
+    if (model != nullptr && view_->editable() && !view_->has_selection()) {
+        const std::string_view line = model->line(caret.line).substr(0, caret.column);
+        std::size_t start = line.size();
+        while (start > 0 && (std::isalnum(static_cast<unsigned char>(line[start - 1])) != 0 ||
+                             line[start - 1] == '_')) {
+            --start;
+        }
+        word = std::string(line.substr(start));
+        const std::string_view before = line.substr(0, start);
+        after_member = before.ends_with(".") || before.ends_with("->") || before.ends_with("::");
+    }
+    completion_word_ = word;
+    const OpenFiles* files = current();
+    const sq::code::LspClient* lsp = files != nullptr ? files->lsp.get() : nullptr;
+    const bool wanted = lsp != nullptr && (word.size() >= 2 || after_member);
+    auto list = std::make_unique<sq::gui::Table>();
+    std::size_t count = 0;
+    if (wanted && lsp->completed_id() == completion_shown_) {
+        for (const sq::code::LspCompletion& item : lsp->completions()) {
+            if (!item.label.starts_with(word) || count == 30) {
+                continue;
+            }
+            ++count;
+            const std::size_t typed = word.size();
+            std::string insert = item.insert;
+            list->add(std::make_unique<sq::gui::Button>(
+                          item.label + (item.detail.empty() ? "" : "  " + item.detail),
+                          [this, typed, insert] {
+                              // The word typed so far replaced by the whole.
+                              const sq::gui::TextPosition at = view_->caret();
+                              view_->select({at.line, at.column - std::min(typed, at.column)}, at);
+                              view_->insert(insert);
+                              typed_ = -1.0;
+                              completion_word_.clear();
+                              completions_->set_visible(false);
+                          }))
+                .fill_x()
+                .grow_x()
+                .pad(1.0F);
+            list->row();
+        }
+    }
+    const bool shown = count > 0;
+    if (shown) {
+        static_cast<void>(completions_->set_content(std::move(list)));
+    }
+    if (shown != completions_->visible()) {
+        completions_->set_visible(shown);
+    }
+    invalidate_layout();
+}
+
+void NativeCode::go_to_definition() {
+    OpenFiles* files = current();
+    const OpenFile* shown = shown_file();
+    if (files == nullptr || files->lsp == nullptr || shown == nullptr || shown->sync == nullptr) {
+        return;
+    }
+    definition_asked_ = files->lsp->define(shown->path, view_->caret());
+}
+
+void NativeCode::show_problems(std::size_t line) {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    const OpenFiles* files = current();
+    const OpenFile* shown = shown_file();
+    if (popups == nullptr || files == nullptr || files->lsp == nullptr || shown == nullptr) {
+        return;
+    }
+    auto body = std::make_unique<sq::gui::Table>();
+    body->add(std::make_unique<sq::gui::Label>("Line " + std::to_string(line + 1)))
+        .fill_x()
+        .grow_x()
+        .align(sq::gui::Alignment::start);
+    body->row();
+    for (const sq::code::LspDiagnostic& d : files->lsp->diagnostics(shown->path)) {
+        if (d.from.line != line) {
+            continue;
+        }
+        const std::string_view kind = d.severity == 1   ? "error"
+                                      : d.severity == 2 ? "warning"
+                                                        : "note";
+        auto label = std::make_unique<sq::gui::Label>(std::string(kind) + ": " + d.message);
+        label->set_overflow(sq::gui::TextOverflow::wrap);
+        body->add(std::move(label)).fill_x().grow_x().pad(4.0F);
+        body->row();
+    }
+    sq::gui::Widget** sheet = &sheet_;
+    body->add(std::make_unique<sq::gui::Button>("Close",
+                                                [popups, sheet] {
+                                                    if (*sheet != nullptr) {
+                                                        popups->close(**sheet);
+                                                    }
+                                                }))
+        .fill_x()
+        .grow_x()
+        .pad(sq::gui::Insets{.top = sheet_margin});
+    if (sheet_ != nullptr) {
+        popups->close(*sheet_);
+    }
+    sheet_ = popups->open(
+        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
+        sq::gui::PopupPlace::sheet,
+        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
+        &sheet_);
+}
+
+void NativeCode::save_all() {
+    OpenFiles* files = current();
+    if (files == nullptr) {
+        return;
+    }
+    if (files->vim != nullptr && view_->key_sink() == files->vim.get()) {
+        files->vim->command("silent! wall");
+        return;
+    }
+    for (OpenFile& file : files->files) {
+        std::string why;
+        if (file.text->modified() && !file.text->save(file.path, why)) {
+            said_ = why;
+            std::println(std::cerr, "sqide: {}", why);
+        } else if (file.sync != nullptr) {
+            file.sync->lsp->saved(file.path);
+        }
+    }
+}
+
+void NativeCode::make_commands() {
+    sq::Stage* stage = &stage_;
+    const auto build = [this, stage](std::string verb) {
+        return [this, stage, verb] {
+            save_all();  // what is built is what is shown
+            run_on_home(*stage, verb);
+        };
+    };
+    commands_ = {
+        {"save", "Save", "File", "Ctrl+S", [this] { save(); }},
+        {"save_all", "Save all", "File", "", [this] { save_all(); }},
+        {"close", "Close file", "File", "",
+         [] {
+             if (OpenFiles* open = current()) {
+                 const std::size_t shown = open->shown;
+                 close_where([shown](std::size_t i) { return i != shown; });
+             }
+         }},
+        {"close_all", "Close all", "File", "",
+         [] { close_where([](std::size_t) { return false; }); }},
+        {"undo", "Undo", "Edit", "Ctrl+Z", [this] { undo(false); }},
+        {"redo", "Redo", "Edit", "Ctrl+Y", [this] { undo(true); }},
+        {"select_all", "Select all", "Edit", "Ctrl+A", [this] { view_->select_all(); }},
+        {"cut", "Cut", "Edit", "Ctrl+X", [this] { static_cast<void>(view_->cut()); }},
+        {"copy", "Copy", "Edit", "Ctrl+C", [this] { static_cast<void>(view_->copy()); }},
+        {"paste", "Paste", "Edit", "Ctrl+V", [this] { static_cast<void>(view_->paste()); }},
+        {"top", "Go to the top", "Edit", "", [this] { view_->set_caret({0, 0}); }},
+        {"end", "Go to the end", "Edit", "",
+         [this] {
+             if (const sq::gui::TextModel* model = view_->model()) {
+                 view_->set_caret(
+                     {model->line_count() - 1, model->line(model->line_count() - 1).size()});
+             }
+         }},
+        {"keyboard", "Keyboard", "Edit", "", [stage] { stage->toggle_keyboard(); }},
+        {"build", "Build", "Run", "", build("build")},
+        {"run", "Run", "Run", "", build("run")},
+        {"test", "Test", "Run", "", build("test")},
+        {"install", "Install", "Run", "", build("install")},
+        {"definition", "Go to definition", "Navigate", "", [this] { go_to_definition(); }},
+        {"home", "Home", "Navigate", "", [stage] { go_home(*stage); }},
+        {"terminal", "Terminal", "Navigate", "",
+         [stage] { go_terminal(*stage, InWorkspace::first_time); }},
+        {"workspaces", "Workspaces", "Navigate", "", [stage] { go_workspaces(*stage); }},
+        {"settings", "Settings", "Navigate", "", [stage] { sqterm::show_settings(*stage); }},
+    };
+    // nvim-sqide's actions (:SqAction), with Vim keys: what the terminal-grid
+    // Code's right drawer had.
+    for (const auto& [label, path] : code_action_paths()) {
+        commands_.push_back({"vim:" + path, label, "Vim", "", [path] {
+                                 if (OpenFiles* files = current(); files != nullptr && files->vim) {
+                                     files->vim->client().input("<C-\\><C-n>");
+                                     files->vim->command("SqAction " + path);
+                                 }
+                             }});
+    }
+}
+
+void NativeCode::open_commands() {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    if (popups == nullptr) {
+        return;
+    }
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->close();
+    }
+    auto body = std::make_unique<sq::gui::Table>();
+    body->add(std::make_unique<sq::gui::Label>("Commands"))
+        .fill_x()
+        .grow_x()
+        .align(sq::gui::Alignment::start);
+    body->row();
+    auto search = std::make_unique<sq::gui::TextField>();
+    const sq::gui::TextField& field = *search;
+    body->add(std::move(search)).fill_x().grow_x().pad(4.0F);
+    body->row();
+    auto hint = std::make_unique<sq::gui::Label>("Tap to run; the box pins it to the drawer.");
+    hint->set_muted(true);
+    hint->set_overflow(sq::gui::TextOverflow::wrap);
+    body->add(std::move(hint)).fill_x().grow_x().pad(4.0F);
+    body->row();
+    sq::gui::Widget** sheet = &sheet_;
+    body->add(std::make_unique<CommandList>(commands_, std::string(default_pins), field,
+                                            [popups, sheet] {
+                                                if (*sheet != nullptr) {
+                                                    popups->close(**sheet);
+                                                }
+                                            }))
+        .fill_x()
+        .grow_x();
+    body->row();
+    body->add(std::make_unique<sq::gui::Button>("Close",
+                                                [popups, sheet] {
+                                                    if (*sheet != nullptr) {
+                                                        popups->close(**sheet);
+                                                    }
+                                                }))
+        .fill_x()
+        .grow_x()
+        .pad(sq::gui::Insets{.top = sheet_margin});
+    if (sheet_ != nullptr) {
+        popups->close(*sheet_);
+    }
+    sheet_ = popups->open(
+        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
+        sq::gui::PopupPlace::sheet,
+        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
+        &sheet_);
+}
+
+void NativeCode::ask_close(std::size_t index) {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    OpenFiles* files = current();
+    if (popups == nullptr || files == nullptr || index >= files->files.size()) {
+        return;
+    }
+    auto body = std::make_unique<sq::gui::Table>();
+    const OpenFile& file = files->files[index];
+    auto title = std::make_unique<sq::gui::Label>(base_name(file.path));
+    body->add(std::move(title)).fill_x().grow_x().align(sq::gui::Alignment::start);
+    body->row();
+    if (file.text->modified()) {
+        auto unsaved = std::make_unique<sq::gui::Label>("unsaved changes: closing loses them");
+        unsaved->set_muted(true);
+        body->add(std::move(unsaved)).fill_x().grow_x().align(sq::gui::Alignment::start);
+        body->row();
+    }
+    // Which to keep: every file but `index` (Close Current), only it
+    // (Close Others), none (Close All).
+    sq::gui::Widget** sheet = &sheet_;
+    const auto close = [popups, sheet](std::function<bool(std::size_t)> keep) {
+        return [popups, sheet, keep = std::move(keep)] {
+            const std::function<bool(std::size_t)> keeping = keep;
+            if (*sheet != nullptr) {
+                popups->close(**sheet);  // frees this button: `keeping` is copied out
+            }
+            close_where(keeping);
+        };
+    };
+    auto buttons = std::make_unique<sq::gui::Table>();
+    const auto button = [&](std::string label, std::function<void()> then) {
+        buttons->add(std::make_unique<sq::gui::Button>(std::move(label), std::move(then)))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+        buttons->row();
+    };
+    button("Close Current", close([index](std::size_t i) { return i != index; }));
+    button("Close Others", close([index](std::size_t i) { return i == index; }));
+    button("Close All", close([](std::size_t /*i*/) { return false; }));
+    button("Cancel", [popups, sheet] {
+        if (*sheet != nullptr) {
+            popups->close(**sheet);
+        }
+    });
+    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
+    if (sheet_ != nullptr) {
+        popups->close(*sheet_);
+    }
+    sheet_ = popups->open(
+        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
+        sq::gui::PopupPlace::sheet,
+        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
+        &sheet_);
+}
+
+void NativeCode::fill_tabs() {
+    OpenFiles* files = current();
+    std::string shown;
+    if (files != nullptr) {
+        for (std::size_t i = 0; i < files->files.size(); ++i) {
+            shown += files->files[i].path;
+            shown += files->files[i].text->modified() ? '*' : ' ';
+            shown += i == files->shown ? '>' : ' ';
+        }
+    }
+    if (shown == tabs_shown_) {
+        return;
+    }
+    tabs_shown_ = std::move(shown);
+    const bool any = files != nullptr && !files->files.empty();
+    tabs_->set_visible(any);
+    invalidate_layout();
+    if (!any) {
+        return;
+    }
+    auto row = std::make_unique<sq::gui::Table>();
+    const sq::gui::Insets gap{.left = 2.0F, .top = 4.0F, .right = 2.0F, .bottom = 4.0F};
+    for (std::size_t i = 0; i < files->files.size(); ++i) {
+        const OpenFile& file = files->files[i];
+        // Its name, a dot while it has unsaved changes.
+        std::string label = base_name(file.path) + (file.text->modified() ? " ●" : "");
+        auto tab = std::make_unique<Held<sq::gui::ToggleButton>>(
+            [this, i] { ask_close(i); }, std::move(label), i == files->shown);
+        tab->set_on_change([i](bool /*checked*/) {
+            if (OpenFiles* open = current(); open != nullptr && i < open->files.size()) {
+                open->shown = i;
+                ++generation;
+            }
+        });
+        row->add(std::move(tab)).pad(gap);
+    }
+    static_cast<void>(tabs_->set_content(std::move(row)));
+}
+
+sq::gui::Size NativeCode::preferred_size(sq::gui::Painter& /*painter*/,
+                                         const sq::gui::Skin& /*skin*/) const {
+    return {320.0F, 240.0F};  // it grows to fill the screen
+}
+
+void NativeCode::act(double delta_seconds) {
+    if (shown_ != generation) {
+        // The file shown before keeps where it was left.
+        if (OpenFiles* files = current()) {
+            for (OpenFile& file : files->files) {
+                if (view_->text() == file.text.get()) {
+                    file.caret = view_->caret();
+                    file.scroll_x = view_->scroll_x();
+                    file.scroll_y = view_->scroll_y();
+                }
+            }
+        }
+        shown_ = generation;
+        show();
+        tabs_shown_.clear();  // checked as the files have it, not as a tap left it
+    }
+    fill_tabs();
+    follow_server(delta_seconds);
+    follow_vim();
+    const bool symbols = setting(code_symbols_key, false);
+    if (symbols != symbols_->visible()) {
+        symbols_->set_visible(symbols);
+        invalidate_layout();
+    }
+    if (idle_ >= 0.0) {
+        idle_ += delta_seconds;
+        if (idle_ >= autosave_after) {
+            idle_ = -1.0;
+            if (setting(code_autosave_key, false)) {
+                save();
+            }
+        }
+    }
+    sq::gui::Widget::act(delta_seconds);
+}
+
+void NativeCode::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    if (const float scale = stage_.pixels_per_unit(); scale != pixels_per_unit_) {
+        pixels_per_unit_ = scale;
+        view_->set_glyphs(&glyphs_, scale);
+    }
+    // From the foot up, where the thumbs are: the symbol row, the tabs, then
+    // the code above them.
+    float foot = height();
+    for (sq::gui::Widget* strip :
+         {static_cast<sq::gui::Widget*>(symbols_), static_cast<sq::gui::Widget*>(tabs_),
+          static_cast<sq::gui::Widget*>(status_)}) {
+        if (!strip->visible()) {
+            continue;
+        }
+        const float h = strip == status_ ? status_->height_for_width(painter, skin, width() - 16.0F)
+                                         : strip->preferred_size(painter, skin).height;
+        foot = std::max(0.0F, foot - h);
+        strip->set_bounds(strip == status_ ? 8.0F : 0.0F, foot,
+                          strip == status_ ? width() - 16.0F : width(), h);
+        strip->invalidate_layout();
+        strip->validate_layout(painter, skin);
+    }
+    view_->set_bounds(0.0F, 0.0F, width(), foot);
+    // The completion list under the caret (above it when there is no room below).
+    if (completions_->visible()) {
+        const sq::gui::Size wanted = completions_->preferred_size(painter, skin);
+        const auto [cx, cy] = view_->caret_point();
+        const float w = std::min(std::max(wanted.width, 160.0F), width());
+        const float h = std::min(wanted.height, foot * 0.4F);
+        const float top = cy + h <= foot ? cy : std::max(0.0F, cy - view_->line_height() - h);
+        completions_->set_bounds(std::clamp(cx, 0.0F, std::max(0.0F, width() - w)), top, w, h);
+        completions_->invalidate_layout();
+        completions_->validate_layout(painter, skin);
+    }
+    drawers_.place(width(), height(), painter, skin);
+    sq::gui::Widget::layout(painter, skin);
+}
+
+void NativeCode::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
+                       float stage_y) const {
+    // The strips on the skin's own ground.
+    for (const sq::gui::Widget* strip :
+         {static_cast<const sq::gui::Widget*>(symbols_), static_cast<const sq::gui::Widget*>(tabs_),
+          static_cast<const sq::gui::Widget*>(status_)}) {
+        if (strip->visible()) {
+            paint_background(painter, skin,
+                             {stage_x, stage_y + strip->y(), width(), strip->height()});
+        }
+    }
+    sq::gui::Widget::paint(painter, skin, stage_x, stage_y);
+}
+
+}  // namespace sqide
