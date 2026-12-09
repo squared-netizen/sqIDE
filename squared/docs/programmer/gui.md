@@ -177,16 +177,30 @@ its width, then each row as tall as its cells at their columns), a vertical
 `LinearLayout`, `MarginContainer` and `Stack` do, and answer it for
 themselves. The default is the preferred height, so a widget whose height
 does not depend on its width needs nothing (1.47.0; before, `Card` and `Flow`
-asked for their wrapped height a frame late).
+asked for their wrapped height a frame late). A `Label` set to
+`TextOverflow::wrap` is one of them (1.49.0).
 
 A column `Flow` wraps by its height, not its width: it is still laid out
 again the next frame when its columns change.
+
+### When a widget is laid out again
+
+A widget is laid out again when its size changes (`set_size`, `set_bounds`),
+or when it calls `invalidate_layout()` because something its layout reads
+changed (its text, its children, its style). Moving it, or giving it the
+size it has, does not: a scroll moves every row without laying any out. A
+container lays out its children by setting their bounds and calling
+`validate_layout`; it needs no `invalidate_layout()` on them.
+
+What every widget reads and none owns — the skin after it is changed, the
+layout classes — is invalidated with `invalidate_tree()`, which reaches every
+widget inside (`Ui::set_layout_class` and `LayoutView` call it) (1.48.0).
 
 ## Leaf widgets
 
 | Type | Header | Purpose |
 |---|---|---|
-| `Label` | `squared/gui/label.cppm` | Read-only text widget |
+| `Label` | `squared/gui/label.cppm` | Read-only text widget. `set_overflow`: `TextOverflow::none` (one line, cut at the edge), `wrap` (lines broken between words, as tall as they are at its width) or `ellipsis` (one line ended with "…") (1.49.0) |
 | `Image` | `squared/gui/image.cppm` | Widget rendering one shared drawable |
 | `Separator` | `squared/gui/separator.cppm` | Thin vertical or horizontal divider line |
 | `Space` | `squared/gui/space.cppm` | An empty cell: shows nothing, keeps a place in a table (a layout's `space`) |
@@ -328,6 +342,7 @@ node, where it is, and words to show).
 |---|---|
 | `small_target` | A button, check box, choice, number or text field, slider or help marker, shown, laid out narrower or shorter than the skin's `minimum_touch_size` (48) |
 | `exit_out_of_reach` | On a screen (not a pane), a compact width held upright: a button whose tap is `back`, `close` or `quit` with its middle in the top third, out of a thumb's reach. Exits go at the bottom |
+| `off_screen` | A shown widget reaching past the screen's left or right (nothing scrolls sideways), or past its top or foot when no scroll pane or list holds it. Only the outermost is reported, not each widget inside it (1.50.0) |
 | `low_contrast` | The skin's text on its ground under WCAG AA's 4.5:1 (`contrast_ratio`): text and muted text on the surface, the default label's colours, a button's and a text field's text on the control colour |
 
 ```cpp
