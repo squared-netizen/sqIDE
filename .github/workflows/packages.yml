@@ -86,6 +86,7 @@ jobs:
         run: |
           nvim --headless -u NONE -l packages/nvim-sqide/test/tabs_test.lua
           nvim --headless -u NONE -l packages/nvim-sqide/test/click_test.lua
+          nvim --headless -u NONE -l packages/nvim-sqide/test/swap_test.lua
   packages:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
