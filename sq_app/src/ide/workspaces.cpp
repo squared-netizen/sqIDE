@@ -81,6 +81,8 @@ void Workspaces::receive(sq::messaging::Telegraph& t, const sq::messaging::Recei
         templates(t);
     } else if (to == addresses::create.name()) {
         create(t, {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
+    } else if (to == addresses::add_kit.name()) {
+        add_kit(t, {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
     }
 }
 
@@ -120,7 +122,7 @@ void Workspaces::find(sq::messaging::Telegraph& t) {
     publish(t, addresses::cards, out);
 }
 
-void Workspaces::open(sq::messaging::Telegraph& t, std::string path) {
+void Workspaces::open(sq::messaging::Telegraph& t, std::string path, std::string note) {
     publish(t, addresses::home, "{\"opening\": " + json_string(path) + "}");
     std::string ran = "[";
     // A .sq is always exploded to work on: into home, beside the others.
@@ -197,7 +199,8 @@ void Workspaces::open(sq::messaging::Telegraph& t, std::string path) {
     }
     publish(t, addresses::home,
             "{\"path\": " + json_string(path) + ", \"info\": " + out + ", \"verbs\": " + verbs +
-                ", \"actions\": " + actions + key + ", \"ran\": " + ran + "}");
+                ", \"actions\": " + actions + key + ", \"ran\": " + ran +
+                (note.empty() ? std::string() : ", \"note\": " + json_string(note)) + "}");
     find(t);  // the cards: a .sq exploded is a folder now too
 }
 
@@ -338,6 +341,33 @@ void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
     publish(t, addresses::created,
             "{\"workspace\": " + json_string(workspace) + ", \"ran\": " + ran + "}");
     open(t, workspace);  // Home shows it, the cards have it
+}
+
+void Workspaces::add_kit(sq::messaging::Telegraph& t, std::string_view request) {
+    const auto parsed = sq::data::parse_json(request);
+    const std::string path = parsed ? text_of(parsed.value.find("path")) : std::string();
+    const std::string id = parsed ? text_of(parsed.value.find("id")) : std::string();
+    if (path.empty() || id.empty()) {
+        return;
+    }
+    publish(t, addresses::home, "{\"opening\": " + json_string(path) + "}");
+    // square asks sqpg for the kit's files (the PATH the terminal's commands
+    // have) and moves them in as one change.
+    const auto [status, out] =
+        run("square", "--workspace " + shell_quoted(path) + " add " + shell_quoted(id), true);
+    std::string said = out;
+    while (!said.empty() && (said.back() == '\n' || said.back() == ' ')) {
+        said.pop_back();
+    }
+    if (status == 127 || said.empty()) {
+        said = status == 0 ? "added " + id : "square is not installed: pkg install square";
+    }
+    // Its first line: "added kit.lua@0.6.0", or why not.
+    said = said.substr(0, said.find('\n'));
+    if (said.starts_with("square: ")) {
+        said = said.substr(8);
+    }
+    open(t, path, status == 0 ? said + ": rebuild to use it" : "not added: " + said);
 }
 
 // ---- the widget ---------------------------------------------------------------------------------

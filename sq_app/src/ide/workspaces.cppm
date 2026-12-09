@@ -51,13 +51,18 @@ inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> create
 /// What became of it: {"workspace": path, "ran": [...]} (then ws.home has
 /// it, opened), or {"error": "...", "ran": [...]}; {"creating": NAME} first.
 inline constexpr sq::messaging::SnapshotKey created{"ws.created"};
+/// Add a kit (or package) to a workspace: {"path": PATH, "id": ID}. square
+/// adds it (square add); then ws.home has the workspace again, its "note"
+/// what square said.
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> add_kit{"ws.add_kit"};
 }  // namespace addresses
 
 /// The model's part that knows the workspaces (sq::messaging::Composite).
 class Workspaces final {
 public:
     static constexpr std::array takes{addresses::refresh.name(), addresses::open.name(),
-                                      addresses::templates.name(), addresses::create.name()};
+                                      addresses::templates.name(), addresses::create.name(),
+                                      addresses::add_kit.name()};
 
     explicit Workspaces(sqterm::Places places);
 
@@ -66,7 +71,9 @@ public:
 
 private:
     void find(sq::messaging::Telegraph& t);
-    void open(sq::messaging::Telegraph& t, std::string path);
+    /// `note`: a line for Home (what a change said), when there is one.
+    void open(sq::messaging::Telegraph& t, std::string path, std::string note = {});
+    void add_kit(sq::messaging::Telegraph& t, std::string_view request);
     void templates(sq::messaging::Telegraph& t);
     void create(sq::messaging::Telegraph& t, std::string_view request);
     /// A program from the prefix's bin/ with `arguments` (each quoted): its
