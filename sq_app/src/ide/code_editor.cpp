@@ -108,6 +108,15 @@ public:
                                         : sq::gui::Size{};
         return {inner.width + (2.0F * pad), inner.height + (2.0F * pad)};
     }
+    /// Its lines wrapped at `wide`: how tall they are then.
+    [[nodiscard]] float height_for_width(sq::gui::Painter& painter, const sq::gui::Skin& skin,
+                                         float wide) const override {
+        const float inner = lines_->content() != nullptr
+                                ? lines_->content()->height_for_width(
+                                      painter, skin, std::max(0.0F, wide - (2.0F * pad)))
+                                : 0.0F;
+        return inner + (2.0F * pad);
+    }
     void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override {
         lines_->set_bounds(pad, pad, std::max(0.0F, width() - (2.0F * pad)),
                            std::max(0.0F, height() - (2.0F * pad)));
@@ -532,6 +541,7 @@ void CodeEditor::fill_messages() {
             const std::size_t end = std::min(rest.find('\n'), rest.size());
             auto label = std::make_unique<sq::gui::Label>(std::string(rest.substr(0, end)));
             label->set_style(std::string(style_of(message.kind)));
+            label->set_overflow(sq::gui::TextOverflow::wrap);  // a long path in sight, not cut off
             column->add(std::move(label)).fill_x().grow_x();
             column->row();
             ++count;
@@ -611,7 +621,9 @@ void CodeEditor::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
                                          static_cast<sq::gui::Table*>(message_lines_->content())
                                              ->child_count()))
                 : wanted.height;
-        const float h = std::min(wanted.height, (line * most_message_lines) + 16.0F);
+        // As tall as its lines wrapped at the editor's width, up to so many lines.
+        const float tall = messages_->height_for_width(painter, skin, width());
+        const float h = std::min(tall, (line * most_message_lines) + 16.0F);
         messages_->set_bounds(0.0F, std::max(0.0F, foot - h), width(), h);
         messages_->invalidate_layout();
         messages_->validate_layout(painter, skin);
