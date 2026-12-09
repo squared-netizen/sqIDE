@@ -29,3 +29,4 @@ export import :scroller;
 export import :new_layout;
 export import :editor;
 export import :code_editor;
+export import :settings_edit;

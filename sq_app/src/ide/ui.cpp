@@ -138,35 +138,6 @@ std::vector<Item> screen_items(sq::Stage& stage) {
 
 namespace {
 
-/// A small popup's sheet: the skin's panel behind a table.
-class Sheet final : public sq::gui::Widget {
-public:
-    explicit Sheet(std::unique_ptr<sq::gui::Table> body)
-        : body_(&static_cast<sq::gui::Table&>(add_actor(std::move(body)))) {}
-
-    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
-                                               const sq::gui::Skin& skin) const override {
-        const sq::gui::Size size = body_->preferred_size(painter, skin);
-        return {size.width + (2.0F * margin), size.height + (2.0F * margin)};
-    }
-    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override {
-        body_->set_bounds(margin, margin, std::max(0.0F, width() - (2.0F * margin)),
-                          std::max(0.0F, height() - (2.0F * margin)));
-        body_->invalidate_layout();
-        body_->validate_layout(painter, skin);
-    }
-    void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float x,
-               float y) const override {
-        if (const sq::gui::DrawablePtr& panel = skin.panel_style("default").background) {
-            panel->draw(painter, {x, y, width(), height()});
-        }
-    }
-    /// A tap between its buttons stays on it.
-    bool pointer_event(const sq::gui::PointerEvent& /*event*/) override { return true; }
-
-private:
-    sq::gui::Table* body_;
-};
 
 }  // namespace
 
