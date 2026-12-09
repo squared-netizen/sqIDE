@@ -52,6 +52,8 @@ M.options = {
   keep_beside = { "NvimTree", "neo-tree", "undotree", "aerial", "Outline" },
   -- A file opened from nvim-tree goes to a tab of its own.
   tree_tabs = true,
+  -- A swap file found as a file opens: answered here, not asked (M.swap_choice).
+  swap = true,
 }
 
 local function user_actions_path()
@@ -507,6 +509,45 @@ function M.bottom_tabs()
   return table.concat(parts)
 end
 
+-- What to do with a swap file found as a file opens (SwapExists), without
+-- asking: Android ends an app's processes, and its nvim with them, so a swap
+-- file left behind is the usual case, not a crash. Held by an nvim still
+-- running: the file opened read-only. Left with changes not written: they
+-- are recovered (the buffer modified; :w keeps them) and the old swap file
+-- deleted. Left with none: deleted.
+function M.swap_choice(swapname)
+  local info = vim.fn.swapinfo(swapname)
+  if info.error then
+    return "e" -- not a swap file nvim reads: edited anyway, as nvim would
+  end
+  local pid = tonumber(info.pid) or 0
+  local uv = vim.uv or vim.loop
+  if pid > 0 and pid ~= vim.fn.getpid() and uv.kill(pid, 0) == 0 then
+    return "o"
+  end
+  if info.dirty == 1 then
+    return "r"
+  end
+  return "d"
+end
+
+local function on_swap_exists()
+  local swapname = vim.v.swapname
+  local choice = M.swap_choice(swapname)
+  vim.v.swapchoice = choice
+  if choice == "r" then
+    -- Recovered by the time the loop runs: the old file's work is done.
+    vim.schedule(function()
+      vim.fn.delete(swapname)
+      vim.notify("sqide: changes not written when the app was ended were recovered: :w keeps them")
+    end)
+  elseif choice == "o" then
+    vim.schedule(function()
+      vim.notify("sqide: another nvim has this file open: opened read-only", vim.log.levels.WARN)
+    end)
+  end
+end
+
 function M.setup(options)
   M.options = vim.tbl_extend("force", M.options, options or {})
   if M.options.tabline == "top" then
@@ -520,6 +561,12 @@ function M.setup(options)
   end
   if M.options.mouse then
     vim.o.mouse = "a"
+  end
+  if M.options.swap then
+    vim.api.nvim_create_autocmd("SwapExists", {
+      group = vim.api.nvim_create_augroup("sqide_swap", { clear = true }),
+      callback = on_swap_exists,
+    })
   end
   if M.options.lsp ~= false then
     M.clangd()
