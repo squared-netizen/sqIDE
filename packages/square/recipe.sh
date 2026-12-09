@@ -1,8 +1,9 @@
-# square 0.5.2: the squared SDK's workspace manager, MIT. The one tool that
+# square 0.7.0: the squared SDK's workspace manager, MIT. The one tool that
 # knows what a workspace is: square info, where, owner, verify, roles, find,
-# pack, explode, resources, show, and square call (the SDK's tool protocol),
-# on the workspaces sqpg makes (pkg install squared-pg) and the cartridges it
-# installs, and your own ($XDG_DATA_HOME/squared-pg/resources).
+# pack, explode, resources, show, add (a kit, in one transaction), and square
+# call (the SDK's tool protocol), on the workspaces sqpg makes (pkg install
+# squared-pg) and the cartridges it installs, and your own
+# ($XDG_DATA_HOME/squared-pg/resources).
 #
 #   bin/square     one static program (libc++ linked in; only Android's
 #                  libc, libm and libdl at run time)
@@ -15,11 +16,11 @@
 # checked by its sha256 (an archive, not a clone: a git source takes no
 # `extra`).
 
-version=0.6.0
+version=0.7.0
 license=MIT
 file=square-$version.tar.gz
 url=https://github.com/squared-netizen/square/archive/refs/tags/v$version.tar.gz
-sha256=fdd6899d66f4d8c59755725c54a339dfa81e0adcf4c5e03ba1a009dddcfd55e6
+sha256=56810a837390d8a855f8f1ec5782c91e4b5d1326bc4f881dcbba667b1229d72f
 top=square-$version
 # "SUB URL SHA256": sqmake, for the build machine (its tools/bootstrap.sh).
 extra="
