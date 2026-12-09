@@ -83,6 +83,12 @@ void Workspaces::receive(sq::messaging::Telegraph& t, const sq::messaging::Recei
         create(t, {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
     } else if (to == addresses::add_kit.name()) {
         add_kit(t, {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
+    } else if (to == addresses::export_.name()) {
+        export_workspace(t, std::string(reinterpret_cast<const char*>(received.data.data()),
+                                        received.data.size()));
+    } else if (to == addresses::remove.name()) {
+        remove(t, std::string(reinterpret_cast<const char*>(received.data.data()),
+                              received.data.size()));
     }
 }
 
@@ -110,7 +116,7 @@ std::pair<int, std::string> Workspaces::run(std::string_view program, std::strin
     return {status, out};
 }
 
-void Workspaces::find(sq::messaging::Telegraph& t) {
+void Workspaces::find(sq::messaging::Telegraph& t, std::string_view said) {
     auto [status, out] = square("--json find " + shell_quoted(places_.home));
     if (status != 0 || out.empty()) {
         out =
@@ -119,7 +125,39 @@ void Workspaces::find(sq::messaging::Telegraph& t) {
                                                      : out) +
             "}";
     }
+    // What a change said, in the object: {"said": ..., the rest}.
+    if (const std::size_t brace = out.find('{'); !said.empty() && brace != std::string::npos) {
+        out.insert(brace + 1, "\"said\": " + json_string(said) + ", ");
+    }
     publish(t, addresses::cards, out);
+}
+
+void Workspaces::export_workspace(sq::messaging::Telegraph& t, const std::string& path) {
+    // square packs it beside itself (build/ left out): a .sq to copy or share.
+    const auto [status, out] = square("--json --workspace " + shell_quoted(path) + " pack");
+    const auto answer = sq::data::parse_json(out);
+    const std::string packed = answer ? text_of(answer.value.find("cartridge")) : std::string();
+    if (status == 0) {
+        find(t, "exported to " + (packed.empty() ? std::string("a .sq beside it") : packed));
+    } else {
+        find(t, "not exported: " + out.substr(0, out.find('\n')));
+    }
+}
+
+void Workspaces::remove(sq::messaging::Telegraph& t, const std::string& path) {
+    // Only what is in the home folder, and never the folder itself.
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const fs::path home = fs::weakly_canonical(places_.home, error);
+    const fs::path it = fs::weakly_canonical(path, error);
+    const fs::path inside = it.lexically_relative(home);
+    if (error || path.empty() || inside.empty() || inside == "." ||
+        inside.native().starts_with("..")) {
+        find(t, "not deleted: " + path + " is not in " + places_.home);
+        return;
+    }
+    fs::remove_all(it, error);
+    find(t, error ? "not deleted: " + error.message() : "deleted " + it.filename().string());
 }
 
 void Workspaces::open(sq::messaging::Telegraph& t, std::string path, std::string note,
@@ -458,6 +496,7 @@ void WorkspacesView::read_cards(std::string_view json) {
         message_ = error;
         return;
     }
+    said_ = text_of(parsed.value.find("said"));
     const sq::data::JsonValue* list = parsed.value.find("workspaces");
     if (list != nullptr && list->array_if() != nullptr) {
         for (const auto& w : *list->array_if()) {
@@ -482,6 +521,13 @@ void WorkspacesView::show_cards() {
     } else if (!message_.empty()) {
         list->add(std::make_unique<sq::gui::Label>(message_)).pad(margin);
     }
+    if (!said_.empty()) {
+        auto said = std::make_unique<sq::gui::Label>(said_);
+        said->set_muted(true);
+        said->set_overflow(sq::gui::TextOverflow::wrap);
+        list->row();
+        list->add(std::move(said)).fill_x().grow_x().pad(margin);
+    }
     for (const Card& c : cards_) {
         list->row();
         const std::string path = c.path;
@@ -494,7 +540,7 @@ void WorkspacesView::show_cards() {
         }
         // A card: its title, then what it is and where, quieter.
         auto card = std::make_unique<sq::gui::Card>(c.title.empty() ? c.id : c.title,
-                                                    [this, path] { open(path); });
+                                                    [this, c] { ask(c); });
         card->set_lines({std::move(what), c.path});
         list->add(std::move(card))
             .fill_x()
@@ -512,6 +558,118 @@ void WorkspacesView::open(const std::string& path) {
     static_cast<void>(stage_.telegraph().do_(addresses::open, std::string_view(path)));
     set_workspace_open(true);
     static_cast<void>(stage_.push<HomeScreen>());
+}
+
+std::unique_ptr<sq::gui::Button> WorkspacesView::choice(std::string label,
+                                                        std::function<void()> then) {
+    // Closing the sheet frees this button: what it does is copied out first.
+    sq::gui::Widget** sheet = &sheet_;
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    return std::make_unique<sq::gui::Button>(std::move(label),
+                                             [popups, sheet, then = std::move(then)] {
+                                                 const std::function<void()> act = then;
+                                                 if (popups != nullptr && *sheet != nullptr) {
+                                                     popups->close(**sheet);
+                                                 }
+                                                 if (act) {
+                                                     act();
+                                                 }
+                                             });
+}
+
+void WorkspacesView::show_sheet(std::unique_ptr<sq::gui::Table> body) {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    if (popups == nullptr) {
+        return;
+    }
+    if (sheet_ != nullptr) {
+        popups->close(*sheet_);
+    }
+    sheet_ = popups->open(
+        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
+        sq::gui::PopupPlace::sheet,
+        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
+        &sheet_);
+}
+
+void WorkspacesView::ask(const Card& card) {
+    auto body = std::make_unique<sq::gui::Table>();
+    const auto line = [&](std::string text, bool quiet) {
+        auto label = std::make_unique<sq::gui::Label>(std::move(text));
+        label->set_muted(quiet);
+        label->set_overflow(sq::gui::TextOverflow::wrap);
+        body->add(std::move(label)).fill_x().grow_x().align(sq::gui::Alignment::start);
+        body->row();
+    };
+    // What it is: its name, id and version, template, where.
+    const bool packed = card.form == "compressed";
+    const bool is_open = workspace_open() && workspace_path() == card.path;
+    line(card.title.empty() ? card.id : card.title, false);
+    line(card.id + "  " + card.version + (is_open ? "  ·  open" : ""), true);
+    if (!card.template_id.empty()) {
+        line("made from " + card.template_id, true);
+    }
+    line(card.path + (packed ? "  (a .sq: opened, it is unpacked beside it)" : ""), true);
+    // What to do with it: in a thumb's reach, at the sheet's foot.
+    sq::Stage* stage = &stage_;
+    WorkspacesView* self = this;
+    const std::string path = card.path;
+    auto buttons = std::make_unique<sq::gui::Table>();
+    const auto button = [&](std::unique_ptr<sq::gui::Button> b) {
+        buttons->add(std::move(b)).fill_x().grow_x().pad(4.0F);
+    };
+    button(choice("Open", [self, path] { self->open(path); }));
+    if (!packed) {
+        button(choice("Terminal here", [stage, path] {
+            const std::string cd = "cd " + shell_quoted(path) + "\r";
+            static_cast<void>(
+                stage->telegraph().do_(sqterm::addresses::input, std::string_view(cd)));
+            go_terminal(*stage);
+        }));
+    }
+    buttons->row();
+    if (!packed) {
+        button(choice("Export (.sq)", [stage, path] {
+            static_cast<void>(stage->telegraph().do_(addresses::export_, std::string_view(path)));
+        }));
+    }
+    if (is_open) {
+        button(choice("Close", [stage] { close_workspace(*stage); }));
+    }
+    button(choice("Delete", [self, card] { self->ask_remove(card); }));
+    buttons->row();
+    button(choice("Cancel", {}));
+    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = margin});
+    show_sheet(std::move(body));
+}
+
+void WorkspacesView::ask_remove(const Card& card) {
+    auto body = std::make_unique<sq::gui::Table>();
+    auto said = std::make_unique<sq::gui::Label>(
+        "Delete " + (card.title.empty() ? card.id : card.title) + "? " + card.path +
+        (card.form == "compressed" ? " goes." : " and everything in it go. It cannot be undone."));
+    said->set_overflow(sq::gui::TextOverflow::wrap);
+    body->add(std::move(said)).fill_x().grow_x();
+    body->row();
+    sq::Stage* stage = &stage_;
+    const std::string path = card.path;
+    const bool is_open = workspace_open() && workspace_path() == card.path;
+    auto buttons = std::make_unique<sq::gui::Table>();
+    buttons->add(choice("Cancel", {})).fill_x().grow_x().pad(4.0F);
+    buttons
+        ->add(choice("Delete",
+                     [stage, path, is_open] {
+                         if (is_open) {
+                             close_workspace(*stage);  // not open while it goes
+                         }
+                         static_cast<void>(
+                             stage->telegraph().do_(addresses::remove, std::string_view(path)));
+                     }))
+        .fill_x()
+        .grow_x()
+        .pad(4.0F);
+    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = margin});
+    show_sheet(std::move(body));
 }
 
 void WorkspacesView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
