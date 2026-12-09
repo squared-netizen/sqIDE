@@ -2575,6 +2575,15 @@ void EditorView::show_screens() {
         });
         card->set_lines({"C++ screen  ·  tap: the selected button opens it"});
         add(std::move(card));
+        if (name == "settings") {
+            // squared's Settings: its entries are the app's settings.json.
+            auto entries = std::make_unique<sq::gui::Card>("Settings entries", [this] {
+                close_drawer();
+                static_cast<void>(stage_.push<SettingsEditScreen>());
+            });
+            entries->set_lines({"tap: add and edit the app's settings, with a preview"});
+            add(std::move(entries));
+        }
     }
     // squared's built-in screens, added by name (`sqgui add`): its line in
     // squared_main, its import, names.json and build.lua. Once added, it is
