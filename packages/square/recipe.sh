@@ -1,7 +1,7 @@
-# square 0.7.0: the squared SDK's workspace manager, MIT. The one tool that
+# square 0.8.0: the squared SDK's workspace manager, MIT. The one tool that
 # knows what a workspace is: square info, where, owner, verify, roles, find,
-# pack, explode, resources, show, add (a kit, in one transaction), and square
-# call (the SDK's tool protocol), on the workspaces sqpg makes (pkg install
+# pack, explode, resources, show, add (a kit, and the template's files it
+# changes, in one transaction), and square call (the SDK's tool protocol), on the workspaces sqpg makes (pkg install
 # squared-pg) and the cartridges it installs, and your own
 # ($XDG_DATA_HOME/squared-pg/resources).
 #
@@ -16,11 +16,11 @@
 # checked by its sha256 (an archive, not a clone: a git source takes no
 # `extra`).
 
-version=0.7.0
+version=0.8.0
 license=MIT
 file=square-$version.tar.gz
 url=https://github.com/squared-netizen/square/archive/refs/tags/v$version.tar.gz
-sha256=56810a837390d8a855f8f1ec5782c91e4b5d1326bc4f881dcbba667b1229d72f
+sha256=c1f5e205f0fda9611065d55dd6344faa8e147183a152aa076bdc3d13c53d2bcb
 top=square-$version
 # "SUB URL SHA256": sqmake, for the build machine (its tools/bootstrap.sh).
 extra="
