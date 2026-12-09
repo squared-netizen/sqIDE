@@ -9,7 +9,7 @@
 // buttons in a Scroller, the tools' in a Flow, the preview and the pads in
 // a canvas of their own.
 //
-//   The files: sq_app/names.json and sq_app/layouts/*.json, read as the
+//   The files: sq/names.json and sq/layouts/*.json, read as the
 //   build reads them (squared's layout_file, as sqgui.reading does), so a
 //   problem here is the build's, in its words. Read on the UI thread: they
 //   are small, and nothing is written yet (the Editor part comes with edits).
@@ -100,7 +100,10 @@ void show_in_editor(sq::Stage& stage, std::string workspace, std::string address
 /// Code session's neovim (`code:PATH`) saying `show ADDRESS` (:SqShow).
 void app_message(sq::Stage& stage, std::string_view session, std::string_view text);
 
-/// Whether a workspace has layouts for the editor (sq_app/layouts/).
+/// Where a workspace keeps its layouts/ and names.json: sq/ (sq_app/ in the
+/// older shape).
+[[nodiscard]] std::filesystem::path layouts_home(const std::string& workspace);
+/// Whether a workspace has layouts for the editor (sq/layouts/).
 [[nodiscard]] bool has_layouts(const std::string& workspace);
 
 /// A widget's place in its layout file, as the build names it:
@@ -115,7 +118,7 @@ void app_message(sq::Stage& stage, std::string_view session, std::string_view te
 /// The workspace's layouts, read as the build reads them. UI thread.
 class LayoutBook final {
 public:
-    /// Read sq_app/names.json and every sq_app/layouts/*.json under `workspace`.
+    /// Read sq/names.json and every sq/layouts/*.json under `workspace`.
     void read(const std::string& workspace);
 
     [[nodiscard]] std::size_t size() const noexcept { return files_.size(); }

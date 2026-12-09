@@ -343,9 +343,19 @@ void surface(void* stage, sq::graphics::Context& graphics) noexcept {
     static_cast<void>(app_icons(*static_cast<sq::Stage*>(stage)).restore(graphics));
 }
 
+fs::path layouts_home(const std::string& workspace) {
+    // sq/layouts and sq/names.json; a workspace of the older shape keeps
+    // them in its app (sq_app/layouts, sq_app/names.json).
+    std::error_code error;
+    const fs::path sq = fs::path(workspace) / "sq";
+    return fs::is_directory(sq / "layouts", error) || fs::is_regular_file(sq / "names.json", error)
+               ? sq
+               : fs::path(workspace) / "sq_app";
+}
+
 bool has_layouts(const std::string& workspace) {
     std::error_code error;
-    return !workspace.empty() && fs::is_directory(fs::path(workspace) / "sq_app/layouts", error);
+    return !workspace.empty() && fs::is_directory(layouts_home(workspace) / "layouts", error);
 }
 
 // ---- the model's part: sqgui's edits ------------------------------------------------------------
@@ -614,7 +624,7 @@ void LayoutBook::read(const std::string& workspace) {
     targets_.clear();
     read_problems_.clear();
     problems_.clear();
-    const fs::path app = fs::path(workspace) / "sq_app";
+    const fs::path app = layouts_home(workspace);
 
     // names.json: none is no problem (a layout that binds nothing needs none).
     if (const std::optional<std::string> text = read_file(app / "names.json")) {
@@ -1072,7 +1082,7 @@ void EditorView::show_problems() {
     auto lines = std::make_unique<sq::gui::Table>();
     const auto& problems = book_.problems();
     if (!layout_ && book_.size() == 0 && problems.empty()) {
-        lines->add(std::make_unique<sq::gui::Label>("No layouts in sq_app/layouts/"))
+        lines->add(std::make_unique<sq::gui::Label>("No layouts in sq/layouts/"))
             .fill_x()
             .grow_x();
         lines->row();

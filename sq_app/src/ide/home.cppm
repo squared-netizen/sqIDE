@@ -9,7 +9,7 @@
 //   The buttons: sqmake's verbs for this build file (Build always; Run,
 //   Test, Install as it says) and its actions, from ws.home, after Code
 //   (the workspace's own nvim, in a session of its own) and GUI editor
-//   (when the workspace has layouts, sq_app/layouts/). A tap runs
+//   (when the workspace has layouts, sq/layouts/). A tap runs
 //   `sqmake VERB` in the workspace through the Runner, which does not hold
 //   the model up; its output fills the area below as it comes, and stays
 //   at its end unless it is dragged back (back at its end, it follows
