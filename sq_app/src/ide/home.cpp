@@ -270,10 +270,22 @@ void HomeView::read_home_json(std::string_view json) {
     }
     path_ = text_of(home.find("path"));
     message_ = text_of(home.find("note"));  // what a change said (Add kit)
+    // Add kit found files it changes edited here: what to do with them, first.
+    asked_kit_.clear();
+    if (const sq::data::JsonValue* ask = home.find("ask"); ask != nullptr) {
+        asked_kit_ = text_of(ask->find("kit"));
+    }
+    if (!asked_kit_.empty()) {
+        buttons_.push_back({.label = "Keep mine", .argv = {}, .does = Action::Does::kit_mine});
+        buttons_.push_back(
+            {.label = "Take the kit's", .argv = {}, .does = Action::Does::kit_theirs});
+        buttons_.push_back(
+            {.label = "The kit's beside (.new)", .argv = {}, .does = Action::Does::kit_beside});
+        buttons_.push_back({.label = "Don't add", .argv = {}, .does = Action::Does::kit_cancel});
+    }
     set_workspace_path(path_);  // the terminal goes there (go_terminal)
     // A terminal opened now starts here, in the workspace (term.start_in).
-    static_cast<void>(
-        stage_.telegraph().do_(sqterm::addresses::start_in, std::string_view(path_)));
+    static_cast<void>(stage_.telegraph().do_(sqterm::addresses::start_in, std::string_view(path_)));
     if (const sq::data::JsonValue* info = home.find("info")) {
         title_ = text_of(info->find("title"));
         const std::string id = text_of(info->find("id"));
@@ -308,10 +320,10 @@ void HomeView::read_home_json(std::string_view json) {
         actions != nullptr && actions->array_if() != nullptr) {
         for (const auto& a : *actions->array_if()) {
             const std::string name = text_of(&a);
-            buttons_.push_back({.label = name,
-                                .argv = {"sqmake", name},
-                                .does = name == "console" ? Action::Does::console
-                                                          : Action::Does::run});
+            buttons_.push_back(
+                {.label = name,
+                 .argv = {"sqmake", name},
+                 .does = name == "console" ? Action::Does::console : Action::Does::run});
         }
     }
     if (const sq::data::JsonValue* key = home.find("key"); key != nullptr) {
@@ -357,8 +369,7 @@ void HomeView::show_state() {
         command_label_->set_text(ran);
     } else {
         const bool plain = running || run_state_ == "done" || run_state_ == "stopped";
-        std::string said =
-            plain ? run_state_ : "failed (" + std::to_string(run_status_) + ")";
+        std::string said = plain ? run_state_ : "failed (" + std::to_string(run_status_) + ")";
         if (const std::size_t n = output_.problem_count(); n > 0 && !running) {
             said += "  ·  " + std::to_string(n) + (n == 1 ? " problem" : " problems") +
                     ": tap one to open it";
@@ -550,6 +561,11 @@ void HomeView::run(std::size_t action) {
         ask_console(false);
         return;
     }
+    if (b.does == Action::Does::kit_mine || b.does == Action::Does::kit_theirs ||
+        b.does == Action::Does::kit_beside || b.does == Action::Does::kit_cancel) {
+        answer_kit(b.does);
+        return;
+    }
     if (path_.empty() || run_state_ == "running") {
         return;
     }
@@ -582,13 +598,38 @@ void HomeView::start(const std::vector<std::string>& argv, const std::string& ti
     static_cast<void>(stage_.telegraph().do_(addresses::run, std::string_view(request)));
 }
 
+void HomeView::answer_kit(Action::Does does) {
+    const std::string kit = std::exchange(asked_kit_, {});
+    std::erase_if(buttons_, [](const Action& a) {
+        return a.does == Action::Does::kit_mine || a.does == Action::Does::kit_theirs ||
+               a.does == Action::Does::kit_beside || a.does == Action::Does::kit_cancel;
+    });
+    if (does == Action::Does::kit_cancel || kit.empty() || path_.empty()) {
+        message_ = kit.empty() ? std::string() : "not added: " + kit;
+        show_actions();
+        // Opened again: ws.home without the ask, so it is not asked again.
+        if (!path_.empty()) {
+            static_cast<void>(stage_.telegraph().do_(addresses::open, std::string_view(path_)));
+        }
+        return;
+    }
+    const char* on = does == Action::Does::kit_mine     ? "mine"
+                     : does == Action::Does::kit_theirs ? "theirs"
+                                                        : "beside";
+    const std::string request = "{\"path\": " + json_string(path_) +
+                                ", \"id\": " + json_string(kit) +
+                                ", \"on_conflict\": " + json_string(on) + "}";
+    static_cast<void>(stage_.telegraph().do_(addresses::add_kit, std::string_view(request)));
+}
+
 void HomeView::ask_console(bool shown) {
     std::erase_if(buttons_, [](const Action& b) {
         return b.does == Action::Does::console_rebuild || b.does == Action::Does::console_cancel;
     });
     if (shown) {
-        message_ = "The installed build has no Console. Rebuild it as a console build "
-                   "(sqmake --debug run), install it and open the Console?";
+        message_ =
+            "The installed build has no Console. Rebuild it as a console build "
+            "(sqmake --debug run), install it and open the Console?";
         buttons_.push_back({.label = "Rebuild as console build",
                             .argv = {},
                             .does = Action::Does::console_rebuild});

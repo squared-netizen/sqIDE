@@ -122,7 +122,8 @@ void Workspaces::find(sq::messaging::Telegraph& t) {
     publish(t, addresses::cards, out);
 }
 
-void Workspaces::open(sq::messaging::Telegraph& t, std::string path, std::string note) {
+void Workspaces::open(sq::messaging::Telegraph& t, std::string path, std::string note,
+                      std::string ask) {
     publish(t, addresses::home, "{\"opening\": " + json_string(path) + "}");
     std::string ran = "[";
     // A .sq is always exploded to work on: into home, beside the others.
@@ -200,7 +201,8 @@ void Workspaces::open(sq::messaging::Telegraph& t, std::string path, std::string
     publish(t, addresses::home,
             "{\"path\": " + json_string(path) + ", \"info\": " + out + ", \"verbs\": " + verbs +
                 ", \"actions\": " + actions + key + ", \"ran\": " + ran +
-                (note.empty() ? std::string() : ", \"note\": " + json_string(note)) + "}");
+                (note.empty() ? std::string() : ", \"note\": " + json_string(note)) +
+                (ask.empty() ? std::string() : ", \"ask\": " + ask) + "}");
     find(t);  // the cards: a .sq exploded is a folder now too
 }
 
@@ -347,27 +349,55 @@ void Workspaces::add_kit(sq::messaging::Telegraph& t, std::string_view request) 
     const auto parsed = sq::data::parse_json(request);
     const std::string path = parsed ? text_of(parsed.value.find("path")) : std::string();
     const std::string id = parsed ? text_of(parsed.value.find("id")) : std::string();
-    if (path.empty() || id.empty()) {
+    const std::string on = parsed ? text_of(parsed.value.find("on_conflict")) : std::string();
+    if (path.empty() || id.empty() ||
+        (!on.empty() && on != "mine" && on != "theirs" && on != "beside")) {
         return;
     }
     publish(t, addresses::home, "{\"opening\": " + json_string(path) + "}");
-    // square asks sqpg for the kit's files (the PATH the terminal's commands
-    // have) and moves them in as one change.
-    const auto [status, out] =
-        run("square", "--workspace " + shell_quoted(path) + " add " + shell_quoted(id), true);
-    std::string said = out;
-    while (!said.empty() && (said.back() == '\n' || said.back() == ' ')) {
-        said.pop_back();
+    // square asks sqpg for the kit's files, and the template's it changes
+    // (the PATH the terminal's commands have), and moves them in as one
+    // change. --json: a refusal's detail (its plan) follows its line.
+    const auto [status, out] = run("square",
+                                   "--json --workspace " + shell_quoted(path) + " add " +
+                                       shell_quoted(id) + (on.empty() ? std::string() : " --" + on),
+                                   true);
+    if (status != 0) {
+        // Edited here, and changed by the kit: Home asks what to do with them.
+        const std::size_t brace = out.find('{');
+        const auto detail = brace != std::string::npos
+                                ? sq::data::parse_json(std::string_view(out).substr(brace))
+                                : sq::data::JsonParseResult{};
+        const sq::data::JsonValue* conflicts = detail ? detail.value.find("conflicts") : nullptr;
+        if (conflicts != nullptr && conflicts->array_if() != nullptr &&
+            !conflicts->array_if()->empty()) {
+            std::string list = "[";
+            std::string names;
+            for (const auto& c : *conflicts->array_if()) {
+                list += (list.size() > 1 ? ", " : "") + json_string(text_of(&c));
+                names += (names.empty() ? "" : ", ") + text_of(&c);
+            }
+            open(t, path, id + " changes files edited here: " + names,
+                 "{\"kit\": " + json_string(id) + ", \"conflicts\": " + list + "]}");
+            return;
+        }
     }
-    if (status == 127 || said.empty()) {
-        said = status == 0 ? "added " + id : "square is not installed: pkg install square";
+    if (status == 0) {
+        // Its answer: what was added, at its version (kit.lua@0.6.0).
+        const auto answer = sq::data::parse_json(out);
+        std::string added = answer ? text_of(answer.value.find("id")) : std::string();
+        open(t, path, "added " + (added.empty() ? id : added) + ": rebuild to use it");
+        return;
     }
-    // Its first line: "added kit.lua@0.6.0", or why not.
-    said = said.substr(0, said.find('\n'));
+    // Why not: its first line, "square: ..."; nothing when square is not there.
+    std::string said = out.substr(0, out.find('\n'));
     if (said.starts_with("square: ")) {
         said = said.substr(8);
     }
-    open(t, path, status == 0 ? said + ": rebuild to use it" : "not added: " + said);
+    if (status == 127 || said.empty()) {
+        said = "square is not installed: pkg install square";
+    }
+    open(t, path, "not added: " + said);
 }
 
 // ---- the widget ---------------------------------------------------------------------------------
