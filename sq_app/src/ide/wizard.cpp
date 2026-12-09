@@ -63,9 +63,9 @@ sq::gui::Size NewView::preferred_size(sq::gui::Painter& /*painter*/,
 
 void NewView::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
-    if (create_soon_) {
-        create_soon_ = false;  // not from inside the field's own event
-        create();
+    if (next_soon_) {
+        next_soon_ = false;  // not from inside the field's own event
+        next();
     }
     if (focus_soon_) {
         const std::size_t next = *focus_soon_;
@@ -136,6 +136,24 @@ void NewView::read_templates(std::string_view json) {
             templates_.push_back(std::move(t));
         }
     }
+    // The kits and packages, each list as sqpg list gives it.
+    extras_.clear();
+    for (const auto& [list, kit] : {std::pair{"kits", true}, std::pair{"packages", false}}) {
+        const sq::data::JsonValue* items = parsed.value.find(list);
+        if (items == nullptr || items->array_if() == nullptr) {
+            continue;
+        }
+        for (const auto& item : *items->array_if()) {
+            if (std::string id = text_of(item.find("id")); !id.empty()) {
+                extras_.push_back({.id = std::move(id),
+                                   .title = text_of(item.find("title")),
+                                   .version = text_of(item.find("version")),
+                                   .description = text_of(item.find("description")),
+                                   .kit = kit,
+                                   .chosen = false});
+            }
+        }
+    }
     message_ = templates_.empty() ? "sqpg knows no templates" : std::string();
     message_is_error_ = templates_.empty();
     if (step_ == Step::pick) {
@@ -161,7 +179,7 @@ void NewView::read_created(std::string_view json) {
         }
     }
     if (const std::string error = text_of(parsed.value.find("error")); !error.empty()) {
-        to(Step::form);
+        to(Step::extras);  // the choices kept: one changed, Create again
         message_ = error;
         message_is_error_ = true;
         show();
@@ -197,13 +215,16 @@ void NewView::choose(std::size_t i) {
     for (const Field& f : templates_[i].parameters) {
         fields_.push_back(f);
     }
+    for (Extra& e : extras_) {
+        e.chosen = false;
+    }
     message_.clear();
     message_is_error_ = false;
     step_ = Step::pick;  // nothing typed yet to keep
     to(Step::form);
 }
 
-void NewView::create() {
+void NewView::next() {
     if (!chosen_ || fields_.empty()) {
         return;
     }
@@ -216,6 +237,19 @@ void NewView::create() {
             return;
         }
     }
+    message_.clear();
+    message_is_error_ = false;
+    if (extras_.empty()) {
+        create();  // nothing else to offer
+        return;
+    }
+    to(Step::extras);
+}
+
+void NewView::create() {
+    if (!chosen_ || fields_.empty()) {
+        return;
+    }
     std::string request = "{\"template\": " + json_string(templates_[*chosen_].id) +
                           ", \"name\": " + json_string(fields_.front().value) + ", \"params\": {";
     bool first = true;
@@ -227,7 +261,19 @@ void NewView::create() {
                    json_string(fields_[i].value);
         first = false;
     }
-    request += "}}";
+    request += "}";
+    for (const auto& [list, kit] : {std::pair{"kits", true}, std::pair{"packages", false}}) {
+        request += std::string(", \"") + list + "\": [";
+        bool none = true;
+        for (const Extra& e : extras_) {
+            if (e.kit == kit && e.chosen) {
+                request += (none ? "" : ", ") + json_string(e.id);
+                none = false;
+            }
+        }
+        request += "]";
+    }
+    request += "}";
     to(Step::creating);
     message_ = "Making " + fields_.front().value + " ...";
     message_is_error_ = false;
@@ -254,7 +300,7 @@ void NewView::committed(void* context, sq::gui::TextField& field) noexcept {
         return;
     }
     if (std::next(at) == self->boxes_.end()) {
-        self->create_soon_ = true;
+        self->next_soon_ = true;
     } else {
         self->focus_soon_ = static_cast<std::size_t>(std::distance(self->boxes_.begin(), at)) + 1;
     }
@@ -294,7 +340,7 @@ void NewView::rebuild() {
             card->set_lines(std::move(lines));
             line(std::move(card), sq::gui::Insets{.left = margin, .top = card_gap, .right = margin});
         }
-    } else {
+    } else if (step_ == Step::form) {
         const Template& t = templates_[*chosen_];
         title_->set_text("New " + (t.title.empty() ? t.id : t.title));
         // Each field: its label, what it wants (quiet), its box.
@@ -302,19 +348,54 @@ void NewView::rebuild() {
             line(std::make_unique<sq::gui::Label>(f.label + (f.required ? "" : "  (optional)")),
                  sq::gui::Insets{.left = margin, .top = margin, .right = margin});
             if (!f.hint.empty()) {
-                line(quiet(f.hint), sides);
+                auto hint = quiet(f.hint);
+                hint->set_overflow(sq::gui::TextOverflow::wrap);
+                line(std::move(hint), sides);
             }
             auto box = std::make_unique<sq::gui::TextField>(f.value);
             box->set_on_commit(&NewView::committed, this);
             boxes_.push_back(box.get());
-            if (step_ == Step::creating) {
-                box->set_enabled(false);
-            }
             line(std::move(box), sides);
         }
+        line(std::make_unique<sq::gui::Button>(extras_.empty() ? "Create" : "Next",
+                                               [this] { next(); }),
+             sq::gui::Insets{.left = margin, .top = margin, .right = margin});
+        say();
+    } else {
+        // The kits and packages: each a check box, what it is under it.
+        title_->set_text("Kits for " + fields_.front().value);
+        const bool waiting = step_ == Step::creating;
+        for (const bool kit : {true, false}) {
+            if (std::ranges::none_of(extras_, [kit](const Extra& e) { return e.kit == kit; })) {
+                continue;
+            }
+            line(std::make_unique<sq::gui::Label>(kit ? "Kits  (optional)" : "Packages  (optional)"),
+                 sq::gui::Insets{.left = margin, .top = margin, .right = margin});
+            for (std::size_t i = 0; i < extras_.size(); ++i) {
+                const Extra& e = extras_[i];
+                if (e.kit != kit) {
+                    continue;
+                }
+                auto box = std::make_unique<sq::gui::CheckBox>(e.title.empty() ? e.id : e.title,
+                                                               e.chosen);
+                box->set_on_change([this, i](bool on) { extras_[i].chosen = on; });
+                box->set_enabled(!waiting);
+                line(std::move(box), sq::gui::Insets{.left = margin, .top = 8.0F, .right = margin});
+                auto what = quiet(e.id + "  " + e.version +
+                                  (e.description.empty() ? "" : "  " + e.description));
+                what->set_overflow(sq::gui::TextOverflow::wrap);
+                line(std::move(what), sides);
+            }
+        }
+        // Back to the fields, or make it: side by side, at the foot.
+        auto buttons = std::make_unique<sq::gui::Table>();
+        auto back = std::make_unique<sq::gui::Button>("Back", [this] { to(Step::form); });
+        back->set_enabled(!waiting);
+        buttons->add(std::move(back)).fill_x().grow_x().pad(4.0F);
         auto make = std::make_unique<sq::gui::Button>("Create", [this] { create(); });
-        make->set_enabled(step_ == Step::form);
-        line(std::move(make), sq::gui::Insets{.left = margin, .top = margin, .right = margin});
+        make->set_enabled(!waiting);
+        buttons->add(std::move(make)).fill_x().grow_x().pad(4.0F);
+        line(std::move(buttons), sq::gui::Insets{.left = margin, .top = margin, .right = margin});
         say();
     }
     list->row();
