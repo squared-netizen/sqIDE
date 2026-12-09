@@ -430,10 +430,10 @@ void CodeEditor::place_completions(sq::gui::Painter& painter, const sq::gui::Ski
     const float w = std::clamp(wanted.width, std::min(160.0F, width()), width());
     const float h = std::min(wanted.height, item_h * 5.5F);
     const float x = std::clamp(static_cast<float>(popup.column) * cell_w_, 0.0F, width() - w);
-    const float word_top = grid_top_ + (static_cast<float>(popup.row) * cell_h_);
+    const float word_top = static_cast<float>(popup.row) * cell_h_;
     const float below = word_top + cell_h_;
     // Under the word when it fits above the grid's foot, else over it.
-    const float y = below + h <= grid_top_ + grid_height_ ? below : std::max(0.0F, word_top - h);
+    const float y = below + h <= grid_height_ ? below : std::max(0.0F, word_top - h);
     completions_->set_bounds(x, y, w, h);
     completions_->invalidate_layout();
     completions_->validate_layout(painter, skin);
@@ -477,7 +477,7 @@ void CodeEditor::paint_cmdline(sq::gui::Painter& painter, const sq::gui::Skin& s
         return;
     }
     const float h = cell_h_ * cmdline_cells_tall;
-    const float top = stage_y + grid_top_ + grid_height_ - h;
+    const float top = stage_y + grid_height_ - h;
     paint_background(painter, skin, {stage_x, top, width(), h});
     // As much as fits, the cursor in sight: the start scrolled past when not.
     const float pad = cell_w_;
@@ -579,27 +579,29 @@ void CodeEditor::press(std::string_view text) {
 }
 
 void CodeEditor::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
-    // The tab strip along the top, with tabs; the key row along the foot
-    // while the keyboard is up; the grid between them.
-    grid_top_ = 0.0F;
-    if (tab_strip_->visible()) {
-        grid_top_ = tab_strip_->preferred_size(painter, skin).height;
-        tab_strip_->set_bounds(0.0F, 0.0F, width(), grid_top_);
-        tab_strip_->invalidate_layout();
-        tab_strip_->validate_layout(painter, skin);
-    }
-    grid_height_ = std::max(0.0F, height() - grid_top_);
+    // From the foot up, where the thumbs are: the key row while the
+    // keyboard is up (over the keyboard), the tab strip with tabs, then the
+    // grid above them.
+    float foot_top = height();
     if (key_row_->visible()) {
         const float h = key_row_->preferred_size(painter, skin).height;
-        grid_height_ = std::max(0.0F, height() - grid_top_ - h);
-        key_row_->set_bounds(0.0F, grid_top_ + grid_height_, width(), h);
+        foot_top = std::max(0.0F, foot_top - h);
+        key_row_->set_bounds(0.0F, foot_top, width(), h);
         key_row_->invalidate_layout();
         key_row_->validate_layout(painter, skin);
     }
+    if (tab_strip_->visible()) {
+        const float h = tab_strip_->preferred_size(painter, skin).height;
+        foot_top = std::max(0.0F, foot_top - h);
+        tab_strip_->set_bounds(0.0F, foot_top, width(), h);
+        tab_strip_->invalidate_layout();
+        tab_strip_->validate_layout(painter, skin);
+    }
+    grid_height_ = foot_top;
     // The messages over the grid's foot (over the command line bar while it
     // is up); the mode tag at the grid's bottom right.
     const float foot =
-        grid_top_ + grid_height_ - (cmdline_cells_.empty() ? 0.0F : cell_h_ * cmdline_cells_tall);
+        grid_height_ - (cmdline_cells_.empty() ? 0.0F : cell_h_ * cmdline_cells_tall);
     if (messages_->visible()) {
         const sq::gui::Size wanted = messages_->preferred_size(painter, skin);
         const float line =
@@ -610,7 +612,7 @@ void CodeEditor::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
                                              ->child_count()))
                 : wanted.height;
         const float h = std::min(wanted.height, (line * most_message_lines) + 16.0F);
-        messages_->set_bounds(0.0F, std::max(grid_top_, foot - h), width(), h);
+        messages_->set_bounds(0.0F, std::max(0.0F, foot - h), width(), h);
         messages_->invalidate_layout();
         messages_->validate_layout(painter, skin);
         message_lines_->set_scroll(1.0e9F);  // the newest in sight (kept inside)
@@ -762,7 +764,8 @@ void CodeEditor::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     painter.fill_rectangle({stage_x, stage_y, width(), height()}, background);
     // The tab strip and the key row on the skin's own ground, not nvim's.
     if (tab_strip_->visible()) {
-        paint_background(painter, skin, {stage_x, stage_y, width(), tab_strip_->height()});
+        paint_background(painter, skin,
+                         {stage_x, stage_y + tab_strip_->y(), width(), tab_strip_->height()});
     }
     if (key_row_->visible()) {
         paint_background(painter, skin,
@@ -798,7 +801,7 @@ void CodeEditor::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
             break;
     }
     const sqterm::CellPlace place{.x = snap(stage_x, scale_),
-                                  .y = snap(stage_y + grid_top_, scale_),
+                                  .y = snap(stage_y, scale_),
                                   .cell_width = cell_w_,
                                   .cell_height = cell_h_,
                                   .scale = scale_,
@@ -821,7 +824,7 @@ std::pair<std::uint16_t, std::uint16_t> CodeEditor::cell_at(float x, float y) co
         return {0, 0};
     }
     const auto column = static_cast<int>(std::max(0.0F, x) / cell_w_);
-    const auto row = static_cast<int>(std::max(0.0F, y - grid_top_) / cell_h_);
+    const auto row = static_cast<int>(std::max(0.0F, y) / cell_h_);
     return {static_cast<std::uint16_t>(std::min<int>(row, rows_ - 1)),
             static_cast<std::uint16_t>(std::min<int>(column, columns_ - 1))};
 }

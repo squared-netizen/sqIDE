@@ -14,7 +14,7 @@
 //   keyboard. While the soft keyboard is up, the key row above it: Esc,
 //   Tab, Ctrl (held for the next key), the arrows and `:`, the keys a
 //   phone's keyboard has not. With more than one tab page, the tab strip
-//   along the top (nvim's tabs, ext_tabline): a tap shows one, x closes the
+//   along the foot, over the key row (nvim's tabs, ext_tabline): a tap shows one, x closes the
 //   one shown. Completion (ext_popupmenu) is a list under the word, each
 //   item a button: a tap puts it in. The command line (ext_cmdline), what
 //   is typed after `:`, `/` or `?`, is a bar of its own over the grid's
@@ -110,8 +110,7 @@ private:
     float scale_ = 0.0F;   ///< pixels to a logical unit, as the glyphs were made
     float cell_w_ = 0.0F;  ///< a cell, in logical units
     float cell_h_ = 0.0F;
-    float grid_top_ = 0.0F;     ///< where nvim's grid starts: below the tab strip
-    float grid_height_ = 0.0F;  ///< the height nvim's grid has: above the key row
+    float grid_height_ = 0.0F;  ///< the height nvim's grid has: above the tab strip and key row
     Scroller* tab_strip_ = nullptr;
     std::uint32_t tabs_seen_ = 0;  ///< the grid's tabs_version, as the strip shows it
     bool tabs_dirty_ = true;       ///< to be filled again (fill_tabs), in act
