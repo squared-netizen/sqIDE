@@ -64,18 +64,27 @@ sq::gui::Size Scroller::preferred_size(sq::gui::Painter& painter, const sq::gui:
 }
 
 sq::gui::Size Scroller::minimum_size(sq::gui::Painter& painter, const sq::gui::Skin& skin) const {
-    return preferred_size(painter, skin);
+    if (content_ == nullptr) {
+        return {};
+    }
+    // Across: as narrow (or short) as the content can be, not its preferred:
+    // what wraps, wraps. Along: nothing, it scrolls.
+    const sq::gui::Size least = content_->minimum_size(painter, skin);
+    return axis_ == Axis::x ? sq::gui::Size{0.0F, least.height} : sq::gui::Size{least.width, 0.0F};
 }
 
 void Scroller::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     if (content_ == nullptr) {
         return;
     }
-    const sq::gui::Size size = content_->preferred_size(painter, skin);
     if (axis_ == Axis::x) {
+        const sq::gui::Size size = content_->preferred_size(painter, skin);
         content_->set_bounds(-scroll_, 0.0F, std::max(width(), size.width), height());
     } else {
-        content_->set_bounds(0.0F, -scroll_, width(), std::max(height(), size.height));
+        // Its width, and as tall as the content is at it (cards wrap).
+        const float wide = std::max(width(), content_->minimum_size(painter, skin).width);
+        content_->set_bounds(0.0F, -scroll_, wide,
+                             std::max(height(), content_->height_for_width(painter, skin, wide)));
     }
     content_->invalidate_layout();
     content_->validate_layout(painter, skin);

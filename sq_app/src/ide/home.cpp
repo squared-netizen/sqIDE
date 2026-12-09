@@ -211,11 +211,6 @@ void HomeView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     body_->set_bounds(0.0F, 0.0F, width(), height() - below);
     body_->invalidate_layout();
     body_->validate_layout(painter, skin);
-    // The buttons' lines are known once their width is: again, if they wrapped.
-    if (actions_->height() != actions_->preferred_size(painter, skin).height) {
-        body_->invalidate_layout();
-        body_->validate_layout(painter, skin);
-    }
     drawers_.place(width(), height(), painter, skin);
     sq::gui::Widget::layout(painter, skin);
 }
