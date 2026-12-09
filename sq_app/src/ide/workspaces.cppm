@@ -13,7 +13,9 @@
 //                   parameters), and `sqpg new` (ws.create), which opens the
 //                   workspace it made.
 //   WorkspacesView  the widget: the cards as buttons in a list that scrolls;
-//                   a tap opens one and shows Home.
+//                   a tap shows what one is and what can be done with it:
+//                   Open (and Home), Terminal here, Export (.sq: ws.export),
+//                   Close (the open one), Delete (asked twice: ws.remove).
 //                   The left drawer moves between screens, the right one has
 //                   this screen's: New, Refresh.
 //   WorkspacesScreen  the screen: the root of sqIDE's stack.
@@ -35,8 +37,13 @@ namespace addresses {
 inline constexpr sq::messaging::Key<void, sq::messaging::do_> refresh{"ws.refresh"};
 /// Open the workspace at this path (a folder, or a .sq to explode first).
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> open{"ws.open"};
-/// square's answer to `find` (its JSON, as written), or {"error": "..."}.
+/// square's answer to `find` (its JSON, as written), with "said": what a
+/// change to them said (an export, a delete), or {"error": "..."}.
 inline constexpr sq::messaging::SnapshotKey cards{"ws.cards"};
+/// A workspace packed into a .sq beside it (square pack): its folder.
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> export_{"ws.export"};
+/// A workspace (a folder, or a .sq) deleted: only one under the home folder.
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> remove{"ws.remove"};
 /// The open workspace: {"path", "info" (square info's), "ran": [commands]}, or
 /// {"error", "ran"}; {"opening": path} while it is being opened.
 inline constexpr sq::messaging::SnapshotKey home{"ws.home"};
@@ -62,9 +69,10 @@ inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> add_ki
 /// The model's part that knows the workspaces (sq::messaging::Composite).
 class Workspaces final {
 public:
-    static constexpr std::array takes{addresses::refresh.name(), addresses::open.name(),
+    static constexpr std::array takes{addresses::refresh.name(),   addresses::open.name(),
                                       addresses::templates.name(), addresses::create.name(),
-                                      addresses::add_kit.name()};
+                                      addresses::add_kit.name(),   addresses::export_.name(),
+                                      addresses::remove.name()};
 
     explicit Workspaces(sqterm::Places places);
 
@@ -72,7 +80,10 @@ public:
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
 
 private:
-    void find(sq::messaging::Telegraph& t);
+    /// `said`: what a change to the cards said, shown over them.
+    void find(sq::messaging::Telegraph& t, std::string_view said = {});
+    void export_workspace(sq::messaging::Telegraph& t, const std::string& path);
+    void remove(sq::messaging::Telegraph& t, const std::string& path);
     /// `note`: a line for Home (what a change said), when there is one;
     /// `ask`: a question for Home, as JSON (an Add kit's conflicts).
     void open(sq::messaging::Telegraph& t, std::string path, std::string note = {},
@@ -127,6 +138,14 @@ private:
     /// The list made again from the cards (or the message).
     void show_cards();
     void open(const std::string& path);
+    /// A card tapped: a sheet with what it is and what can be done with it.
+    void ask(const Card& card);
+    /// Delete's second question: the folder and all in it go.
+    void ask_remove(const Card& card);
+    /// The sheet open (each button closes it first), and a button on it.
+    void show_sheet(std::unique_ptr<sq::gui::Table> body);
+    [[nodiscard]] std::unique_ptr<sq::gui::Button> choice(std::string label,
+                                                          std::function<void()> then);
 
     sq::Stage& stage_;
     Drawers drawers_;
@@ -135,7 +154,9 @@ private:
     std::uint64_t sequence_ = 0;
     bool have_cards_ = false;
     std::vector<Card> cards_;
-    std::string message_;  ///< square's error, or "no workspaces"
+    std::string message_;               ///< square's error, or "no workspaces"
+    std::string said_;                  ///< what a change to the cards said (an export, a delete)
+    sq::gui::Widget* sheet_ = nullptr;  ///< a card's sheet, while open
 };
 
 /// The screen: the root of sqIDE's stack.
