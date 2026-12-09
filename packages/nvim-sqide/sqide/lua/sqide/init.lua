@@ -440,7 +440,12 @@ function M.tree_open()
   end
   local path = node.link_to or node.absolute_path
   if node.type ~= "directory" and path and vim.fn.isdirectory(path) == 0 then
-    vim.cmd("tab drop " .. vim.fn.fnameescape(node.absolute_path))
+    -- An open interrupted (a question answered with Ctrl-C) is not an error
+    -- to show with its traceback; any other is said in a line.
+    local opened, why = pcall(vim.cmd, "tab drop " .. vim.fn.fnameescape(node.absolute_path))
+    if not opened and not tostring(why):find("Keyboard interrupt", 1, true) then
+      vim.notify("sqide: " .. tostring(why):gsub("^.-:%d+: ", ""), vim.log.levels.ERROR)
+    end
   else
     api.node.open.edit()
   end
