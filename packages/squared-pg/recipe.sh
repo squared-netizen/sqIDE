@@ -18,17 +18,17 @@
 # machine (LLVM_BIN) against the sysroot and runtimes packages, with
 # squared-pg's own build.lua (packages/sqmake.sh).
 
-version=0.1.0-alpha.7
+version=0.1.0-alpha.8
 license=MIT
 file=squared-pg-$version.tar.gz
 url=https://github.com/squared-netizen/squared-pg/archive/refs/tags/v$version.tar.gz
-sha256=76cf796e8dd7e0d361712aa7a245449a5af319a3cab64f02ec9afac1957feec7
+sha256=c627a78b755a7960a1905dd39d95d073a8570c1a0509032cdfb624150d2b6c6f
 top=squared-pg-$version
 # "SUB URL SHA256": GitHub's archive of a commit, checked by its sha256.
 extra="
 sqcart  https://github.com/squared-netizen/sqcart/archive/e8676d4c6b3187dd205f9c5f5d2fa84f060d25a3.tar.gz 6e7378061203c2ec3430c7aa91592871b67983cd97ca0e957b63fe2a871c820e
 sqmake  https://github.com/squared-netizen/sqmake/archive/refs/tags/v0.13.2.tar.gz fabb240ceb83e33ee01614fe1b631f51a262b985c05533bf12177ed2ba43febe
-squared https://github.com/squared-netizen/squared/archive/ce17f3b9429ef98a5377362fd6a8753ff6d94c68.tar.gz b4daf41d26411433dd87e3cc1c46b6a27f8dc2734861daad8a2d4e8db50489bc
+squared https://github.com/squared-netizen/squared/archive/bb6c618ccd8674d24e4921e415c001279c55ba31.tar.gz c535aab4d44045d81ade6d3aafe203b1c6d18a9cd65590991a9ef5da4d3f6502
 "
 depends="sysroot runtimes"
 inputs=packages/sqmake.sh

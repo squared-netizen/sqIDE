@@ -182,7 +182,10 @@ void paint_cells(sq::gui::Painter& painter, Glyphs& glyphs, const CellRows& rows
 
     // 3. Underlines and lines through.
     const float thickness = std::max(1.0F, static_cast<float>(metrics.underline_thickness)) / scale;
-    const float under = static_cast<float>(metrics.ascender - metrics.underline_position) / scale;
+    // underline_position is below the baseline (positive is down): added to
+    // the ascender, not taken from it (taken, the line ran through the
+    // letters, like a line through).
+    const float under = static_cast<float>(metrics.ascender + metrics.underline_position) / scale;
     for (std::uint16_t r = 0; r < rows.rows; ++r) {
         const auto line = line_of(r);
         const float y = place.y + (static_cast<float>(r) * cell_h);
