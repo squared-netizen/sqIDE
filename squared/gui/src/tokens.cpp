@@ -324,7 +324,10 @@ void apply_tokens( Skin &skin, const Tokens &t, const TokenRegions &regions )
 
     DrawerStyle drawer = skin.drawer_style( "default" );
     drawer.panel = fill( t.surface );
-    drawer.tag = fill( t.raised );
+    // The tag closed, see-through: over an editor's text, the text shows
+    // through it. Held, solid.
+    drawer.tag =
+        fill( times( t.raised, { .red = 1.0F, .green = 1.0F, .blue = 1.0F, .alpha = 0.45F } ) );
     drawer.tag_pressed = fill( t.pressed );
     drawer.arrow = t.muted_text;
     skin.add_drawer_style( "default", drawer );
@@ -336,6 +339,33 @@ void apply_tokens( Skin &skin, const Tokens &t, const TokenRegions &regions )
     card.text = t.muted_text;
     card.padding = t.padding;
     skin.add_card_style( "default", card );
+
+    // Code: on a field's ground, the gutter the screen's, the current line a faint
+    // band of the text's colour, the guides fainter still.
+    CodeStyle code = skin.code_style( "default" );
+    code.background = t.surface;
+    code.gutter = t.background;
+    code.text = t.text;
+    code.line_number = t.muted_text;
+    code.current_number = t.text;
+    code.current_line =
+        times( t.text, { .red = 1.0F, .green = 1.0F, .blue = 1.0F, .alpha = 0.06F } );
+    code.indent_guide =
+        times( t.text, { .red = 1.0F, .green = 1.0F, .blue = 1.0F, .alpha = 0.10F } );
+    code.selection =
+        times( t.accent, { .red = 1.0F, .green = 1.0F, .blue = 1.0F, .alpha = 0.35F } );
+    code.caret = t.accent;
+    code.keyword = t.code_keyword;
+    code.type = t.code_type;
+    code.string = t.code_string;
+    code.number = t.code_number;
+    code.comment = t.code_comment;
+    code.preprocessor = t.code_preprocessor;
+    code.function = t.code_function;
+    code.error = t.danger;
+    code.warning = t.code_number;
+    code.note = t.accent;
+    skin.add_code_style( "default", code );
 
     WindowStyle window = skin.window_style( "default" );
     window.background = fill( t.surface );
