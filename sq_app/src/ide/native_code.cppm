@@ -67,6 +67,11 @@ public:
     void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                float stage_y) const override;
 
+protected:
+    /// A key or a touch on its way to the view: nvim's or the server's to
+    /// answer, so the frames that take the answer come (PipeFrames).
+    void input_capture(sq::gui::InputEvent& event) override;
+
 private:
     /// sqterm's glyphs, as a CodeView asks for them.
     class Glyphs final : public sq::code::CodeGlyphs {
@@ -153,6 +158,9 @@ private:
     std::int64_t definition_asked_ = 0;
     std::uint64_t diagnostics_seen_ = ~std::uint64_t{0};
     std::string said_;  ///< a save that failed, until the next
+    /// The frames the server's and nvim's news need, and the shown file's
+    /// lines as they are found: the app sleeps when nothing changes.
+    PipeFrames pipe_frames_;
 };
 
 }  // namespace sqide

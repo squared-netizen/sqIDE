@@ -733,8 +733,10 @@ void CodeEditor::act(double delta_seconds) {
                                   sq::data::JsonValue());
         }
     }
+    const bool running = session->nvim.running();
+    nvim_frames_.act(*this, delta_seconds, running);
     read_errors(stage_, *session);
-    if (session->attached && !session->nvim.running()) {
+    if (session->attached && !running) {
         // Quit (:q): gone, and Home shown.
         sessions.erase(shown_workspace);
         go_home(stage_);
@@ -970,6 +972,7 @@ bool CodeEditor::key_text(std::string_view text, sq::app::KeyModifiers modifiers
 }
 
 void CodeEditor::input_event(sq::gui::InputEvent& event) {
+    nvim_frames_.poked();  // nvim answers it: the frames that take the answer
     // Tab and the arrows are nvim's, not the focus's.
     if (event.type == sq::gui::InputType::navigation) {
         event.handle();
@@ -977,6 +980,11 @@ void CodeEditor::input_event(sq::gui::InputEvent& event) {
         return;
     }
     sq::gui::Widget::input_event(event);
+}
+
+void CodeEditor::input_capture(sq::gui::InputEvent& event) {
+    nvim_frames_.poked();
+    sq::gui::Widget::input_capture(event);
 }
 
 void CodeScreen::build(sq::gui::LayoutWriter& root) {

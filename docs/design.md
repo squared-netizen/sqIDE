@@ -269,6 +269,21 @@ How they reach the SDK's tools: **square linked** (libsquare,
 on its standard input and output), **sqpg run** in the terminal (it asks
 questions).
 
+## Drawing only what changed
+
+Since squared 1.65.0 the screen is drawn only when something on it changed,
+and the loop (`sq_android/entry.cpp`) sleeps between: an idle screen draws
+no frames, and wakes for a touch, a key, a timer a widget asked for, or the
+model (what it sends wakes the loop). So a widget that waits on time with a
+still screen asks for its frame (`request_frame_in`): a long press, an
+autosave, a pause in typing before completions are asked.
+
+nvim and the language server are the exception: their threads read what
+they send, but cannot wake the loop, so the Code screens ask for frames
+(`PipeFrames`, `ide/ui.cppm`): every frame for half a second after a touch
+or a key, and four a second while the client runs. A hidden screen asks for
+none.
+
 ## Two rules from the repository
 
 1. **Terminal changes are made in sqterm first** and merged here
