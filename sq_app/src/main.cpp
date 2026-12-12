@@ -87,13 +87,19 @@ void squared_main(sq::App& app) {
                    std::move(for_editor));
     static_cast<void>(app.keep_running({.title = sqterm::app_name, .text = "1 session"}));
 
-    // Settings (squared's screen, sqterm's settings.cpp): in every drawer's screens.
-    sqterm::start_settings(app.stage, "dev.squared.sqide");
+    // Settings (squared's screen, sqterm's settings.cpp): in every drawer's
+    // screens. squared's Look section (ui.look) too, Motif light until the
+    // person chooses; a look kept before as "Motif" or "Dark" still counts.
+    sqterm::start_settings(app.stage, "dev.squared.sqide", sqide::default_look);
+    if (sqterm::preferences() == nullptr) {
+        // No preferences, so no Settings to apply one: the default look all the same.
+        if (const sq::gui::BuiltInLook* look = sq::gui::find_built_in_look(sqide::default_look)) {
+            app.stage.set_look(look->tokens());
+        }
+    }
     // sqIDE's own sections, after sqterm's Terminal.
     static_cast<void>(sqterm::add_settings(sqide::code_settings()));
     static_cast<void>(sqterm::add_settings(sqide::editor_settings()));
-    static_cast<void>(sqterm::add_settings(sqide::look_settings()));
-    sqide::apply_look(app.stage);
     // The right drawer of a Code session (Home's Code: "code:PATH"): nvim-sqide's actions.
     sqterm::set_drawer({.title = std::string(sqterm::app_name),
                         .buttons = sqide::screens(),
