@@ -888,6 +888,7 @@ struct Platform {
         // What Android kept for this activity. The glue frees it at the first
         // resume, before there is a window to start the App in: taken now,
         // and freed once the App has read it.
+        main_looper = native->looper;
         saved_state.reset(native->savedState);
         saved_state_size = native->savedState != nullptr ? native->savedStateSize : 0;
         native->savedState = nullptr;
@@ -1011,6 +1012,8 @@ struct Platform {
     /// Frames until the keyboard is asked for again after Enter, which some
     /// keyboards take as "done" and hide themselves on; 0 when not waiting.
     int keyboard_reshow_frames{0};
+    /// The Console was over the window at the last frame: the next draws it whole.
+    bool console_was_shown{false};
 
     /// A gesture that started on the Console: all of it is the Console's.
     struct ConsoleTouch {
@@ -1313,6 +1316,7 @@ struct Platform {
             return;
         }
         if (surface_ready) app.surface_destroyed();
+        unwatch_wake();
         app.dispose();
         if (text_input.active()) text_input.stop();
         std::destroy_at(&app);
@@ -1542,8 +1546,14 @@ struct Platform {
     /// and the density last told to the application; 0: not yet.
     AConfiguration* config = nullptr;
     int reported_dpi = 0;
-    int frames_since_measure{0};
+    /// When the safe area was last measured while the keyboard is up.
+    Clock::time_point last_measure{};
     int fast_measure_frames{0};
+
+    /// This thread's looper, and the App's wake descriptor watched on it
+    /// (-1: none): what the model sends from its own thread wakes the wait.
+    ALooper* main_looper{nullptr};
+    int watched_wake_fd{-1};
 
     bool has_focus{false};
     bool surface_ready{false};
@@ -1628,6 +1638,7 @@ struct Platform {
         created = true;
         sync_density();
         last_frame = Clock::now();
+        watch_wake();
         app.set_text_input_service(&text_input);
         app.set_clipboard_service(&clipboard);
         gestures.activity = native_activity;
@@ -1664,11 +1675,11 @@ struct Platform {
     /// The numbers are not available at the first frame - the window has not
     /// been laid out yet - and change on rotation, when the bars are hidden or
     /// shown, and with the keyboard, so this runs on the frames after each of
-    /// those (fast_measure_frames) and, while the keyboard is up, every 30
-    /// frames (the user can close it without telling us). Never otherwise.
+    /// those (fast_measure_frames) and, while the keyboard is up, twice a
+    /// second (the user can close it without telling us). Never otherwise.
     /// An unchanged answer costs the JNI calls and nothing else.
     void sync_safe_area() {
-        frames_since_measure = 0;
+        last_measure = Clock::now();
         // The keyboard as Android has it: put away with Back is no longer up.
         if (const auto ime = ime_visible(jni(), activity, api_level)) text_input.seen(*ime);
         const sq::app::SafeArea measured = api_level >= kInsetsApi
@@ -1867,6 +1878,70 @@ struct Platform {
         surface_ready = false;
     }
 
+    /// The looper calls this when the model sends while this thread sleeps.
+    static int on_wake(int fd, int events, void* data) {
+        static_cast<void>(fd);
+        static_cast<void>(events);
+        static_cast<Platform*>(data)->app.woke();
+        return 1;  // watched until unwatch_wake
+    }
+
+    void watch_wake() {
+        const int fd = app.wake_fd();
+        if (fd < 0 || main_looper == nullptr || watched_wake_fd == fd) return;
+        unwatch_wake();
+        if (ALooper_addFd(main_looper, fd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, on_wake,
+                          this) == 1) {
+            watched_wake_fd = fd;
+        }
+    }
+
+    void unwatch_wake() {
+        if (watched_wake_fd >= 0 && main_looper != nullptr) {
+            ALooper_removeFd(main_looper, watched_wake_fd);
+        }
+        watched_wake_fd = -1;
+    }
+
+    /// After a sleep, before the input that ended it: the App is told the
+    /// time that passed (real, up to a minute), so what it timed while
+    /// asleep (a tooltip, a double tap's gap, a fling's samples) counts it,
+    /// and what the input starts (a long press) starts from now.
+    void catch_up() {
+        if (!created || !surface_ready) return;
+        const Clock::time_point now = Clock::now();
+        auto delta = std::chrono::duration_cast<std::chrono::nanoseconds>(now - last_frame);
+        last_frame = now;
+        constexpr auto maximum_delta = std::chrono::seconds(60);
+        if (delta > maximum_delta) delta = maximum_delta;
+        app.update(delta);
+    }
+
+    /// How long the loop may wait for an event before the next frame, in
+    /// milliseconds: 0 for a frame at once, -1 for until something happens.
+    /// The App says (Application::idle_wait); the platform's own needs come
+    /// first: the safe area measured while the keyboard slides, the Console.
+    int wait_milliseconds() {
+        if (!created || fast_measure_frames > 0) return 0;
+#ifdef SQUARED_CONSOLE
+        if (console.shown() || keyboard_reshow_frames > 0) return 0;
+#endif
+        const std::chrono::nanoseconds wait = app.idle_wait();
+        if (wait <= std::chrono::nanoseconds::zero()) return 0;
+        int milliseconds = -1;
+        if (wait != std::chrono::nanoseconds::max()) {
+            const auto rounded = std::chrono::ceil<std::chrono::milliseconds>(wait).count();
+            milliseconds = static_cast<int>(std::min<std::int64_t>(rounded, 60 * 60 * 1000));
+        }
+        // The keyboard up: the safe area is measured twice a second, since
+        // the user can close it without telling us.
+        constexpr int keyboard_check = 500;
+        if (keyboard_up && (milliseconds < 0 || milliseconds > keyboard_check)) {
+            milliseconds = keyboard_check;
+        }
+        return milliseconds;
+    }
+
     /// One frame. Does nothing without a surface, which is the normal state
     /// while backgrounded — drawing then is wasted work at best.
     void frame() {
@@ -1879,6 +1954,8 @@ struct Platform {
 
         // A frame after a long pause would otherwise hand the simulation a
         // delta measured in seconds, and anything integrating over it jumps.
+        // A sleep's time was given before its input (catch_up), so this is
+        // the time since then.
         constexpr auto maximum_delta = std::chrono::milliseconds(100);
         if (delta > maximum_delta) delta = maximum_delta;
 
@@ -1895,11 +1972,11 @@ struct Platform {
             keyboard_up = keyboard;
             fast_measure_frames = std::max(fast_measure_frames, 24);
         }
-        constexpr int measure_interval_frames = 30;
+        constexpr auto measure_interval = std::chrono::milliseconds(500);
         if (fast_measure_frames > 0) {
             --fast_measure_frames;
             sync_safe_area();
-        } else if (keyboard_up && ++frames_since_measure >= measure_interval_frames) {
+        } else if (keyboard_up && now - last_measure >= measure_interval) {
             sync_safe_area();
         }
 #ifdef SQUARED_DEV_LOG
@@ -1908,9 +1985,19 @@ struct Platform {
         // summary every 120 frames. A frame should allocate nothing.
         sq::dev::frame_begin();
 #endif
+        // The Console over the window, or just gone from it: the App draws all of it.
+        bool over = false;
+#ifdef SQUARED_CONSOLE
+        over = over || console.shown() || console_was_shown;
+        console_was_shown = console.shown();
+#endif
+        bool drawn = true;
         if (created) {
             app.update(delta);
-            app.render(graphics);
+            if (over) app.redraw_all();
+            // Nothing changed: no render, no swap; the screen keeps the last.
+            drawn = app.needs_render();
+            if (drawn) app.render(graphics);
         } else {
             // Nothing else draws: a plain background under the Console.
             graphics.clear({0.0F, 0.0F, 0.0F, 1.0F});
@@ -1934,7 +2021,7 @@ struct Platform {
         // backgrounded. The only correct response is to stop drawing and wait
         // for a new window. Ignoring it spins, rendering into nothing, until
         // Android kills the process.
-        if (!graphics.present()) {
+        if (drawn && !graphics.present()) {
             SQ_LOGI("graphics: surface lost during present");
             if (created) app.surface_destroyed();
             surface_ready = false;
@@ -1962,6 +2049,7 @@ void on_command(android_app* app, int32_t command) {
         case APP_CMD_INIT_WINDOW:
             SQ_LOGI("window created");
             if (app->window != nullptr) platform.attach(app->window);
+            if (platform.created) platform.app.redraw_all();
             break;
 
         case APP_CMD_TERM_WINDOW:
@@ -1978,6 +2066,14 @@ void on_command(android_app* app, int32_t command) {
             // frame and catches it when it does.
             if (platform.surface_ready) platform.sync_size(false);
             platform.sync_density();
+            // The new size may come a few frames later: drawn whole, and
+            // measured each frame, until it has.
+            platform.fast_measure_frames = std::max(platform.fast_measure_frames, 24);
+            if (platform.created) platform.app.redraw_all();
+            break;
+
+        case APP_CMD_WINDOW_REDRAW_NEEDED:
+            if (platform.created) platform.app.redraw_all();
             break;
 
         case APP_CMD_GAINED_FOCUS: {
@@ -1988,6 +2084,7 @@ void on_command(android_app* app, int32_t command) {
             platform.text_input.resumed();
             // The clock stopped meaning anything while backgrounded.
             platform.last_frame = Clock::now();
+            if (platform.created) platform.app.redraw_all();
             Event event;
             event.type = Event::Type::Resume;
             platform.send(event);
@@ -2260,6 +2357,7 @@ void android_main(android_app* app) {
     const auto shut_down = [&] {
         SQ_LOGI("shutting down");
         platform->detach();
+        platform->unwatch_wake();
         if (platform->created) platform->app.dispose();
         // After dispose: a quit stops the background service, through the pipe.
         sq_android::background().set_glue(nullptr, nullptr, nullptr);
@@ -2302,11 +2400,22 @@ void android_main(android_app* app) {
         // poll with a zero timeout and render continuously; without one - or
         // once finishing - we wait, so a closing or backgrounded app costs no
         // battery.
-        int timeout = platform->surface_ready && !platform->finishing ? 0 : -1;
+        // With a surface, the App says how long nothing will change
+        // (Application::idle_wait): an idle screen sleeps until a touch, a
+        // timer it asked for, or the model wakes it.
+        int timeout = -1;
+        bool sleeping = false;
+        if (platform->surface_ready && !platform->finishing) {
+            timeout = platform->wait_milliseconds();
+            sleeping = timeout != 0;
+        }
 #ifdef SQUARED_CONSOLE
-        // A `dump` still running with no surface (from Termux, the app in
-        // the background): wake for its next line every 16 ms, then sleep again.
-        if (timeout < 0 && !platform->finishing && platform->console.dumping()) timeout = 16;
+        // A `dump` still running (from Termux, the app idle or in the
+        // background): wake for its next line every 16 ms, then sleep again.
+        if ((timeout < 0 || timeout > 16) && !platform->finishing && platform->console.dumping()) {
+            timeout = 16;
+            sleeping = platform->surface_ready;
+        }
 #endif
 
         // The destroy check sits outside the poll loop as well as inside it.
@@ -2321,6 +2430,11 @@ void android_main(android_app* app) {
 
         while (ALooper_pollOnce(timeout, nullptr, &events,
                                 reinterpret_cast<void**>(&source)) >= 0) {
+            if (sleeping) {
+                sleeping = false;
+                platform->app.woke();  // the model no longer wakes this thread
+                platform->catch_up();
+            }
             if (source != nullptr) source->process(app, source);
 
             if (app->destroyRequested != 0) {
@@ -2328,6 +2442,10 @@ void android_main(android_app* app) {
                 return;
             }
             if (platform->surface_ready && !platform->finishing) break;
+        }
+        if (sleeping) {
+            platform->app.woke();
+            platform->catch_up();  // before a paste is typed, below
         }
 
 #ifdef SQUARED_CONSOLE
