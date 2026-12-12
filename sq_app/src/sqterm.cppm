@@ -398,6 +398,8 @@ public:
     void act(double delta_seconds, sq::term::TerminalModes modes, Grid grid, std::string& out);
     /// A flick stops (the program ended, the pane let go).
     void stop() noexcept { fling_ = 0.0; }
+    /// A flick still scrolling: act() wants every frame until it stops.
+    [[nodiscard]] bool flinging() const noexcept { return fling_ != 0.0 && !down_; }
 
 private:
     enum class Axis : std::uint8_t { none, vertical, horizontal };
