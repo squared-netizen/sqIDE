@@ -585,3 +585,57 @@ widget. Measured in `gui/test/redraw_test.cpp` and `stage/test/stage_test.cpp`:
 an idle second draws 0 of 60 frames (was 60), a half-second blink 2, and an
 idle frame allocates nothing.
 
+### A part of a widget (1.66.0)
+
+A widget that draws many rows of its own is one widget to the hash, so a
+change in one row would draw all of it. `Widget::changed_part()` lets it
+say which part changed: the Ui asks it whenever its hash changed, and if it
+returns a rectangle (its own units) and the widget has neither moved nor
+been asked to `repaint()`, only that part, inside where it is shown, is
+damaged. `nullopt`, the default, keeps the whole widget. It is asked each
+frame its hash changes, used or not, so a widget's record is of the frame
+just drawn; a record that falls behind only damages more, never less.
+
+`Tree` keeps one 8-byte key for each row on the screen (its id, words,
+depth, icons, open, chosen, pressed) and one for what is around them (its
+style, size, scroll, the measures and the focus ring). When only rows'
+keys differ it returns their band: moving the choice draws two rows,
+opening a branch draws it and the rows below. The keys are reserved at
+layout, so neither the comparison nor an idle frame allocates. Measured in
+`gui/test/tree_test.cpp`.
+
+`ContextMenu` (1.67.0) needs less: only one thing in it changes without
+the rest, which item is lit (held by a finger, or reached with the keys).
+It keeps the item it drew lit and a key for the rest (style, size, scroll,
+its items' version); when only the lit item moved it returns the band from
+the old one to the new. Measured in `gui/test/context_menu_test.cpp`.
+
+## A context menu (1.67.0)
+
+A context menu is a popup (`Popups::open`), so it is placed, closed by a
+tap outside and freed as a `Choice`'s list is: it exists only while it is
+open. Its items are one vector of 24-byte records and one string of their
+words, not a widget each: sqIDE's file menu was a Table of a Label and six
+Buttons. What depends on the skin (each item's top, each hint's width, the
+size) is measured once for each change of the style, the painter or the
+items (a hash of them) and kept, so `preferred_size`, asked every frame, and
+`paint` measure nothing; an idle frame with a menu open allocates nothing.
+
+Choosing closes the menu before the callback is told: during a tap or a key
+the Ui frees it only when the input has been delivered, so the callback may
+open another menu, but it is told after `close()` was asked, and must not
+touch the menu. The callback is a function and a context, as the rest of
+squared's callbacks are.
+
+### Keys for a popup
+
+Before 1.67 the keys went only to the focused widget, so a popup could not
+take them without taking the focus, and taking the focus from a text editor
+drops its soft keyboard and its caret. Now `Ui::key_down`, `text_input` and
+`navigation` give every key to the popup on top when it is `focusable()`
+(no popup before 1.67 was), wherever the focus is: an Up, a `j`, an Enter.
+While it is open no key reaches the focused widget or moves the focus, and
+an Escape it does not use closes it as before. A d-pad's or a remote's
+navigation comes to it as the arrow keys, Tab, Enter and Escape. Text is
+given inside the same guard a dispatch has, so a menu that closes on a typed
+letter is freed after it has answered.

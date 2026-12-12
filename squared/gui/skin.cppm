@@ -19,6 +19,8 @@ export import :src.code_style;
 export import :src.slider_style;
 export import :src.touchpad_style;
 export import :src.text_field_style;
+export import :src.tree_style;
+export import :src.menu_style;
 export import :src.window_style;
 import sq.graphics;
 import std;
@@ -233,6 +235,20 @@ class Skin
         void add_code_style( std::string name, CodeStyle style );
 
         /**
+     * @brief Register a tree style (1.66.0).
+     * @param name Style name; replaces an existing one.
+     * @param style Style copied into the skin.
+     */
+        void add_tree_style( std::string name, TreeStyle style );
+
+        /**
+     * @brief Register a context menu style (1.67.0).
+     * @param name Style name; replaces an existing one.
+     * @param style Style copied into the skin.
+     */
+        void add_menu_style( std::string name, MenuStyle style );
+
+        /**
      * @brief Look up a panel style.
      * @param name Style name to look up.
      * @return Named style, or `default` when the name is absent.
@@ -353,6 +369,22 @@ class Skin
      */
         [[nodiscard]] const CodeStyle &code_style( std::string_view name ) const;
 
+        /**
+     * @brief Find a tree style: "default" (touch-high rows) and "dense"
+     * (a keyboard's) are the skin's own.
+     * @param name Style name; one the skin lacks is its `default`.
+     * @return The style.
+     */
+        [[nodiscard]] const TreeStyle &tree_style( std::string_view name ) const;
+
+        /**
+     * @brief Find a context menu style: "default" (touch-high items) and
+     * "dense" (a keyboard's) are the skin's own (1.67.0).
+     * @param name Style name; one the skin lacks is its `default`.
+     * @return The style.
+     */
+        [[nodiscard]] const MenuStyle &menu_style( std::string_view name ) const;
+
     private:
         std::unordered_map<std::string, DrawablePtr> drawables_;
         std::unordered_map<std::string, FontPtr> fonts_;
@@ -372,6 +404,8 @@ class Skin
         std::unordered_map<std::string, DrawerStyle> drawer_styles_;
         std::unordered_map<std::string, CardStyle> card_styles_;
         std::unordered_map<std::string, CodeStyle> code_styles_;
+        std::unordered_map<std::string, TreeStyle> tree_styles_;
+        std::unordered_map<std::string, MenuStyle> menu_styles_;
 };
 
 } // namespace sq::gui

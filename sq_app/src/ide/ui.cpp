@@ -389,40 +389,8 @@ void Drawers::attach(sq::gui::Widget& owner) {
     }
 }
 
-namespace {
-
-constexpr std::array<std::string_view, 2> looks{"Motif", "Dark"};
-constexpr std::array look_entries{
-    sq::SettingEntry::choice(look_key, "Look", looks, "Motif"),
-};
-/// The look given to the Stage, and the preferences' generation it was read at.
-std::string look_given;
-std::uint64_t look_generation = ~std::uint64_t{0};
-
-}  // namespace
-
-sq::SettingSection look_settings() noexcept {
-    return {.title = "Look", .entries = look_entries};
-}
-
-void apply_look(sq::Stage& stage) {
-    const sq::preferences::Preferences* kept = sqterm::preferences();
-    const std::uint64_t generation = kept != nullptr ? kept->generation() : 0;
-    if (generation == look_generation) {
-        return;
-    }
-    look_generation = generation;
-    const std::string look = kept != nullptr ? kept->get_text(look_key, "Motif") : "Motif";
-    if (look == look_given) {
-        return;
-    }
-    look_given = look;
-    stage.set_look(look == "Dark" ? sq::gui::dark_tokens() : sq::gui::motif_tokens());
-}
-
 void Drawers::place(float width, float height, sq::gui::Painter& painter,
                     const sq::gui::Skin& skin) {
-    apply_look(stage_);
     for (sq::gui::Drawer* drawer : {left_drawer_, right_drawer_}) {
         if (drawer != nullptr) {
             drawer->set_bounds(0.0F, 0.0F, width, height);

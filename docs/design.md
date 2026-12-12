@@ -154,8 +154,9 @@ Code → "Vim in the terminal-grid view", off).
     says what they are);
   - its completions are a list under the caret;
   - Go to definition opens the file at the line.
-- **The look:** Settings → Look: Motif (industrial greys, the default) or
-  Dark.
+- **The look:** Settings → Look, squared's section (1.69.0): Motif light
+  (industrial greys with bevels, the default), Motif dark or Dark. A look
+  kept before as "Motif" is Motif light, "Dark" the dark look.
 
 What follows is how it came to be.
 
@@ -317,6 +318,7 @@ files need a way in are added to sqterm first, doing nothing there.
 | Setting                 | Kept in                          | Applied             |
 |-------------------------|----------------------------------|---------------------|
 | Theme colours (16 + 4)  | `~/.config/sqterm/theme.json`    | `term.theme`, live  |
+| Look                    | preferences, `ui.look`           | live                |
 | Terminal: font size     | preferences, `terminal.font`     | live                |
 | Code: font size         | preferences, `code.font`         | live                |
 | Code: key row           | preferences, `code.key_row`      | live                |
@@ -325,8 +327,10 @@ files need a way in are added to sqterm first, doing nothing there.
 | Start in                | `~/.config/sqide/settings.json`  | next start          |
 
 Settings is squared's screen (sq.settings) over the app's preferences:
-sqterm's Terminal section, then sqIDE's Code and GUI editor (2026-12-08,
-Sprint 6). A pinch on the terminal or Code writes the same key the slider
+squared's Look section, sqterm's Terminal section, then sqIDE's Code and GUI
+editor (2026-12-08, Sprint 6; Look from squared since 2026-12-12). sqIDE
+gives sqterm's start_settings its default look, Motif light, which adds
+squared's Look section; sqterm gives none and has no Look section. A pinch on the terminal or Code writes the same key the slider
 does, and a change in Settings is read again at the next frame. The theme
 waits for Sprint 7's look pack.
 

@@ -129,6 +129,41 @@ Skin::Skin()
     code.selection = accent;
     code.selection.alpha = 0.35F;
     add_code_style( "default", code );
+    // Trees: a phone's rows are touch-high; "dense", a keyboard's, are not.
+    TreeStyle tree;
+    tree.selected = active;
+    tree.pressed = hover;
+    tree.text = text;
+    tree.selected_text = text;
+    tree.mark = muted_text;
+    tree.row_height = minimum_touch_size;
+    add_tree_style( "default", tree );
+    TreeStyle dense = tree;
+    dense.row_height = 24.0F;
+    dense.indent = 12.0F;
+    dense.padding = 4.0F;
+    dense.spacing = 4.0F;
+    dense.guide = border;
+    add_tree_style( "dense", dense );
+    // Context menus: on a panel, the item held or reached with keys lit as a
+    // button is under a finger; "dense" in a keyboard's smaller items.
+    MenuStyle menu;
+    menu.background = panel;
+    menu.highlighted = hover;
+    menu.text = text;
+    menu.muted_text = muted_text;
+    menu.hint_text = muted_text;
+    menu.highlighted_text = text;
+    menu.separator = border;
+    menu.item_height = minimum_touch_size;
+    add_menu_style( "default", menu );
+    MenuStyle dense_menu = menu;
+    dense_menu.item_height = 28.0F;
+    dense_menu.title_height = 24.0F;
+    dense_menu.separator_height = 5.0F;
+    dense_menu.padding = 8.0F;
+    dense_menu.minimum_width = 120.0F;
+    add_menu_style( "dense", dense_menu );
 }
 
 void Skin::add_drawable( std::string name, DrawablePtr drawable )
@@ -272,6 +307,26 @@ void Skin::add_code_style( std::string name, CodeStyle style )
 const CodeStyle &Skin::code_style( std::string_view name ) const
 {
     return style_or_default( code_styles_, name );
+}
+
+void Skin::add_tree_style( std::string name, TreeStyle style )
+{
+    tree_styles_[std::move( name )] = std::move( style );
+}
+
+const TreeStyle &Skin::tree_style( std::string_view name ) const
+{
+    return style_or_default( tree_styles_, name );
+}
+
+void Skin::add_menu_style( std::string name, MenuStyle style )
+{
+    menu_styles_[std::move( name )] = std::move( style );
+}
+
+const MenuStyle &Skin::menu_style( std::string_view name ) const
+{
+    return style_or_default( menu_styles_, name );
 }
 
 void Skin::add_text_field_style( std::string name, TextFieldStyle style )

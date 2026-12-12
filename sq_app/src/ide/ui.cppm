@@ -113,15 +113,9 @@ struct Item {
 /// The left drawer of sqIDE's own screens: Workspaces, Home, Terminal.
 [[nodiscard]] std::vector<Item> screen_items(sq::Stage& stage);
 
-/// The look sqIDE is drawn in (Settings' Look): Motif's industrial greys,
-/// the default, or the dark one.
-inline constexpr std::string_view look_key = "ui.look";
-/// Settings' Look section.
-[[nodiscard]] sq::SettingSection look_settings() noexcept;
-/// The look Settings has, given to the Stage when it changed (at the start,
-/// and after Settings): every screen's drawers ask, so a change shows on
-/// the screen gone back to.
-void apply_look(sq::Stage& stage);
+/// The look sqIDE is drawn in before the person chooses one in Settings'
+/// Look (squared's section, `ui.look`): Motif light, with its bevels.
+inline constexpr std::string_view default_look = "look.motif-light";
 
 /// The two drawers of a screen, squared's `Drawer`s, each behind a small tag
 /// on its edge: the left one the screens (Workspaces, Home, Terminal,
