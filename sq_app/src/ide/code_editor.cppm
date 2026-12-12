@@ -75,6 +75,8 @@ public:
 
 protected:
     void input_event(sq::gui::InputEvent& event) override;
+    /// A touch on the tab strip, the key row or the strip: nvim's, so it is woken too.
+    void input_capture(sq::gui::InputEvent& event) override;
 
 private:
     /// The font made for this scale and size; the grid nvim is asked for, to fit.
@@ -144,6 +146,8 @@ private:
     std::chrono::steady_clock::time_point pinch_began_{};
     bool pinch_moved_ = false;
     bool focused_once_ = false;
+    /// The frames nvim's answers need: the app sleeps when nothing changes.
+    PipeFrames nvim_frames_;
 };
 
 /// The screen: over Home, from its Code button.

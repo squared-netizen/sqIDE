@@ -1466,6 +1466,7 @@ void EditorView::act_pads(double seconds) {
             const float step =
                 setting(edge_speed_key, edge_speed) * across * static_cast<float>(seconds);
             moved(this, px * step, py * step);
+            request_frame();  // the pointer goes on while the finger stays
         }
     }
 }

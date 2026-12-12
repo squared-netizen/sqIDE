@@ -100,6 +100,16 @@ bool Widget::pointer_event( const PointerEvent & )
     return false;
 }
 
+bool Widget::intercept_pointer( const PointerEvent & )
+{
+    return false;
+}
+
+bool Widget::keeps_drag( float, float ) const noexcept
+{
+    return false;
+}
+
 bool Widget::pinch( const PinchEvent & )
 {
     return false;
@@ -149,6 +159,25 @@ bool Widget::focus_on_touch() const noexcept
 bool Widget::keyboard_on_focus() const noexcept
 {
     return wants_text_input();
+}
+
+void Widget::request_frame_in( double seconds ) noexcept
+{
+    // A widget not on the screen at the last frame (a tab not chosen, a
+    // panel slid off) wants nothing drawn: its frames are not asked for.
+    if( !painted_ ) {
+        return;
+    }
+    Actor *top = this;
+    for( Actor *current = this; current != nullptr; current = current->parent() ) {
+        if( !current->visible() ) {
+            return;
+        }
+        top = current;
+    }
+    if( auto *root = actor_cast<RootGroup>( top ) ) {
+        root->ask_frame_in( seconds );
+    }
 }
 
 void Widget::set_tooltip( std::string text )
@@ -209,6 +238,47 @@ void Widget::input_event( InputEvent &event )
     if( handled ) {
         event.handle();
         event.stop();
+    }
+}
+
+void Widget::input_capture( InputEvent &event )
+{
+    PointerAction action = PointerAction::move;
+    switch( event.type ) {
+        case InputType::pointer_move:
+            break;
+        case InputType::pointer_down:
+            action = PointerAction::down;
+            break;
+        case InputType::pointer_up:
+            action = PointerAction::up;
+            break;
+        case InputType::pointer_cancel:
+            action = PointerAction::cancel;
+            break;
+        default:
+            return;
+    }
+    // A drag that a widget inside keeps (one that drags itself, a scroll
+    // pane along what it scrolls) stays there: this one is told the pointer
+    // is not its. Nearer than the slop it is no drag yet.
+    const float dx = event.stage_x - event.down_x;
+    const float dy = event.stage_y - event.down_y;
+    if( action == PointerAction::move &&
+        ( std::abs( dx ) > touch_slop || std::abs( dy ) > touch_slop ) ) {
+        for( const Actor *actor = event.target(); actor != nullptr && actor != this;
+             actor = actor->parent() ) {
+            const auto *widget = actor_cast<Widget>( actor );
+            if( widget != nullptr && widget->keeps_drag( dx, dy ) ) {
+                action = PointerAction::cancel;
+                break;
+            }
+        }
+    }
+    if( intercept_pointer(
+            { action, event.pointer_id, event.local_x(), event.local_y(), event.button } ) &&
+        action != PointerAction::cancel ) {
+        event.claim();
     }
 }
 

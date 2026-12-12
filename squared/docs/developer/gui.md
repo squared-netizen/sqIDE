@@ -201,12 +201,13 @@ shows (two vectors), and a few floats.
   guess the scroll corrects, for a case no app has yet.
 - **Drag to scroll.** Its own `pointer_event` scrolls when no row's widget
   took the finger (a label, a row's padding). A finger on a row's button is
-  the button's (Ui captures the pointer for it); the list watches with a
-  capture-phase listener (one `std::function` holding `this`, made once),
-  and once the finger has moved `drag_slop` (8 units) it turns that move
-  into a cancel (the button lets go: no tap), scrolls, and stops the moves
-  and the release after it. Events for the list itself are left to
-  `pointer_event`, so nothing scrolls twice.
+  the button's (Ui captures the pointer for it) until it has moved
+  `drag_slop` (8 units) up or down: then the list takes it
+  (`intercept_pointer`, see [Taking a pointer](#taking-a-pointer-1640)),
+  the button is cancelled (it lets go: no tap), and the rest of the drag is
+  the list's own `pointer_event`. Until 1.64.0 the list watched with a
+  capture-phase listener (a `std::function`, copied into a vector on every
+  pointer event) and turned the move into a cancel itself.
 - **Copying the row**, not pointing at it: a C++ screen's layout lives in the
   Stage's scratch, which a C++ pane writes over, and rows are built later
   (a rotation adds tables). The words and numbers are copied whole (offsets
@@ -303,6 +304,79 @@ listener on the input-event path: the pinch is not a pointer event, has no
 capture or bubble phase, and is asked at most once per widget per pinch.
 Chosen over a `PinchHandler` registered with the Ui (a table of pointers to
 keep in step with the tree: priority 1 and 4 both say no).
+
+## Taking a pointer (1.64.0)
+
+A finger that went down on a button inside a `ScrollPane` was the button's
+to its release: the button handled the down, so the `Ui` captured the
+pointer for it and stopped the event, and the pane, a parent seeing only
+the bubble phase, never saw the drag. The pane did not scroll, and a finger
+lifted over the button still clicked it. `List` and sqIDE's `Scroller`
+each worked round it with a capture listener of their own.
+
+The way round is now the framework's, for any container:
+
+- **`Actor::input_capture( event )`**, a virtual called on each actor
+  between the root and the target in the capture phase, before its capture
+  listeners. No listener, no `std::function`, nothing allocated.
+- **`Widget::intercept_pointer( event )`**: `Widget::input_capture` makes
+  the pointer event local and offers it. True takes the pointer:
+  **`InputEvent::claim()`** handles and stops the event, and records the
+  widget.
+- **`Ui::pointer`**, seeing a claim by a widget other than the target,
+  moves the pointer's capture to it, sends the target a `pointer_cancel`
+  (every widget already lets go on one, unclicked: the pinch and the
+  long-press tooltip send it too), and drops a long-press tooltip waiting
+  on that finger. The rest of the pointer goes to the claimer's
+  `pointer_event`.
+- **`Widget::keeps_drag( dx, dy )`**: asked of each widget from the target
+  up to the offering one, once the finger has gone more than
+  `Widget::touch_slop` (8 units, a pane's and a list's `drag_slop`) from where it went down, with how far it
+  went. A widget a finger drags itself (`Joystick`, `TrackPad`,
+  `TextArea`, `CodeView`, `IconPicker`, `LayoutView`) says true; `Slider`,
+  and a `NumberField` pressed on its value, say true for a drag across;
+  `ScrollPane` and `List` say true for a drag along a way they have
+  somewhere to scroll. When one does, the offering widget is shown a
+  `PointerAction::cancel` for the move instead: the pointer is not its (a
+  pane stops watching it). Nearer than the slop nothing is asked: a finger's
+  first wobble decides nothing. The walk is a few virtual calls per
+  ancestor, as the local coordinates' walk already is.
+- **`InputEvent::down_x` and `down_y`**: where the pointer went down, in
+  stage coordinates, which `keeps_drag` needs. The `Ui` keeps them with the
+  pointer's capture (its map's value is now a widget and a point, 16 bytes
+  instead of 8, no allocation more).
+
+`ScrollPane` takes a finger once it has moved more than the slop from where
+it went down, along a way it scrolls (`set_axes`: up and down, the default,
+across, or both) and has somewhere to scroll; it scrolls by all of the way
+the finger went, so what was under it stays under it. A finger that moves
+the other way first is not the pane's: the pane stops watching it, and it
+is the widget's (a slider dragged), or a pane's around that scrolls that
+way. A pane with nothing to scroll leaves every finger alone.
+
+Scrolling across, the child has its preferred width (at least the pane's),
+and the height of the pane unless it scrolls up and down too. Two floats
+and a byte more (`scroll_x_`, the pointer's last x, the axes), which
+padding makes 16 bytes: a `ScrollPane` is 240 bytes, from 224.
+
+**A pane in a pane** (or a `List` in one): the inner one keeps the drags
+along what it scrolls, and what it cannot scroll, at its end, goes to the
+panes around it, the nearest first (`ScrollPane::scroll_outer`, a walk up
+the parents with `actor_cast`, nothing allocated): a list flicked past its
+last row scrolls the page on, as Android's nested scrolling does. Back the
+other way, the inner one scrolls first. Only along the inner one's own
+axes: a drag up a pane that scrolls up and down never moves the one around
+it across. An outer pane that scrolls moves the inner one and the finger's
+place in it, so the inner one adds what the outer ones scrolled to where it
+last saw the finger; without that, the next move would read the outer
+scroll as the finger's and scroll back. A drag that starts the inner one's
+way at its end (a pane at its top, dragged down) goes out the same way.
+
+Tested by `gui/test/scroll_claim_test.cpp`; `stage_test` still checks a
+list's drag from a row's button.
+
+Not done: a pane does not fling (a drag stops where the finger does), and
+`List` scrolls up and down only, as before.
 
 ## BatchPainter
 
@@ -452,3 +526,62 @@ situation where a test matters most - after a change:
 All four `graphics` tests (then `graphics2d`'s), the `gui` painter test and the skin spike now
 list their archives. Verified by touching a `files` source and a `gui` source
 and confirming both binaries relink.
+
+## Drawing only what changed (1.65.0)
+
+Until 1.64 the Android loop polled with a zero timeout and drew every frame,
+the whole screen, whether or not anything had changed: an idle screen cost
+sixty full paints and swaps a second. Now a frame is drawn only when
+something changed, only where it changed, and the loop sleeps between.
+
+**Finding what changed.** `Ui::sign( painter )` walks the visible tree and
+paints each widget into `Ui::Signer`, a `Painter` that draws nothing and
+hashes every call and its arguments (text measured by the real painter, as
+layout was). Each widget keeps the hash (`signature_`, 8 bytes), where it
+was on the screen in whole logical units, clipped to its parents (`shown_`,
+four `int16`, 8 bytes), and two bits (`painted_`, `repaint_`, in padding):
+16 bytes a widget. A widget whose hash or place changed adds its old and new
+places to the frame's damage; one hidden, clipped away or removed (through
+`RootGroup::subtree_leaving`) adds its old place. `painted_` false means
+nothing inside is painted either, so the walk stops there. The window's size
+and a modal pane's dimming are hashed by the Ui itself: a change there
+draws everything.
+
+Hashing over dirty flags: nothing a widget author writes can forget to mark
+itself, and every existing widget, sqIDE's and sqterm's included, works
+unchanged. The cost is a CPU paint pass when a frame is prepared; on an
+idle screen that is only when the loop wakes, and it allocates nothing.
+
+**Drawing it.** `Ui::paint( painter, area )` clips to the area and paints
+only the widgets whose `shown_` meets it. The Stage turns the area into
+whole pixels and keeps the last three frames' (`Drawing::Redraw`): with
+`EGL_EXT_buffer_age` the buffer about to be drawn holds a frame `age` old,
+so what changed since then is drawn too (unknown age, or older than three:
+all of it). It clears only that box (`Context::clear_area`, a scissored
+clear) and tells the compositor what changed
+(`eglSwapBuffersWithDamageKHR`, through `Context::set_damage`).
+
+**Sleeping.** `Application` gained five hooks, defaults keeping the old
+behaviour for any other platform: `idle_wait()` (0: a frame at once; max:
+until something happens), `wake_fd()` and `woke()` (the Telegraph's
+eventfd, watched on the looper), `needs_render()` (false: no render, no
+swap) and `redraw_all()`. The App asks the Stage: 0 while a layout, a
+screen change or a send to the model is waiting, and for one frame after
+any frame that drew; else the soonest frame a widget asked for
+(`RootGroup::frame_due`, kept until it comes), or max. A model on the UI
+thread runs in the frames, so it never sleeps; one on its own thread wakes
+the UI through `TelegraphUi::ready_to_sleep()` and the wake descriptor.
+
+The template's loop waits that long in `ALooper_pollOnce`. Woken, it first
+gives the App the time asleep (`catch_up`), then the input that woke it, so
+timers waited for count it and what the input starts starts from now. The
+Console, a new window, a resize, a redraw request and regained focus draw
+everything. While the keyboard is up the safe area is measured every half
+second, by time rather than by frames.
+
+Sizes: `Drawing` +120 (`Redraw` 88, the Ui's signature and pending damage
+24, the root's next frame 8); `Stage` and `App` unchanged; 16 bytes a
+widget. Measured in `gui/test/redraw_test.cpp` and `stage/test/stage_test.cpp`:
+an idle second draws 0 of 60 frames (was 60), a half-second blink 2, and an
+idle frame allocates nothing.
+

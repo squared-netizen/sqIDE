@@ -65,6 +65,9 @@ public:
                 if (held_) {
                     held_();
                 }
+            } else {
+                // Held still, nothing moves: a frame when it is a long press.
+                this->request_frame_in(hold_seconds - held_for_);
             }
         }
     }

@@ -15,6 +15,8 @@ namespace {
 
 /// Autosave: this long after the last edit.
 constexpr double autosave_after = 2.0;
+/// A pause in typing this long asks the server for completions.
+constexpr double complete_after = 0.3;
 
 /// What a file's edits are sent to: its workspace's language server, its path.
 struct Sync {
@@ -493,7 +495,9 @@ void NativeCode::follow_server(double delta_seconds) {
     // A pause in typing a name (or after `.`, `->`, `::`): its completions asked.
     if (typed_ >= 0.0) {
         typed_ += delta_seconds;
-        if (typed_ >= 0.3) {
+        if (typed_ < complete_after) {
+            request_frame_in(complete_after - typed_);  // the pause's end, the screen still
+        } else {
             typed_ = -1.0;
             fill_completions();
             if (completions_->visible() || !completion_word_.empty()) {
@@ -937,6 +941,12 @@ void NativeCode::act(double delta_seconds) {
     fill_tabs();
     follow_server(delta_seconds);
     follow_vim();
+    if (OpenFiles* files = current()) {
+        const OpenFile* file = shown_file();
+        const bool waiting = files->lsp != nullptr || files->vim != nullptr ||
+                             (file != nullptr && !file->text->ready());
+        pipe_frames_.act(*this, delta_seconds, waiting);
+    }
     const bool symbols = setting(code_symbols_key, false);
     if (symbols != symbols_->visible()) {
         symbols_->set_visible(symbols);
@@ -949,9 +959,16 @@ void NativeCode::act(double delta_seconds) {
             if (setting(code_autosave_key, false)) {
                 save();
             }
+        } else {
+            request_frame_in(autosave_after - idle_);  // the save on time, the screen still
         }
     }
     sq::gui::Widget::act(delta_seconds);
+}
+
+void NativeCode::input_capture(sq::gui::InputEvent& event) {
+    pipe_frames_.poked();
+    sq::gui::Widget::input_capture(event);
 }
 
 void NativeCode::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {

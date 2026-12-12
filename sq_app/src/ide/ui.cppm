@@ -35,6 +35,40 @@ inline void paint_background(sq::gui::Painter& painter, const sq::gui::Skin& ski
     return r.width > 0.0F && x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
 }
 
+/// The frames a client on pipes needs (nvim, a language server). Its threads
+/// read what it sends, but nothing they read wakes the app, which sleeps
+/// while nothing changes (squared 1.65.0): what came is taken in act(), so a
+/// frame has to come for it. A touch or a key asks the client something,
+/// and its answer comes within a moment: every frame for `awake_seconds`
+/// after one. Otherwise, while it runs, a frame every `poll_seconds`, for
+/// what it says unasked (a diagnostic, a message). A hidden screen asks for
+/// none (squared's request_frame).
+class PipeFrames {
+public:
+    static constexpr double awake_seconds = 0.5;
+    static constexpr double poll_seconds = 0.25;
+
+    /// A touch or a key went to the client's widget.
+    void poked() noexcept { awake_ = awake_seconds; }
+
+    /// From the widget's act(): the frame it needs next.
+    void act(sq::gui::Widget& widget, double delta_seconds, bool running) noexcept {
+        if (!running) {
+            awake_ = 0.0;
+            return;
+        }
+        if (awake_ > 0.0) {
+            awake_ -= delta_seconds;
+            widget.request_frame();
+            return;
+        }
+        widget.request_frame_in(poll_seconds);
+    }
+
+private:
+    double awake_ = 0.0;
+};
+
 // ---- navigation: Workspaces (the root), then Home, then a tool over it -------------------------
 
 /// Whether a workspace is open (Home is under the tool shown, or shown). UI thread.

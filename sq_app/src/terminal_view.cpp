@@ -313,6 +313,7 @@ void TerminalView::act(double delta_seconds) {
         list && list->sequence != sessions_sequence_) {
         sessions_sequence_ = list->sequence;
         drawers_dirty_ = true;  // their rows, and the right drawer's actions
+        request_frame();        // made at the next frame (the top of act)
         const std::string_view text(reinterpret_cast<const char*>(list->bytes.data()),
                                     list->bytes.size());
         sessions_.clear();
@@ -365,6 +366,9 @@ void TerminalView::act(double delta_seconds) {
                       .rows = view_->rows()},
                      out);
         to_program(out);
+        if (program_.flinging()) {
+            request_frame();  // a step may send nothing, and then nothing changes
+        }
     }
     // A selection's text the Shell made: the clipboard's now.
     if (const auto copied = stage_.telegraph().snapshot(addresses::copied);
@@ -394,6 +398,9 @@ void TerminalView::act(double delta_seconds) {
         }
     }
     send_paste();
+    if (pasted_ < paste_.size()) {
+        request_frame();  // the rest of a paste, as the rings take it
+    }
     if (pressing_ && !moved_) {
         held_ += delta_seconds;
         if (held_ >= long_press_seconds) {
@@ -404,6 +411,9 @@ void TerminalView::act(double delta_seconds) {
                 program_touch_ = false;
             }
             long_press();
+        } else {
+            // Held still, nothing moves: a frame when it is a long press.
+            request_frame_in(long_press_seconds - held_);
         }
     }
     follow_finger(delta_seconds);
@@ -1103,6 +1113,10 @@ void TerminalView::follow_finger(double delta_seconds) noexcept {
             scrolled_ = back;
             static_cast<void>(stage_.telegraph().do_(addresses::scroll, scrolled_));
         }
+    }
+    if (step != 0) {
+        // The finger still at the edge: the next line on time, though it does not move.
+        request_frame_in(edge_scroll_seconds - scroll_wait_);
     }
     // A long press's word stays whole until the finger leaves it.
     const sq::term::TextPoint at = point_at(finger_x_, y);

@@ -34,6 +34,12 @@ class Widget : public Group
         /** @brief Identifier published for actor_cast<Widget>(). */
         static constexpr ActorInterfaceId actor_interface_id = 0x57'44'47'54U;
 
+        /**
+         * @brief How far a finger moves, in logical units, before it drags:
+         * nearer, a lift is a tap (intercept_pointer(), keeps_drag()).
+         */
+        static constexpr float touch_slop = 8.0F;
+
         ~Widget() override = default;
 
         /**
@@ -152,6 +158,36 @@ class Widget : public Group
      * @return true when the event was handled and should stop propagating.
      */
         virtual bool pointer_event( const PointerEvent &event );
+
+        /**
+     * @brief See a pointer on its way to a widget inside this one, before
+     * that widget sees it, and take it if it is this one's: a scroll pane
+     * takes a finger that drags along it from a button, so the drag scrolls
+     * and the button never clicks.
+     *
+     * Offered every pointer event of a pointer that goes to a widget inside
+     * this one. Once it has moved more than `touch_slop` from where it went
+     * down, a move that a widget inside keeps (that widget, or one between it
+     * and this: keeps_drag()) comes as a `PointerAction::cancel` instead:
+     * the pointer is not this one's. Allocates nothing; the base takes
+     * nothing.
+     * @param event Pointer payload, in this widget's local coordinates.
+     * @return true to take the pointer: the widget it was going to is sent a
+     * `PointerAction::cancel` (it lets go, unclicked), and this pointer's
+     * later events, to its up, come to this widget's pointer_event().
+     */
+        virtual bool intercept_pointer( const PointerEvent &event );
+
+        /**
+     * @brief Whether a drag on this widget, or on one inside it, stays its
+     * own: no widget around it takes the pointer (intercept_pointer()). True
+     * for what a finger drags itself (a joystick, a pad, a text area); a
+     * scroll pane keeps the drags along what it scrolls. The base says no.
+     * @param dx How far the pointer has gone across since it went down, in
+     * logical units (more than `touch_slop` this way or `dy`).
+     * @param dy How far it has gone down since.
+     */
+        [[nodiscard]] virtual bool keeps_drag( float dx, float dy ) const noexcept;
 
         /**
      * @brief Take a two-finger pinch that starts over this widget, instead of
@@ -297,11 +333,51 @@ class Widget : public Group
             return static_cast<bool>( tooltip_factory_ );
         }
 
+        /**
+     * @brief Ask for the next frame: the screen is drawn only when something
+     * changed, and the app sleeps between, so a widget that changes with
+     * time (an animation, a timer) asks for each frame it needs, from act().
+     *
+     * What a widget changes on input or from act() and then draws
+     * differently is found by itself (the Ui compares what each widget
+     * draws, frame to frame), and one more frame comes after any that drew
+     * something: an act() that moves a little each frame needs no call. A
+     * widget that is hidden (its own or a parent's set_visible(false): a tab
+     * not chosen), or was not on the screen at the last frame, asks for
+     * nothing. Allocates nothing.
+     */
+        void request_frame() noexcept { request_frame_in( 0.0 ); }
+
+        /**
+     * @brief Ask for a frame `seconds` from now, or sooner if one is asked
+     * for already: a timer (a long press, a caret's blink). The frame's
+     * act() asks again if it wants more. As request_frame(), a hidden widget
+     * asks for nothing.
+     * @param seconds How long from now; 0 or less, the next frame.
+     */
+        void request_frame_in( double seconds ) noexcept;
+
+        /**
+     * @brief Draw this widget again at the next frame even if it draws as it
+     * did: for a change the Ui cannot see in what it draws (the pixels of a
+     * texture it draws, changed in place). Allocates nothing.
+     */
+        void repaint() noexcept { repaint_ = true; }
+
     private:
         friend class Ui;
         bool layout_valid_{ false };
         bool enabled_{ true };
+        /// Drawn at the last frame (Ui::sign): on the screen, its area `shown_`.
+        bool painted_{ false };
+        /// repaint() was called: drawn again at the next frame.
+        bool repaint_{ false };
         TooltipFactory tooltip_factory_;
+        /// What it drew at the last frame, as a hash of its painter calls.
+        std::uint64_t signature_{ 0 };
+        /// Where on the screen it drew, in whole logical units: left, top,
+        /// right, bottom, clipped to its parents.
+        std::array<std::int16_t, 4> shown_{};
 
     protected:
         /** @brief Lay out again: the size changed. */
@@ -312,6 +388,13 @@ class Widget : public Group
      * @param event GUI input event to adapt.
      */
         void input_event( InputEvent &event ) override;
+
+        /**
+     * @brief Offer a pointer on its way to a widget inside this one to
+     * intercept_pointer(), and claim it when that takes it.
+     * @param event GUI input event in its capture phase.
+     */
+        void input_capture( InputEvent &event ) override;
 };
 
 /**
