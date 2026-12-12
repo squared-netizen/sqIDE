@@ -159,6 +159,50 @@ and a second finger is a press of its own (`pointer_event`, its own
 `pointer_id`), not a pinch; the first is not cancelled. The Ui asks the
 widget under the first finger, then its parents.
 
+### A drag that scrolls
+
+A finger that goes down on a button in a `ScrollPane` or a `List` and moves
+more than `drag_slop` (8 units, `Widget::touch_slop`) along the way it scrolls scrolls
+it, and the button is sent `PointerAction::cancel`: it lets go, unclicked,
+wherever the finger is lifted. A tap, a finger that moves less, is the
+button's as before. A widget of your own needs nothing for this, if it lets
+go on a cancel as the framework's do.
+
+A pane scrolls up and down until told otherwise:
+
+```cpp
+auto strip = std::make_unique<sq::gui::ScrollPane>();
+strip->set_axes(sq::gui::ScrollAxes::horizontal);  // or ScrollAxes::both
+```
+
+A pane in a pane works as on a phone: each takes the drags its own way (a
+row of cards across, in a page up and down), and a pane that has scrolled
+as far as it goes passes the rest of the drag to the one around it.
+
+A container of your own that scrolls (or drags what is in it) takes a
+finger the same way, by overriding `intercept_pointer`: it is shown each
+pointer event on its way to a widget inside it, before that widget, and
+true takes the rest of that pointer, to its `pointer_event`.
+
+```cpp
+bool intercept_pointer(const sq::gui::PointerEvent& event) override
+{
+    if (event.action == sq::gui::PointerAction::down) {
+        down_x_ = event.x;  // a tap, maybe: the widget's
+        return false;
+    }
+    // Far enough across: mine, and the widget under the finger is cancelled.
+    return event.action == sq::gui::PointerAction::move &&
+           std::abs(event.x - down_x_) > slop;
+}
+```
+
+A widget a finger drags itself (a pad, a stick, a text area) says so with
+`keeps_drag( dx, dy )`, told how far the finger has gone since it went down:
+true, and a container around it is shown a cancel for that move instead.
+Say true only for the drags that are yours (a slider: `|dx| > |dy|`), and
+a pane around takes the others.
+
 ## Widget base
 
 | Type | Header | Purpose |
@@ -196,6 +240,34 @@ What every widget reads and none owns — the skin after it is changed, the
 layout classes — is invalidated with `invalidate_tree()`, which reaches every
 widget inside (`Ui::set_layout_class` and `LayoutView` call it) (1.48.0).
 
+### When the screen is drawn (1.65.0)
+
+The screen is drawn only when something on it changed, and only where it
+changed; between, the app sleeps until a touch, a timer a widget asked for,
+or the model sends. A widget needs nothing to be part of this: what it draws
+is compared frame to frame (the Ui hashes its painter calls), so a label
+given new text, a button pressed, a page scrolled or a panel moved is found
+and drawn again by itself, where it was and where it is.
+
+Three calls on `Widget`, all allocation-free, cover the rest:
+
+| Call | When |
+|---|---|
+| `request_frame()` | It changes with time and nothing else wakes the app: an animation's next step, from `act()` |
+| `request_frame_in( seconds )` | A timer: a long press, a caret's blink. The frame's `act()` asks again if it wants more |
+| `repaint()` | It draws differently with the same painter calls: a texture's pixels changed in place |
+
+A frame that drew is followed by one more, so an `act()` that moves
+something a little each frame keeps the frames coming without a call; ask
+when the change is not drawn yet (a timer counting down). A hidden widget
+(a tab not chosen, a closed drawer's panel, its own `set_visible(false)`) or
+one off the screen asks for nothing, and draws nothing: switching tabs draws
+the pane again, not the screen around it.
+
+`act( delta )` is told the real time since the last frame. After the app
+slept, the time asleep is given before the touch that woke it, so what a
+touch starts (a long press) starts from the touch.
+
 ## Leaf widgets
 
 | Type | Header | Purpose |
@@ -218,7 +290,7 @@ widget inside (`Ui::set_layout_class` and `LayoutView` call it) (1.48.0).
 | `LinearLayout` | `squared/gui/linear_layout.cppm` | Container stacking children along one axis with optional growth |
 | `Stack` | `squared/gui/stack.cppm` | Container overlaying children into the same box, later on top |
 | `MarginContainer` | `squared/gui/margin_container.cppm` | Container adding fixed insets around one child |
-| `ScrollPane` | `squared/gui/scroll_pane.cppm` | Container clipping and vertically scrolling a taller child. The child is as wide as the pane (its minimum, if that is wider), never its preferred width, and as tall as it is at that width (`height_for_width`): what wraps, wraps (1.47.1) |
+| `ScrollPane` | `squared/gui/scroll_pane.cppm` | Container clipping and vertically scrolling a taller child. The child is as wide as the pane (its minimum, if that is wider), never its preferred width, and as tall as it is at that width (`height_for_width`): what wraps, wraps (1.47.1). Dragged from anywhere in it: a finger that moves up or down more than `drag_slop` on a button scrolls, and the button lets go unclicked (1.64.0). `set_axes( ScrollAxes::horizontal )` (or `both`) scrolls it across too, the child at its preferred width; a pane in a pane passes on what it cannot scroll (1.64.0) |
 | `List` | `squared/gui/list.cppm` | A list of any length holding widgets only for the rows it shows, reused as it scrolls |
 
 **`List`** is what a layout's `list` node builds; the Stage binds it to a
