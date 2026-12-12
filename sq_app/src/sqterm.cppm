@@ -150,7 +150,10 @@ void set_drawer(Drawer drawer);
 /// The app's Settings (settings.cpp): its preferences (`app_id`'s, in its
 /// private files) opened, squared's Settings screen made over them and its
 /// sections applied (the zoom's range, pinch to zoom). In squared_main, once.
-void start_settings(sq::Stage& stage, std::string_view app_id);
+/// `default_look`, a built-in look's id (squared's Settings::set_default_look:
+/// "look.motif-light"), adds squared's Look section (`ui.look`) with that
+/// look until the person chooses one; empty (sqterm's), no Look section.
+void start_settings(sq::Stage& stage, std::string_view app_id, std::string_view default_look = {});
 /// The Settings screen shown: a drawer button's tap.
 void show_settings(sq::Stage& stage);
 /// The app's preferences (start_settings opened them); nullptr before, or

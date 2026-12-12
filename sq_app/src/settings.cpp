@@ -6,7 +6,9 @@
 // What squared gives every app: the UI's zoom, pinch to zoom and the zoom's
 // range, and Reset all. sqterm's own: Terminal, its font's size (what a
 // pinch on it keeps too). An app built on sqterm adds its own sections
-// after it (add_settings: sqIDE's Code).
+// after it (add_settings: sqIDE's Code), and may keep squared's Look section
+// too, with a default look of its own (start_settings' default_look: sqIDE's
+// Motif light). sqterm gives none, so it has no Look section.
 
 module sqterm;
 
@@ -33,7 +35,7 @@ bool add_settings(sq::SettingSection section) noexcept {
     return the_settings.has_value() && the_settings->add(section);
 }
 
-void start_settings(sq::Stage& stage, std::string_view app_id) {
+void start_settings(sq::Stage& stage, std::string_view app_id, std::string_view default_look) {
     if (the_settings.has_value()) {
         return;
     }
@@ -47,8 +49,15 @@ void start_settings(sq::Stage& stage, std::string_view app_id) {
     }
     the_preferences.emplace(std::move(*opened));
     // The Input section's keyboard on start: not the terminal's to read yet.
-    the_settings.emplace(stage, *the_preferences,
-                         sq::StandardSettings::zoom | sq::StandardSettings::preferences);
+    // Look only for an app that gives a default look.
+    sq::StandardSettings standard = sq::StandardSettings::zoom | sq::StandardSettings::preferences;
+    if (!default_look.empty()) {
+        standard = standard | sq::StandardSettings::look;
+    }
+    the_settings.emplace(stage, *the_preferences, standard);
+    if (!default_look.empty()) {
+        static_cast<void>(the_settings->set_default_look(default_look));
+    }
     static_cast<void>(the_settings->add({.title = "Terminal", .entries = terminal_entries}));
     the_settings->apply();
     stage.add<sq::SettingsScreen>();  // by its name: so Android can keep it
