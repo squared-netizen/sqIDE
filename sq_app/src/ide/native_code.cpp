@@ -2258,6 +2258,7 @@ void NativeCode::follow_editing() {
     view_->set_tab_width(static_cast<std::uint8_t>(std::lround(width)));
     view_->set_indent_tabs(kept->get_bool(code_indent_tabs_key, false));
     view_->set_auto_close(kept->get_bool(code_auto_close_key, true));
+    view_->set_wrap(kept->get_bool(code_wrap_key, false));
 }
 
 void NativeCode::act(double delta_seconds) {

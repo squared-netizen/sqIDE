@@ -53,6 +53,8 @@ inline constexpr std::string_view code_tab_width_key = "code.tab_width";
 inline constexpr std::string_view code_indent_tabs_key = "code.indent_tabs";
 /// Typing an opening bracket or quote puts its closer after it (on by default).
 inline constexpr std::string_view code_auto_close_key = "code.auto_close";
+/// Long lines wrapped at the view's edge (off by default: the view scrolls across).
+inline constexpr std::string_view code_wrap_key = "code.wrap";
 
 /// Show `file` (a workspace's, relative to it or absolute; empty: the one
 /// shown, or the workspace's main.cpp) natively, at `line` (1-based; 0: where
@@ -209,7 +211,7 @@ private:
     /// Vim mode's edits (nvim's, so the view's change callback is quiet):
     /// Autosave's pause started again, and in Insert mode completion's.
     void follow_vim_edits();
-    /// Settings' tab width, tabs or spaces and auto close, into the view
+    /// Settings' tab width, tabs or spaces, auto close and wrap, into the view
     /// when the preferences change.
     void follow_editing();
     /// Undo or redo: nvim's with Vim keys, the view's own without.
