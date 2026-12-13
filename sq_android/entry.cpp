@@ -1597,13 +1597,20 @@ struct Platform {
         send(event);
     }
 
-    /// What a paste reads the clipboard into; a longer clip is cut there.
-    std::array<char, 65536> paste_buffer{};
-
-    /// The clipboard, where typing goes: Ctrl+V and the Paste key.
+    /// The clipboard, where typing goes: Ctrl+V and the Paste key. Read
+    /// whole, into a string made for it and gone after (sized again if the
+    /// clip changed between the two reads).
     void paste() {
-        const std::size_t length = text.clip_text(paste_buffer);
-        type_text({paste_buffer.data(), length});
+        std::string pasted;
+        for (int read = 0; read < 3; ++read) {
+            const std::size_t whole = text.clip_read(pasted);
+            if (whole <= pasted.size()) {
+                pasted.resize(whole);
+                type_text(pasted);
+                return;
+            }
+            pasted.assign(whole, '\0');
+        }
     }
 
     /// What the UI thread took from the keyboard (dispatch_key_event), typed.
