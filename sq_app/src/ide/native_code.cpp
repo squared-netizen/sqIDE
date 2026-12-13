@@ -7,6 +7,7 @@ module sqide;
 import sqterm;
 import sq.code;
 import sq.files;
+import sq.nvim;
 import std;
 
 namespace sqide {
@@ -114,6 +115,8 @@ struct OpenFiles {
     std::unique_ptr<VimSink> vim_sink;
     /// The file nvim was last told to show.
     std::string vim_path;
+    /// nvim asked to quit (Vim keys turned off): asked once.
+    bool vim_quit_asked = false;
     bool lsp_tried = false;
     std::vector<OpenFile> files;
     std::size_t shown = 0;
@@ -273,6 +276,7 @@ void unsync_file(OpenFile& file) {
     open.vim_sink = std::move(sink);
     open.vim = std::move(vim);
     open.vim_path = file.path;
+    open.vim_quit_asked = false;
     return open.vim.get();
 }
 
@@ -397,11 +401,51 @@ constexpr std::string_view default_pins = "save,undo,redo,run,terminal";
 
 }  // namespace
 
+void quit_nvim_if_saved(sq::nvim::NvimClient& nvim) {
+    static constexpr std::string_view lua = R"lua(
+for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+  if vim.api.nvim_buf_is_loaded(buf) then
+    if vim.bo[buf].modified then return end
+    if vim.bo[buf].buftype == 'terminal' and vim.fn.jobwait({vim.bo[buf].channel}, 0)[1] == -1 then return end
+  end
+end
+-- The socket given up first, at once: the nvim started next listens there.
+for _, address in ipairs(vim.fn.serverlist()) do pcall(vim.fn.serverstop, address) end
+pcall(vim.cmd, 'qall')
+)lua";
+    nvim.notify("nvim_exec_lua",
+                {sq::data::JsonValue(lua), sq::data::JsonValue(sq::data::JsonValue::Array{})});
+}
+
+void stop_native_helpers(const std::string& workspace) {
+    const auto at = opened.find(workspace);
+    if (at == opened.end()) {
+        return;
+    }
+    OpenFiles& open = at->second;
+    // The server holds nothing of the person's: its files given again with
+    // the next one shown (sync_file).
+    for (OpenFile& file : open.files) {
+        unsync_file(file);
+    }
+    if (open.lsp != nullptr) {
+        open.lsp->stop();
+        open.lsp.reset();
+    }
+    open.lsp_tried = false;
+    if (open.vim != nullptr && open.vim->running()) {
+        quit_nvim_if_saved(open.vim->client());
+    }
+}
+
 bool open_native_file(sq::Stage& stage, const std::string& workspace, const std::string& file,
                       std::int64_t line) {
     sq::files::FileSystem* files = stage.files();
     if (files == nullptr || workspace.empty()) {
         return false;
+    }
+    if (!shown_workspace.empty() && shown_workspace != workspace) {
+        stop_native_helpers(shown_workspace);  // one workspace's clangd and nvim at a time
     }
     OpenFiles& open = opened[workspace];
     shown_workspace = workspace;
@@ -689,6 +733,12 @@ void NativeCode::follow_vim() {
         if (view_->key_sink() != nullptr) {
             view_->set_key_sink(nullptr);
             view_->set_caret_shape(sq::code::CaretShape::bar);
+        }
+        if (files != nullptr && files->vim != nullptr && !files->vim_quit_asked &&
+            !setting(code_vim_key, true) && files->vim->running()) {
+            // Vim keys off: nvim is not needed (it stays if anything in it is unsaved).
+            files->vim_quit_asked = true;
+            quit_nvim_if_saved(files->vim->client());
         }
         show_status(said_);  // a save that failed, else nothing
         return;
