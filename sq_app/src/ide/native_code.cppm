@@ -12,7 +12,9 @@
 //   Close All: a close that would lose unsaved changes asks first, Save and
 //   close or Close without saving), and the symbol row when Settings has it
 //   on (off by default): → = . '' "" () {} [] ; a pair puts both halves in,
-//   the caret between.
+//   the caret between. Under them, while the soft keyboard is up and
+//   Settings' key row is on: Esc, Tab, Ctrl (held for one key: the row's
+//   own, or with Vim keys the next one typed), the arrows and ':'.
 //   Saving is by hand (the right drawer's Save, Ctrl+S); Settings' Autosave
 //   saves two seconds after the typing stops. A save that fails says why
 //   over the tabs (nvim's error, with Vim keys).
@@ -171,6 +173,12 @@ private:
     void show_status(const std::string& said);
     /// The symbol row's buttons, made once.
     void make_symbols();
+    /// The key row's buttons (Esc, Tab, Ctrl, the arrows, ':'), made once.
+    void make_key_row();
+    /// A key row key to the view (with Ctrl when it is held, then let go).
+    void press(sq::app::Key key);
+    /// The key row's ':' to the view (Ctrl+: when Ctrl is held).
+    void press_colon();
     /// The shown file into the view (after a tab, a close, an open).
     void show();
     /// The language server's news: diagnostics into the view, completions
@@ -232,6 +240,7 @@ private:
     sq::code::CodeView* view_ = nullptr;
     Scroller* tabs_ = nullptr;
     Scroller* symbols_ = nullptr;
+    sq::gui::Table* key_row_ = nullptr;
     sq::gui::Widget* sheet_ = nullptr;
     sq::gui::ContextMenu* tab_menu_ = nullptr;  ///< a tab's context menu, while open
     std::string tab_held_;                      ///< the file whose tab was held
