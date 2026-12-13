@@ -1,8 +1,9 @@
 // sqIDE: the open workspace's files, as Code's left drawer shows them: a
 // tree of rows, a folder's opened with a tap (kept open for the process),
 // each with its type's icon; a file tapped is opened in Code. Held, a row
-// offers New file, New folder, Import… (a file from anywhere the app may
-// read, copied in), Copy path, Rename and Delete.
+// opens squared's context menu where the finger is: New file, New folder,
+// Import… (a file from anywhere the app may read, copied in), Copy path,
+// Rename and Delete. A tap away closes it.
 //
 // What the reference's file tree does (the Code screen's reference), in a
 // drawer: left is where, right is what.
@@ -17,12 +18,16 @@ import :scroller;
 
 export namespace sqide {
 
-/// A button that, held still for half a second, does `held` instead of its tap.
+/// A button that, held still for half a second, does `held` instead of its
+/// tap: told where the finger is, in the root's units (the screen's), for a
+/// context menu to open there.
 template <typename Base>
 class Held final : public Base {
 public:
+    using Action = std::function<void(float root_x, float root_y)>;
+
     template <typename... Args>
-    explicit Held(std::function<void()> held, Args&&... args)
+    explicit Held(Action held, Args&&... args)
         : Base(std::forward<Args>(args)...), held_(std::move(held)) {}
 
     bool pointer_event(const sq::gui::PointerEvent& event) override {
@@ -63,7 +68,8 @@ public:
             if (held_for_ >= hold_seconds) {
                 fired_ = true;
                 if (held_) {
-                    held_();
+                    const sq::gui::Rectangle at = sq::gui::root_bounds(*this);
+                    held_(at.x + x_, at.y + y_);
                 }
             } else {
                 // Held still, nothing moves: a frame when it is a long press.
@@ -75,7 +81,7 @@ public:
 private:
     static constexpr double hold_seconds = 0.5;
     static constexpr float slop = 12.0F;
-    std::function<void()> held_;
+    Action held_;
     double held_for_ = 0.0;
     float x_ = 0.0F;
     float y_ = 0.0F;
@@ -104,11 +110,28 @@ public:
     void act(double delta_seconds) override;
 
 private:
+    /// What the context menu offers.
+    enum Choice : std::uint32_t {
+        new_file,
+        new_folder,
+        import_file,
+        copy_path,
+        rename_it,
+        delete_it,  ///< asks first: another menu, Delete alone
+        delete_now  ///< Delete, as that menu asks
+    };
     /// The rows made again from the folders (in act: never from inside a row's tap).
     void fill();
     void add_rows(sq::gui::Table& rows, const std::string& folder, int depth);
-    /// What to do with `path` (held).
-    void ask(const std::string& path, bool folder);
+    /// What to do with `path`: held at (`root_x`, `root_y`), the menu opened there.
+    void ask(const std::string& path, bool folder, float root_x, float root_y);
+    /// `menu` opened where the row was held.
+    void open_menu(std::unique_ptr<sq::gui::ContextMenu> menu);
+    /// A menu item chosen: kept, and done in act (what it opens, a sheet or
+    /// another menu, would close with the menu if opened during its tap).
+    static void chosen(void* context, std::uint32_t id);
+    /// The item chosen, done for `held_path_`.
+    void choose(std::uint32_t id);
     /// A name for something new in, or for, `path`: `then` with it.
     void ask_name(std::string title, std::string start,
                   std::function<void(const std::string& name)> then);
@@ -121,6 +144,12 @@ private:
     Moved moved_;
     Scroller* scroller_ = nullptr;
     sq::gui::Widget* sheet_ = nullptr;
+    sq::gui::ContextMenu* menu_ = nullptr;  ///< the context menu, while open
+    std::string held_path_;                 ///< what the menu is for
+    bool held_folder_ = false;
+    float held_x_ = 0.0F;  ///< where it was held, in the tree's units
+    float held_y_ = 0.0F;
+    std::uint32_t chosen_ = sq::gui::ContextMenu::none;  ///< done in act
     bool dirty_ = true;
     std::uint64_t seen_changes_ = 0;  ///< an import's, from outside the tree
     std::string said_;                ///< what went wrong last, shown atop the tree

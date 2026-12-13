@@ -132,12 +132,15 @@ Code → "Vim in the terminal-grid view", off).
   - colours from a lexer, in the look's code palette.
 - **Under it**, over the keyboard:
   - nvim's status line (the command line, its messages, its mode);
-  - the open files' tabs (a dot on one with unsaved changes; held: Close
-    Current, Close Others, Close All);
+  - the open files' tabs (a dot on one with unsaved changes; held, squared's
+    context menu where the finger is: Close, Close others, Close all, in the
+    danger colour when they would lose unsaved changes);
   - the symbol row (Esc, → = . '' "" () {} []; off by default).
 - **The left drawer:** the workspace's card, then its file tree: type icons;
-  a folder opens with a tap; held, a row offers New file, New folder, Copy
-  path, Rename and Delete.
+  a folder opens with a tap; held, a row opens squared's context menu where
+  the finger is: New file, New folder, Import…, Copy path, Rename and Delete
+  (Delete asks once more, in a second menu). A tap away closes a menu; its
+  keys are the menu's own (j, k, Enter, an item's letter, Escape or q).
 - **The right drawer:** the pinned commands, then Commands…, a sheet with a
   search, the pinned commands (to reorder and unpin), and the sections with
   their counts (File, Edit, Run, Navigate, Vim).

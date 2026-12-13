@@ -109,8 +109,10 @@ private:
     void open_commands();
     /// The tabs made again (in act: never from inside one of their own taps).
     void fill_tabs();
-    /// A tab held: what to close.
-    void ask_close(std::size_t index);
+    /// Tab `index` held at (`root_x`, `root_y`): what to close, in a context menu there.
+    void ask_close(std::size_t index, float root_x, float root_y);
+    /// A close chosen in that menu, for the file held.
+    static void close_chosen(void* context, std::uint32_t id);
     /// The symbol row's buttons, made once.
     void make_symbols();
     /// The shown file into the view (after a tab, a close, an open).
@@ -139,6 +141,8 @@ private:
     Scroller* tabs_ = nullptr;
     Scroller* symbols_ = nullptr;
     sq::gui::Widget* sheet_ = nullptr;
+    sq::gui::ContextMenu* tab_menu_ = nullptr;  ///< a tab's context menu, while open
+    std::string tab_held_;                      ///< the file whose tab was held
     /// What the tabs show: each file's name and whether it is saved, and which is shown.
     std::string tabs_shown_;
     /// The files' generation the view shows (opening, closing move it on).

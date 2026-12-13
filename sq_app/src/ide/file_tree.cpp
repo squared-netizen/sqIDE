@@ -98,9 +98,12 @@ FileTree::FileTree(sq::Stage& stage, std::string root, Open open, Moved moved)
 }
 
 FileTree::~FileTree() {
-    if (sheet_ != nullptr) {
-        if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
+    if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
+        if (sheet_ != nullptr) {
             popups->close(*sheet_);
+        }
+        if (menu_ != nullptr) {
+            popups->close(*menu_);
         }
     }
 }
@@ -122,6 +125,11 @@ void FileTree::act(double delta_seconds) {
         said_ = import_said;
         dirty_ = true;
     }
+    if (chosen_ != sq::gui::ContextMenu::none) {
+        const std::uint32_t id = chosen_;
+        chosen_ = sq::gui::ContextMenu::none;
+        choose(id);
+    }
     if (dirty_) {
         fill();
     }
@@ -141,7 +149,7 @@ void FileTree::fill() {
     // The workspace itself, first: held, what to do in it (a new file at its root).
     const std::string root = root_;
     rows->add(std::make_unique<Held<sq::gui::Button>>(
-                  [this, root] { ask(root, true); },
+                  [this, root](float x, float y) { ask(root, true, x, y); },
                   std::filesystem::path(root_).filename().string() + "/"))
         .align(sq::gui::Alignment::start)
         .pad(2.0F);
@@ -172,7 +180,8 @@ void FileTree::add_rows(sq::gui::Table& rows, const std::string& folder, int dep
         const std::string path = entry.path().string();
         const bool open = folder_row && opened_folders.contains(path);
         auto row = std::make_unique<Held<sq::gui::Button>>(
-            [this, path, folder_row] { ask(path, folder_row); }, entry.path().filename().string(),
+            [this, path, folder_row](float x, float y) { ask(path, folder_row, x, y); },
+            entry.path().filename().string(),
             [this, path, folder_row] {
                 if (folder_row) {
                     // Opened or shut: the rows made again next frame.
@@ -231,68 +240,96 @@ std::function<void()> FileTree::closing(std::function<void()> then) {
     };
 }
 
-void FileTree::ask(const std::string& path, bool folder) {
-    auto body = std::make_unique<sq::gui::Table>();
-    const std::filesystem::path at(path);
-    auto title = std::make_unique<sq::gui::Label>(at.filename().string() + (folder ? "/" : ""));
-    body->add(std::move(title)).fill_x().grow_x().align(sq::gui::Alignment::start);
-    body->row();
+void FileTree::ask(const std::string& path, bool folder, float root_x, float root_y) {
+    const sq::gui::Rectangle at = sq::gui::root_bounds(*this);
+    held_path_ = path;
+    held_folder_ = folder;
+    held_x_ = root_x - at.x;
+    held_y_ = root_y - at.y;
+    auto menu = std::make_unique<sq::gui::ContextMenu>();
+    menu->set_title(std::filesystem::path(path).filename().string() + (folder ? "/" : ""));
     // New things go in a folder held, or beside a file held.
-    const std::string where = folder ? path : at.parent_path().string();
-    auto buttons = std::make_unique<sq::gui::Table>();
-    const auto button = [&](std::string label, std::function<void()> then) {
-        buttons->add(std::make_unique<sq::gui::Button>(std::move(label), closing(std::move(then))))
-            .fill_x()
-            .grow_x()
-            .pad(4.0F);
-        buttons->row();
-    };
-    button("New file", [this, where] {
-        ask_name("New file in " + std::filesystem::path(where).filename().string(), {},
-                 [this, where](const std::string& name) {
-                     const std::filesystem::path made = std::filesystem::path(where) / name;
-                     std::error_code error;
-                     if (std::filesystem::exists(made, error)) {
-                         said_ = name + " is there already";
-                     } else {
-                         std::ofstream out(made);
-                         said_ = out ? std::string() : made.string() + " cannot be made";
-                     }
-                     opened_folders.insert(where);
-                     dirty_ = true;
-                     if (said_.empty() && open_) {
-                         open_(made.string());
-                     }
-                 });
-    });
-    button("New folder", [this, where] {
-        ask_name("New folder in " + std::filesystem::path(where).filename().string(), {},
-                 [this, where](const std::string& name) {
-                     std::error_code error;
-                     std::filesystem::create_directory(std::filesystem::path(where) / name, error);
-                     said_ = error ? name + ": " + error.message() : std::string();
-                     opened_folders.insert(where);
-                     dirty_ = true;
-                 });
-    });
-    button("Import…", [this, where] {
-        // A file from anywhere the app may read (Downloads, shared storage),
-        // copied into this folder.
-        import_into = where;
-        sq::FileDialogOptions options;
-        options.mode = sq::FileDialogMode::open;
-        options.title = "Import into " + std::filesystem::path(where).filename().string();
-        options.folder = sq::FileDialog::shared_folder(stage_);
-        options.chosen = &imported;
-        static_cast<void>(sq::FileDialog::show(stage_, std::move(options)));
-    });
-    button("Copy path", [this, path] {
-        if (sq::app::ClipboardService* clip = stage_.clipboard()) {
-            clip->set_text(path);
-        }
-    });
+    menu->add(new_file, "New file", {}, {}, 'n');
+    menu->add(new_folder, "New folder", {}, {}, 'f');
+    menu->add(import_file, "Import…", {}, {}, 'i');
+    menu->add_separator();
+    menu->add(copy_path, "Copy path", {}, {}, 'c');
     if (path != root_) {
-        button("Rename", [this, path] {
+        menu->add(rename_it, "Rename", {}, {}, 'r');
+        menu->add_separator();
+        menu->add(delete_it, "Delete", {}, {.danger = true}, 'd');
+    }
+    open_menu(std::move(menu));
+}
+
+void FileTree::open_menu(std::unique_ptr<sq::gui::ContextMenu> menu) {
+    if (menu_ != nullptr) {
+        menu_->close();  // from act, never a tap: gone at once
+    }
+    menu->set_on_choose(&FileTree::chosen, this);
+    menu_ = sq::gui::ContextMenu::open(
+        std::move(menu), *this, held_x_, held_y_,
+        [](void* context) noexcept { static_cast<FileTree*>(context)->menu_ = nullptr; }, this);
+}
+
+void FileTree::chosen(void* context, std::uint32_t id) {
+    auto& self = *static_cast<FileTree*>(context);
+    self.chosen_ = id;
+    self.request_frame();
+}
+
+void FileTree::choose(std::uint32_t id) {
+    const std::string path = held_path_;
+    const bool folder = held_folder_;
+    const std::string where = folder ? path : std::filesystem::path(path).parent_path().string();
+    switch (id) {
+        case new_file:
+            ask_name("New file in " + std::filesystem::path(where).filename().string(), {},
+                     [this, where](const std::string& name) {
+                         const std::filesystem::path made = std::filesystem::path(where) / name;
+                         std::error_code error;
+                         if (std::filesystem::exists(made, error)) {
+                             said_ = name + " is there already";
+                         } else {
+                             std::ofstream out(made);
+                             said_ = out ? std::string() : made.string() + " cannot be made";
+                         }
+                         opened_folders.insert(where);
+                         dirty_ = true;
+                         if (said_.empty() && open_) {
+                             open_(made.string());
+                         }
+                     });
+            break;
+        case new_folder:
+            ask_name("New folder in " + std::filesystem::path(where).filename().string(), {},
+                     [this, where](const std::string& name) {
+                         std::error_code error;
+                         std::filesystem::create_directory(std::filesystem::path(where) / name,
+                                                           error);
+                         said_ = error ? name + ": " + error.message() : std::string();
+                         opened_folders.insert(where);
+                         dirty_ = true;
+                     });
+            break;
+        case import_file: {
+            // A file from anywhere the app may read (Downloads, shared
+            // storage), copied into this folder.
+            import_into = where;
+            sq::FileDialogOptions options;
+            options.mode = sq::FileDialogMode::open;
+            options.title = "Import into " + std::filesystem::path(where).filename().string();
+            options.folder = sq::FileDialog::shared_folder(stage_);
+            options.chosen = &imported;
+            static_cast<void>(sq::FileDialog::show(stage_, std::move(options)));
+            break;
+        }
+        case copy_path:
+            if (sq::app::ClipboardService* clip = stage_.clipboard()) {
+                clip->set_text(path);
+            }
+            break;
+        case rename_it:
             ask_name("Rename", std::filesystem::path(path).filename().string(),
                      [this, path](const std::string& name) {
                          const std::filesystem::path to =
@@ -309,40 +346,29 @@ void FileTree::ask(const std::string& path, bool folder) {
                          }
                          dirty_ = true;
                      });
-        });
-        button("Delete", [this, path, folder] {
-            auto confirm = std::make_unique<sq::gui::Table>();
-            auto question = std::make_unique<sq::gui::Label>(
-                "Delete " + std::filesystem::path(path).filename().string() +
-                (folder ? "/ and everything in it?" : "?"));
-            question->set_overflow(sq::gui::TextOverflow::wrap);
-            confirm->add(std::move(question)).fill_x().grow_x();
-            confirm->row();
-            confirm
-                ->add(std::make_unique<sq::gui::Button>(
-                    "Delete", closing([this, path] {
-                        std::error_code error;
-                        std::filesystem::remove_all(path, error);
-                        said_ = error ? path + ": " + error.message() : std::string();
-                        if (!error && moved_) {
-                            moved_(path, {});
-                        }
-                        dirty_ = true;
-                    })))
-                .fill_x()
-                .grow_x()
-                .pad(4.0F);
-            confirm->row();
-            confirm->add(std::make_unique<sq::gui::Button>("Cancel", closing({})))
-                .fill_x()
-                .grow_x()
-                .pad(4.0F);
-            show_sheet(std::move(confirm));
-        });
+            break;
+        case delete_it: {
+            // Asked once more, where it was held: Delete alone, a tap away keeps it.
+            auto confirm = std::make_unique<sq::gui::ContextMenu>();
+            confirm->set_title("Delete " + std::filesystem::path(path).filename().string() +
+                               (folder ? "/ and everything in it?" : "?"));
+            confirm->add(delete_now, "Delete", {}, {.danger = true}, 'd');
+            open_menu(std::move(confirm));
+            break;
+        }
+        case delete_now: {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+            said_ = error ? path + ": " + error.message() : std::string();
+            if (!error && moved_) {
+                moved_(path, {});
+            }
+            dirty_ = true;
+            break;
+        }
+        default:
+            break;
     }
-    button("Cancel", {});
-    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
-    show_sheet(std::move(body));
 }
 
 void FileTree::ask_name(std::string title, std::string start,
