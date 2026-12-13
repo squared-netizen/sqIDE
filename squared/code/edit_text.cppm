@@ -19,9 +19,12 @@ export namespace sq::code
  * TextBuffer's do. Edits wait for the file's lines all to be found
  * (`ready`): a file a second's walk long.
  *
- * `save` writes the text beside the file and renames it over it, so the
- * mapping (the old file, now unlinked) stays good, and a crash leaves the
- * old file or the new, never half of one. Lines are written with the
+ * `save` writes the text beside the file, flushes it to the disk, and
+ * renames it over it, so the mapping (the old file, now unlinked) stays
+ * good, and a crash or a power cut leaves the old file or the new, never
+ * half of one. The file keeps its permissions (a script stays executable),
+ * and a symbolic link stays a link: its target is written. A file with more
+ * than one hard link gets a name of its own. Lines are written with the
  * ending the file's first line had ("\r\n" or "\n").
  *
  * UI thread only (the MappedText's own thread aside).
@@ -71,6 +74,8 @@ class EditText final : public gui::TextModel
          * another editor that owns the text changed them (Vim mode: nvim's
          * buffer, mirrored). No undo step (the other editor keeps its own);
          * told to `set_on_edit` as an edit is. A first past the end adds.
+         * Lines at either end that are as they were are left alone: lines
+         * all as they were change nothing (not even `modified`).
          */
         void replace_lines( std::size_t first, std::size_t count, std::vector<std::string> lines );
         /** @brief The text is as its file now (the other editor wrote it). */
@@ -85,7 +90,11 @@ class EditText final : public gui::TextModel
         {
             return saved_ != state() || saved_outside_ != outside_;
         }
-        /** @brief Written to `path` (beside it, then renamed over it); false, with `why`, when not. */
+        /**
+         * @brief Written to `path` (beside it, flushed, then renamed over
+         * it; a link's target, with its permissions); false, with `why`,
+         * when not.
+         */
         bool save( const std::string &path, std::string &why );
 
     private:

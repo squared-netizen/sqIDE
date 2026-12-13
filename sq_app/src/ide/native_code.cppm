@@ -16,6 +16,9 @@
 //   Saving is by hand (the right drawer's Save, Ctrl+S); Settings' Autosave
 //   saves two seconds after the typing stops. A save that fails says why
 //   over the tabs (nvim's error, with Vim keys).
+//   A file changed on the disk while it is open (git, a formatter): read
+//   again when it has no edits here; when it has, said over the tabs, and a
+//   save asks first, Overwrite or Reload (nvim's own question, with Vim keys).
 //   With Vim keys, a paste goes to nvim whole (nvim_paste), not as keys.
 //
 // The glyphs are the terminal's (JetBrains Mono, sqterm::Glyphs), the
@@ -123,6 +126,15 @@ private:
     void ask_unsaved();
     /// What was chosen in that menu.
     static void unsaved_chosen(void* context, std::uint32_t id);
+    /// The open files looked at on the disk (every second): one changed
+    /// outside Code is read again when it has no edits here, and when it has,
+    /// said, and a save asks first (Vim keys: nvim's :checktime, nvim asks).
+    void check_disk(double delta_seconds);
+    /// The question before saving over a file changed on the disk: Overwrite,
+    /// Reload (its edits dropped), or Cancel, for the file in `disk_path_`.
+    void ask_disk();
+    /// What was chosen in that menu.
+    static void disk_chosen(void* context, std::uint32_t id);
     /// `said` in the status line over the tabs (empty: the line hidden).
     void show_status(const std::string& said);
     /// The symbol row's buttons, made once.
@@ -162,6 +174,10 @@ private:
     bool ask_unsaved_ = false;                      ///< the question to open at the next frame
     float ask_x_ = 0.0F;                            ///< where it opens, in this widget
     float ask_y_ = 0.0F;
+    sq::gui::ContextMenu* disk_menu_ = nullptr;  ///< the question before saving over a change
+    std::string disk_path_;                      ///< the file that question is about
+    bool ask_disk_ = false;                      ///< that question to open at the next frame
+    double disk_check_ = 0.0;                    ///< since the files were last looked at
     /// What the tabs show: each file's name and whether it is saved, and which is shown.
     std::string tabs_shown_;
     /// The files' generation the view shows (opening, closing move it on).
