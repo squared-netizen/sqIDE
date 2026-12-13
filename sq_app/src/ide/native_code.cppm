@@ -68,9 +68,9 @@ void stop_native_helpers(const std::string& workspace);
 /// The widget: the file shown, its tabs, the screens' drawers.
 class NativeCode final : public sq::gui::Widget {
 public:
-    /// At `font_units` logical units (Settings' Code font size), unless the
-    /// workspace keeps a size of its own (a pinch's).
-    NativeCode(sq::Stage& stage, float font_units);
+    /// At `percent` of `font_units` logical units: Settings' Code font size,
+    /// which a pinch sets too (followed when Settings changes it).
+    NativeCode(sq::Stage& stage, float font_units, int percent);
     ~NativeCode() override;
     NativeCode(const NativeCode&) = delete;
     NativeCode& operator=(const NativeCode&) = delete;
@@ -144,6 +144,9 @@ private:
     /// The question before saving over a file changed on the disk: Overwrite,
     /// Reload (its edits dropped), or Cancel, for the file in `disk_path_`.
     void ask_disk();
+    /// Settings' Code font size followed, and a pinch's size kept there once
+    /// the fingers have rested half a second.
+    void follow_font(double delta_seconds);
     /// What was chosen in that menu.
     static void disk_chosen(void* context, std::uint32_t id);
     /// `said` in the status line over the tabs (empty: the line hidden).
@@ -195,6 +198,14 @@ private:
     std::uint64_t shown_ = 0;
     /// The density the view was given its glyphs at.
     float pixels_per_unit_ = 0.0F;
+    /// Settings' Code font size: 100% is `font_units_`; read at the
+    /// preferences' `font_generation_`.
+    float font_units_ = 20.0F;
+    int font_percent_ = 100;
+    std::uint64_t font_generation_ = 0;
+    /// A pinch's size, and how long since it changed; negative: none to keep.
+    float zoom_size_ = 0.0F;
+    double zoom_wait_ = -1.0;
     /// Since the last edit, for Autosave; negative: nothing to save.
     double idle_ = -1.0;
     /// Since the last edit, for a completion's ask; negative: none to ask.

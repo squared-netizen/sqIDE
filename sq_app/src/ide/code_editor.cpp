@@ -1010,11 +1010,10 @@ std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage) {
         }
         if (sq::files::FileSystem* files = stage.files()) {
             if (const int percent = read_font(*files); percent > 0) {
-                return std::make_unique<NativeCode>(
-                    stage, font_units * static_cast<float>(percent) / 100.0F);
+                return std::make_unique<NativeCode>(stage, font_units, percent);
             }
         }
-        return std::make_unique<NativeCode>(stage, font_units);
+        return std::make_unique<NativeCode>(stage, font_units, 100);
     }
     return std::make_unique<CodeEditor>(stage);
 }
