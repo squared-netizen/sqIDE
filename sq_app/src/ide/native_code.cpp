@@ -157,6 +157,9 @@ struct OpenFile {
     float scroll_y = 0.0F;
 };
 
+/// The most of nvim's completion menu listed (its keys reach the rest).
+constexpr std::size_t most_vim_items = 50;
+
 /// Vim keys: what the view sends nvim. Keys, taps and typed text as nvim
 /// takes them (NvimMode), but text of more than one character with no
 /// modifier held is a paste (the view's Paste, Ctrl+V, a keyboard's clipboard
@@ -1306,7 +1309,59 @@ void NativeCode::show_status(const std::string& said) {
     }
 }
 
+void NativeCode::follow_vim_popup() {
+    OpenFiles* files = current();
+    const sq::nvim::NvimPopup* popup =
+        files != nullptr && vim_has(files, *view_) ? &files->vim->grid().popup() : nullptr;
+    if (popup == nullptr || !popup->shown) {
+        if (vim_popup_shown_) {
+            vim_popup_shown_ = false;
+            completions_->set_visible(false);
+            invalidate_layout();
+        }
+        return;
+    }
+    const std::uint32_t version = files->vim->grid().popup_version();
+    if (vim_popup_shown_ && version == vim_popup_seen_) {
+        return;
+    }
+    vim_popup_seen_ = version;
+    // nvim's own list in place of the server's: what its keys move through
+    // (Ctrl-N, Ctrl-P), the chosen one checked.
+    vim_popup_shown_ = true;
+    typed_ = -1.0;
+    completion_word_.clear();
+    auto list = std::make_unique<sq::gui::Table>();
+    const std::size_t count = std::min(popup->items.size(), most_vim_items);
+    for (std::size_t i = 0; i < count; ++i) {
+        const sq::nvim::NvimPopupItem& item = popup->items[i];
+        std::string label = item.word;
+        for (const std::string* more : {&item.kind, &item.menu}) {
+            if (!more->empty()) {
+                label += "  " + *more;
+            }
+        }
+        const auto at = static_cast<std::int64_t>(i);
+        auto button =
+            std::make_unique<sq::gui::ToggleButton>(std::move(label), at == popup->selected);
+        button->set_on_change([this, at](bool /*checked*/) {
+            // Put in and the menu closed, as Ctrl-Y on that item.
+            if (OpenFiles* open = current(); open != nullptr && open->vim != nullptr) {
+                open->vim->client().select_popup_item(at, true, true);
+            }
+        });
+        list->add(std::move(button)).fill_x().grow_x().pad(1.0F);
+        list->row();
+    }
+    static_cast<void>(completions_->set_content(std::move(list)));
+    completions_->set_visible(count > 0);
+    invalidate_layout();
+}
+
 void NativeCode::fill_completions() {
+    if (vim_popup_shown_) {
+        return;  // nvim's own menu is up: the server's list waits for it to close
+    }
     // The name being typed: the word before the caret; after `.`, `->` or
     // `::`, an empty one (every member).
     const sq::gui::TextPosition caret = view_->caret();
@@ -2292,6 +2347,7 @@ void NativeCode::act(double delta_seconds) {
     follow_server(delta_seconds);
     follow_vim();
     follow_vim_edits();
+    follow_vim_popup();
     if (OpenFiles* files = current()) {
         const OpenFile* file = shown_file();
         const bool waiting = files->lsp != nullptr || files->vim != nullptr ||
