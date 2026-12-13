@@ -279,6 +279,9 @@ void open_code_editor(sq::Stage& stage, std::string workspace, std::string file,
         session.reset();  // quit: started again
     }
     if (!session) {
+        // The native view's nvim listens on the same socket: asked to go
+        // first (it stays if anything in it is unsaved), its clangd with it.
+        stop_native_helpers(workspace);
         session = std::make_unique<Session>();
         start(stage, *session, workspace, file, line);
     }
@@ -997,6 +1000,14 @@ sq::SettingSection code_settings() noexcept {
 
 std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage) {
     if (!grid_view()) {
+        // The grid view's nvims are not shown now: asked to quit, so the
+        // native view's nvim has the socket (one with anything unsaved, or a
+        // terminal's job running, stays).
+        for (const auto& [workspace, session] : sessions) {
+            if (session != nullptr && session->nvim.running()) {
+                quit_nvim_if_saved(session->nvim);
+            }
+        }
         if (sq::files::FileSystem* files = stage.files()) {
             if (const int percent = read_font(*files); percent > 0) {
                 return std::make_unique<NativeCode>(

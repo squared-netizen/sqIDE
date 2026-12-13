@@ -35,6 +35,7 @@ import :scroller;
 import :file_tree;
 import :commands;
 import sq.code;
+import sq.nvim;
 
 export namespace sqide {
 
@@ -53,6 +54,16 @@ inline constexpr std::string_view code_symbols_key = "code.symbols";
 /// mapped. UI thread.
 bool open_native_file(sq::Stage& stage, const std::string& workspace, const std::string& file,
                       std::int64_t line);
+
+/// `nvim` asked to quit, unless a buffer has unsaved changes or a terminal's
+/// job is running: then it stays, and they with it.
+void quit_nvim_if_saved(sq::nvim::NvimClient& nvim);
+
+/// `workspace`'s native Code helpers stopped, as Code goes to another
+/// workspace or the grid view: its language server (started again with its
+/// next C or C++ file), and its nvim unless something in it is unsaved
+/// (started again when Vim keys need it).
+void stop_native_helpers(const std::string& workspace);
 
 /// The widget: the file shown, its tabs, the screens' drawers.
 class NativeCode final : public sq::gui::Widget {
