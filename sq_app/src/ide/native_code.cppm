@@ -9,11 +9,14 @@
 //   for the workspace).
 //   Under it, over the keyboard where the thumbs are: the open files' tabs
 //   (a dot on one with unsaved changes; held, Close Current, Close Others,
-//   Close All), and the symbol row when Settings has it on (off by
-//   default): → = . '' "" () {} [] ; a pair puts both halves in, the caret
-//   between.
+//   Close All: a close that would lose unsaved changes asks first, Save and
+//   close or Close without saving), and the symbol row when Settings has it
+//   on (off by default): → = . '' "" () {} [] ; a pair puts both halves in,
+//   the caret between.
 //   Saving is by hand (the right drawer's Save, Ctrl+S); Settings' Autosave
-//   saves two seconds after the typing stops.
+//   saves two seconds after the typing stops. A save that fails says why
+//   over the tabs (nvim's error, with Vim keys).
+//   With Vim keys, a paste goes to nvim whole (nvim_paste), not as keys.
 //
 // The glyphs are the terminal's (JetBrains Mono, sqterm::Glyphs), the
 // colours the look's (the skin's code style). The files are the process's:
@@ -99,7 +102,7 @@ private:
         sqterm::Glyphs& glyphs_;
     };
 
-    /// The shown file's edits written; said in the tab's place when they cannot be.
+    /// The shown file's edits written; why not in the status line when they cannot be.
     void save();
     /// Every open file's edits written (before a build).
     void save_all();
@@ -113,6 +116,15 @@ private:
     void ask_close(std::size_t index, float root_x, float root_y);
     /// A close chosen in that menu, for the file held.
     static void close_chosen(void* context, std::uint32_t id);
+    /// The open files `keep` says no to, closed; when any has unsaved
+    /// changes, asked first (at the next frame, in a menu at `x`, `y`).
+    void close_files(const std::function<bool(std::size_t)>& keep, float x, float y);
+    /// Save and close, Close without saving, or Cancel: for the files in `closing_`.
+    void ask_unsaved();
+    /// What was chosen in that menu.
+    static void unsaved_chosen(void* context, std::uint32_t id);
+    /// `said` in the status line over the tabs (empty: the line hidden).
+    void show_status(const std::string& said);
     /// The symbol row's buttons, made once.
     void make_symbols();
     /// The shown file into the view (after a tab, a close, an open).
@@ -143,6 +155,13 @@ private:
     sq::gui::Widget* sheet_ = nullptr;
     sq::gui::ContextMenu* tab_menu_ = nullptr;  ///< a tab's context menu, while open
     std::string tab_held_;                      ///< the file whose tab was held
+    float held_x_ = 0.0F;                       ///< where it was held, in this widget
+    float held_y_ = 0.0F;
+    sq::gui::ContextMenu* unsaved_menu_ = nullptr;  ///< the question before a close, while open
+    std::vector<std::string> closing_;              ///< the files a close waits on that answer for
+    bool ask_unsaved_ = false;                      ///< the question to open at the next frame
+    float ask_x_ = 0.0F;                            ///< where it opens, in this widget
+    float ask_y_ = 0.0F;
     /// What the tabs show: each file's name and whether it is saved, and which is shown.
     std::string tabs_shown_;
     /// The files' generation the view shows (opening, closing move it on).
@@ -161,7 +180,9 @@ private:
     std::string completion_word_;
     std::int64_t definition_asked_ = 0;
     std::uint64_t diagnostics_seen_ = ~std::uint64_t{0};
-    std::string said_;  ///< a save that failed, until the next
+    /// A save that failed ("Not saved: ..."), in the status line until a
+    /// save works or nothing is left unsaved.
+    std::string said_;
     /// The frames the server's and nvim's news need, and the shown file's
     /// lines as they are found: the app sleeps when nothing changes.
     PipeFrames pipe_frames_;
