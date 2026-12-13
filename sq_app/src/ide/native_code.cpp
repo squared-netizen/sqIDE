@@ -37,12 +37,50 @@ struct OpenFile {
     float scroll_y = 0.0F;
 };
 
+/// Vim keys: what the view sends nvim. Keys, taps and typed text as nvim
+/// takes them (NvimMode), but text of more than one character with no
+/// modifier held is a paste (the view's Paste, Ctrl+V, a keyboard's clipboard
+/// or Paste key): put in whole with nvim_paste, so Vim's mappings,
+/// abbreviations and auto-indent leave it as it was, and one undo takes it out.
+class VimSink final : public sq::code::KeySink {
+public:
+    explicit VimSink(sq::code::NvimMode& vim) noexcept : vim_(vim) {}
+
+    bool key(sq::app::Key key, sq::app::KeyModifiers modifiers) override {
+        return vim_.key(key, modifiers);
+    }
+    bool text(std::string_view text, sq::app::KeyModifiers modifiers) override {
+        const bool held = modifiers.control || modifiers.alt || modifiers.meta;
+        if (held || characters(text) < 2) {
+            return vim_.text(text, modifiers);
+        }
+        std::string pasted(text);
+        std::erase(pasted, '\r');  // the text's line endings are \n
+        vim_.client().notify("nvim_paste",
+                             {sq::data::JsonValue(std::move(pasted)), sq::data::JsonValue(false),
+                              sq::data::JsonValue(std::int64_t{-1})});
+        return true;
+    }
+    void tapped(sq::gui::TextPosition at) override { vim_.tapped(at); }
+
+private:
+    /// UTF-8's characters in `text`: its bytes that start one.
+    [[nodiscard]] static std::size_t characters(std::string_view text) noexcept {
+        return static_cast<std::size_t>(std::ranges::count_if(
+            text, [](char c) { return (static_cast<unsigned char>(c) & 0xC0U) != 0x80U; }));
+    }
+
+    sq::code::NvimMode& vim_;
+};
+
 /// A workspace's open files, and the one shown. The process's.
 struct OpenFiles {
     /// Its language server (clangd), started with its first C or C++ file.
     std::unique_ptr<sq::code::LspClient> lsp;
     /// Vim keys: its nvim, the view's text edited by it (over its RPC channel).
     std::unique_ptr<sq::code::NvimMode> vim;
+    /// What the view sends `vim` (the view's key sink while Vim keys have it).
+    std::unique_ptr<VimSink> vim_sink;
     /// The file nvim was last told to show.
     std::string vim_path;
     bool lsp_tried = false;
@@ -198,9 +236,58 @@ void unsync_file(OpenFile& file) {
     if (vim->start(options, *file.text)) {
         return nullptr;
     }
+    // The new sink made before the old one goes, so the view never finds
+    // the new at the old one's address and takes it for the one it has.
+    auto sink = std::make_unique<VimSink>(*vim);
+    open.vim_sink = std::move(sink);
     open.vim = std::move(vim);
     open.vim_path = file.path;
     return open.vim.get();
+}
+
+/// Whether Vim keys have `view`: nvim's buffer is its text, nvim writes it.
+[[nodiscard]] bool vim_has(const OpenFiles* files, const sq::code::CodeView& view) noexcept {
+    return files != nullptr && files->vim != nullptr && files->vim_sink != nullptr &&
+           view.key_sink() == files->vim_sink.get();
+}
+
+/// Vim keys: the buffers of `paths` written (`save`) or their changes
+/// dropped, then wiped from nvim, so a file opened again is the file on the
+/// disk. A buffer that cannot be written stays, with nvim's error in the
+/// status line. The one shown gives way to an empty buffer first, so nvim
+/// never shows another of the files and opens its tab again.
+void vim_close(sq::code::NvimMode& vim, const std::vector<std::string>& paths, bool save) {
+    static constexpr std::string_view lua = R"lua(
+local paths, save = ...
+local wanted = {}
+for _, path in ipairs(paths) do wanted[path] = true end
+for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+  local name = vim.api.nvim_buf_get_name(buf)
+  if wanted[name] and vim.api.nvim_buf_is_loaded(buf) then
+    local ok, err = true, nil
+    if save and vim.bo[buf].modified then
+      ok, err = pcall(vim.api.nvim_buf_call, buf, function() vim.cmd('update') end)
+    end
+    if ok then
+      if buf == vim.api.nvim_get_current_buf() then vim.cmd('enew!') end
+      pcall(vim.api.nvim_buf_delete, buf, { force = true })
+    else
+      local why = tostring(err)
+      why = why:match('E%d+: [^\n]*') or why:match('[^\n]*')
+      vim.api.nvim_err_writeln('Not saved: ' .. vim.fn.fnamemodify(name, ':t') .. ': ' .. why)
+    end
+  end
+end
+)lua";
+    sq::data::JsonValue::Array names;
+    names.reserve(paths.size());
+    for (const std::string& path : paths) {
+        names.emplace_back(path);
+    }
+    vim.client().notify("nvim_exec_lua",
+                        {sq::data::JsonValue(lua),
+                         sq::data::JsonValue(sq::data::JsonValue::Array{
+                             sq::data::JsonValue(std::move(names)), sq::data::JsonValue(save)})});
 }
 
 [[nodiscard]] bool setting(std::string_view key, bool fallback) {
@@ -250,6 +337,21 @@ void close_where(const std::function<bool(std::size_t)>& keep) {
     open->files = std::move(kept);
     open->shown = std::min(shown, open->files.empty() ? 0 : open->files.size() - 1);
     ++generation;
+}
+
+/// `file`'s edits written (the view's own, without Vim keys). False, and
+/// why in `said` for the status line, when they cannot be.
+[[nodiscard]] bool save_file(OpenFile& file, std::string& said) {
+    std::string why;
+    if (!file.text->save(file.path, why)) {
+        said = "Not saved: " + why;
+        std::println(std::cerr, "sqide: {}", why);
+        return false;
+    }
+    if (file.sync != nullptr) {
+        file.sync->lsp->saved(file.path);
+    }
+    return true;
 }
 
 /// The right drawer's pins until the person chooses their own.
@@ -392,6 +494,9 @@ NativeCode::~NativeCode() {
         if (tab_menu_ != nullptr) {
             popups->close(*tab_menu_);
         }
+        if (unsaved_menu_ != nullptr) {
+            popups->close(*unsaved_menu_);
+        }
     }
     // As the terminal's: the texture belongs to this activity's context.
     terminal_glyphs_.forget_texture();
@@ -456,24 +561,19 @@ void NativeCode::show() {
 }
 
 void NativeCode::save() {
-    if (OpenFiles* files = current();
-        files != nullptr && files->vim != nullptr && view_->key_sink() == files->vim.get()) {
-        files->vim->command("update");  // nvim's buffer is the text: it writes it
+    if (OpenFiles* files = current(); vim_has(files, *view_)) {
+        // nvim's buffer is the text: it writes it, and says in the status
+        // line when it cannot.
+        said_.clear();
+        files->vim->command("update");
         return;
     }
     OpenFile* file = shown_file();
     if (file == nullptr || !file->text->modified()) {
         return;
     }
-    std::string why;
-    if (!file->text->save(file->path, why)) {
-        said_ = why;
-        std::println(std::cerr, "sqide: {}", why);
-    } else {
+    if (save_file(*file, said_)) {
         said_.clear();
-        if (file->sync != nullptr) {
-            file->sync->lsp->saved(file->path);
-        }
     }
 }
 
@@ -524,8 +624,7 @@ void NativeCode::follow_server(double delta_seconds) {
 }
 
 void NativeCode::undo(bool redo) {
-    if (OpenFiles* files = current();
-        files != nullptr && files->vim != nullptr && view_->key_sink() == files->vim.get()) {
+    if (OpenFiles* files = current(); vim_has(files, *view_)) {
         files->vim->command(redo ? "redo" : "undo");  // nvim's undo: the text is its
         return;
     }
@@ -540,24 +639,22 @@ void NativeCode::follow_vim() {
             view_->set_key_sink(nullptr);
             view_->set_caret_shape(sq::code::CaretShape::bar);
         }
-        if (status_->visible()) {
-            status_->set_visible(false);
-            invalidate_layout();
-        }
+        show_status(said_);  // a save that failed, else nothing
         return;
     }
     sq::code::NvimMode* vim = vim_for(stage_, shown_workspace, *files, *file);
     if (vim == nullptr) {
+        show_status(said_);
         return;  // its lines not all found yet, or nvim would not start
     }
-    if (view_->key_sink() != vim) {
+    if (VimSink* sink = files->vim_sink.get(); view_->key_sink() != sink) {
         // nvim shows the file the tab shows, and its edits are mirrored there.
         if (files->vim_path != file->path) {
             vim->command("edit " + ex_escaped(file->path));
             files->vim_path = file->path;
         }
         vim->follow(file->path, *file->text);
-        view_->set_key_sink(vim);
+        view_->set_key_sink(sink);
     }
     vim->poll(*view_);
     if (const std::optional<std::string> other = vim->switched()) {
@@ -572,10 +669,16 @@ void NativeCode::follow_vim() {
         said = grid.cmdline().first + grid.cmdline().prompt + grid.cmdline().text;
     } else if (!grid.messages().empty()) {
         said = grid.messages().back().text;
+    } else if (!said_.empty()) {
+        said = said_;  // a save of the view's own that failed (a close's)
     } else {
         said = std::string(grid.showmode());
     }
-    if (said != status_->text()) {
+    show_status(said);
+}
+
+void NativeCode::show_status(const std::string& said) {
+    if (said != status_->text() || said.empty() == status_->visible()) {
         status_->set_text(said);
         status_->set_visible(!said.empty());
         invalidate_layout();
@@ -700,17 +803,16 @@ void NativeCode::save_all() {
     if (files == nullptr) {
         return;
     }
-    if (files->vim != nullptr && view_->key_sink() == files->vim.get()) {
-        files->vim->command("silent! wall");
+    said_.clear();
+    if (vim_has(files, *view_)) {
+        // Not `silent!`: a file nvim cannot write is said in the status line,
+        // not built as it was.
+        files->vim->command("silent wall");
         return;
     }
     for (OpenFile& file : files->files) {
-        std::string why;
-        if (file.text->modified() && !file.text->save(file.path, why)) {
-            said_ = why;
-            std::println(std::cerr, "sqide: {}", why);
-        } else if (file.sync != nullptr) {
-            file.sync->lsp->saved(file.path);
+        if (file.text->modified()) {
+            static_cast<void>(save_file(file, said_));  // what failed: said_, the last
         }
     }
 }
@@ -727,14 +829,17 @@ void NativeCode::make_commands() {
         {"save", "Save", "File", "Ctrl+S", [this] { save(); }},
         {"save_all", "Save all", "File", "", [this] { save_all(); }},
         {"close", "Close file", "File", "",
-         [] {
+         [this] {
              if (OpenFiles* open = current()) {
                  const std::size_t shown = open->shown;
-                 close_where([shown](std::size_t i) { return i != shown; });
+                 close_files([shown](std::size_t i) { return i != shown; }, width() / 2.0F,
+                             height() / 2.0F);
              }
          }},
         {"close_all", "Close all", "File", "",
-         [] { close_where([](std::size_t) { return false; }); }},
+         [this] {
+             close_files([](std::size_t) { return false; }, width() / 2.0F, height() / 2.0F);
+         }},
         {"undo", "Undo", "Edit", "Ctrl+Z", [this] { undo(false); }},
         {"redo", "Redo", "Edit", "Ctrl+Y", [this] { undo(true); }},
         {"select_all", "Select all", "Edit", "Ctrl+A", [this] { view_->select_all(); }},
@@ -830,6 +935,13 @@ namespace {
 /// What a tab's context menu offers.
 enum TabChoice : std::uint32_t { close_this, close_others, close_all };
 
+/// What the question before closing unsaved files offers.
+enum UnsavedChoice : std::uint32_t { save_close, discard, keep_open };
+
+[[nodiscard]] bool listed(const std::vector<std::string>& paths, const std::string& path) {
+    return std::ranges::find(paths, path) != paths.end();
+}
+
 }  // namespace
 
 void NativeCode::ask_close(std::size_t index, float root_x, float root_y) {
@@ -857,14 +969,16 @@ void NativeCode::ask_close(std::size_t index, float root_x, float root_y) {
         tab_menu_->close();  // from a hold (act), never a tap: gone at once
     }
     const sq::gui::Rectangle at = sq::gui::root_bounds(*this);
+    held_x_ = root_x - at.x;
+    held_y_ = root_y - at.y;
     tab_menu_ = sq::gui::ContextMenu::open(
-        std::move(menu), *this, root_x - at.x, root_y - at.y,
+        std::move(menu), *this, held_x_, held_y_,
         [](void* context) noexcept { static_cast<NativeCode*>(context)->tab_menu_ = nullptr; },
         this);
 }
 
 void NativeCode::close_chosen(void* context, std::uint32_t id) {
-    const auto& self = *static_cast<const NativeCode*>(context);
+    auto& self = *static_cast<NativeCode*>(context);
     const OpenFiles* files = current();
     if (files == nullptr) {
         return;
@@ -882,16 +996,115 @@ void NativeCode::close_chosen(void* context, std::uint32_t id) {
     // others), none (Close all). The tabs are made again in act.
     switch (id) {
         case close_this:
-            close_where([index](std::size_t i) { return i != index; });
+            self.close_files([index](std::size_t i) { return i != index; }, self.held_x_,
+                             self.held_y_);
             break;
         case close_others:
-            close_where([index](std::size_t i) { return i == index; });
+            self.close_files([index](std::size_t i) { return i == index; }, self.held_x_,
+                             self.held_y_);
             break;
         case close_all:
-            close_where([](std::size_t /*i*/) { return false; });
+            self.close_files([](std::size_t /*i*/) { return false; }, self.held_x_, self.held_y_);
             break;
         default:
             break;
+    }
+}
+
+void NativeCode::close_files(const std::function<bool(std::size_t)>& keep, float x, float y) {
+    const OpenFiles* files = current();
+    if (files == nullptr) {
+        return;
+    }
+    std::vector<std::string> closing;
+    bool unsaved = false;
+    for (std::size_t i = 0; i < files->files.size(); ++i) {
+        if (!keep(i)) {
+            closing.push_back(files->files[i].path);
+            unsaved = unsaved || files->files[i].text->modified();
+        }
+    }
+    if (!unsaved) {
+        close_where(keep);
+        return;
+    }
+    // Their edits would go with them: asked first, at the next frame (act),
+    // never from inside the tap or the menu that asked for the close.
+    closing_ = std::move(closing);
+    ask_x_ = x;
+    ask_y_ = y;
+    ask_unsaved_ = true;
+}
+
+void NativeCode::ask_unsaved() {
+    const OpenFiles* files = current();
+    if (files == nullptr) {
+        return;
+    }
+    std::vector<std::string> names;
+    for (const OpenFile& file : files->files) {
+        if (listed(closing_, file.path) && file.text->modified()) {
+            names.push_back(base_name(file.path));
+        }
+    }
+    if (names.empty()) {
+        // Saved since (Autosave, Vim's :w): nothing to lose now.
+        const std::vector<std::string> closing = std::exchange(closing_, {});
+        close_where(
+            [files, &closing](std::size_t i) { return !listed(closing, files->files[i].path); });
+        return;
+    }
+    auto menu = std::make_unique<sq::gui::ContextMenu>();
+    menu->set_title(names.size() == 1
+                        ? names.front() + " has unsaved changes"
+                        : std::to_string(names.size()) + " files have unsaved changes");
+    menu->add(save_close, "Save and close", {}, {}, 's');
+    menu->add(discard, "Close without saving", {}, {.danger = true}, 'd');
+    menu->add(keep_open, "Cancel", {}, {}, 'n');
+    menu->set_on_choose(&NativeCode::unsaved_chosen, this);
+    if (unsaved_menu_ != nullptr) {
+        unsaved_menu_->close();
+    }
+    unsaved_menu_ = sq::gui::ContextMenu::open(
+        std::move(menu), *this, ask_x_, ask_y_,
+        [](void* context) noexcept { static_cast<NativeCode*>(context)->unsaved_menu_ = nullptr; },
+        this);
+}
+
+void NativeCode::unsaved_chosen(void* context, std::uint32_t id) {
+    auto& self = *static_cast<NativeCode*>(context);
+    std::vector<std::string> closing = std::exchange(self.closing_, {});
+    OpenFiles* files = current();
+    if (files == nullptr || (id != save_close && id != discard)) {
+        return;  // Cancel: every file stays open, its edits with it
+    }
+    const bool save = id == save_close;
+    if (vim_has(files, *self.view_)) {
+        // nvim's buffers are the text: nvim writes them or drops them.
+        std::vector<std::string> unsaved;
+        for (const OpenFile& file : files->files) {
+            if (listed(closing, file.path) && file.text->modified()) {
+                unsaved.push_back(file.path);
+            }
+        }
+        vim_close(*files->vim, unsaved, save);
+        if (listed(unsaved, files->vim_path)) {
+            files->vim_path.clear();  // nvim shows an empty buffer now
+        }
+    } else if (save) {
+        // A file that cannot be written stays open, why in the status line.
+        for (OpenFile& file : files->files) {
+            if (listed(closing, file.path) && file.text->modified() &&
+                !save_file(file, self.said_)) {
+                std::erase(closing, file.path);
+            }
+        }
+    }
+    close_where(
+        [files, &closing](std::size_t i) { return !listed(closing, files->files[i].path); });
+    if (std::ranges::none_of(files->files,
+                             [](const OpenFile& file) { return file.text->modified(); })) {
+        self.said_.clear();  // nothing left unsaved: a failure said before is over
     }
 }
 
@@ -957,6 +1170,10 @@ void NativeCode::act(double delta_seconds) {
         tabs_shown_.clear();  // checked as the files have it, not as a tap left it
     }
     fill_tabs();
+    if (ask_unsaved_) {
+        ask_unsaved_ = false;
+        ask_unsaved();
+    }
     follow_server(delta_seconds);
     follow_vim();
     if (OpenFiles* files = current()) {
