@@ -166,6 +166,9 @@ private:
     void follow_vim();
     /// Undo or redo: nvim's with Vim keys, the view's own without.
     void undo(bool redo);
+    /// With Vim keys on the file shown: `keys` sent to nvim from normal mode
+    /// (Top, End, Select all), true; else false, for the view to do it.
+    bool vim_keys(std::string_view keys);
 
     sq::Stage& stage_;
     sqterm::Glyphs& terminal_glyphs_;
