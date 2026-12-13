@@ -49,6 +49,94 @@ struct Stamp {
     return stamp;
 }
 
+/// Where `what` is next found at or after `from`, going on past the end
+/// from the top; nullopt: nowhere. Within lines (a find has no line break).
+[[nodiscard]] std::optional<sq::gui::TextPosition> find_after(const sq::gui::TextModel& model,
+                                                              std::string_view what,
+                                                              sq::gui::TextPosition from) {
+    const std::size_t lines = model.line_count();
+    if (what.empty() || lines == 0) {
+        return std::nullopt;
+    }
+    for (std::size_t k = 0; k <= lines; ++k) {
+        const std::size_t line = (from.line + k) % lines;
+        const std::string_view text = model.line(line);
+        const std::size_t start = k == 0 ? std::min(from.column, text.size()) : 0;
+        if (const std::size_t at = text.find(what, start); at != std::string_view::npos) {
+            return sq::gui::TextPosition{.line = line, .column = at};
+        }
+    }
+    return std::nullopt;
+}
+
+/// Where `what` is last found ending at or before `before`, going on back
+/// past the top from the end; nullopt: nowhere.
+[[nodiscard]] std::optional<sq::gui::TextPosition> find_before(const sq::gui::TextModel& model,
+                                                               std::string_view what,
+                                                               sq::gui::TextPosition before) {
+    const std::size_t lines = model.line_count();
+    if (what.empty() || lines == 0) {
+        return std::nullopt;
+    }
+    const std::size_t first = std::min(before.line, lines - 1);
+    for (std::size_t k = 0; k <= lines; ++k) {
+        const std::size_t line = (first + lines - (k % lines)) % lines;
+        std::string_view text = model.line(line);
+        if (k == 0) {
+            text = text.substr(0, std::min(before.column, text.size()));
+        }
+        if (const std::size_t at = text.rfind(what); at != std::string_view::npos) {
+            return sq::gui::TextPosition{.line = line, .column = at};
+        }
+    }
+    return std::nullopt;
+}
+
+/// How often `what` is found, and how many of those start before `at`.
+[[nodiscard]] std::pair<std::size_t, std::size_t> count_found(const sq::gui::TextModel& model,
+                                                              std::string_view what,
+                                                              sq::gui::TextPosition at) {
+    std::size_t all = 0;
+    std::size_t before = 0;
+    for (std::size_t line = 0; !what.empty() && line < model.line_count(); ++line) {
+        const std::string_view text = model.line(line);
+        for (std::size_t found = text.find(what); found != std::string_view::npos;
+             found = text.find(what, found + what.size())) {
+            ++all;
+            if (sq::gui::TextPosition{.line = line, .column = found} < at) {
+                ++before;
+            }
+        }
+    }
+    return {all, before};
+}
+
+/// `text` as nvim_input takes it: '<' starts a key's name, so it is <lt>.
+[[nodiscard]] std::string as_keys(std::string_view text) {
+    std::string keys;
+    for (const char c : text) {
+        if (c == '<') {
+            keys += "<lt>";
+        } else {
+            keys += c;
+        }
+    }
+    return keys;
+}
+
+/// `text` as Vim's pattern for itself (very nomagic: only a backslash is special),
+/// `delimiter` escaped too (0 for none).
+[[nodiscard]] std::string vim_pattern(std::string_view text, char delimiter) {
+    std::string pattern = "\\V";
+    for (const char c : text) {
+        if (c == '\\' || (delimiter != 0 && c == delimiter)) {
+            pattern += '\\';
+        }
+        pattern += c;
+    }
+    return pattern;
+}
+
 /// A file open in Code, and where it was left.
 struct OpenFile {
     std::string path;
@@ -979,6 +1067,7 @@ void NativeCode::make_commands() {
         {"test", "Test", "Run", "", build("test")},
         {"install", "Install", "Run", "", build("install")},
         {"line", "Go to line", "Edit", "", [this] { go_to_line(); }},
+        {"find", "Find and replace", "Edit", "", [this] { open_find(); }},
         {"definition", "Go to definition", "Navigate", "", [this] { go_to_definition(); }},
         {"home", "Home", "Navigate", "", [stage] { go_home(*stage); }},
         {"terminal", "Terminal", "Navigate", "",
@@ -1070,6 +1159,193 @@ void NativeCode::go_to_line() {
         [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
         &sheet_);
     static_cast<void>(stage_.focus(*typed));
+}
+
+void NativeCode::find_next(std::string_view what, bool back, sq::gui::Label& said) {
+    const sq::gui::TextModel* model = view_->model();
+    if (what.empty() || model == nullptr) {
+        return;
+    }
+    if (vim_keys(as_keys(std::string(back ? "?" : "/") + vim_pattern(what, back ? '?' : '/')) +
+                 "<CR>")) {
+        said.set_text({});  // nvim says where it is
+        return;
+    }
+    const sq::gui::TextPosition start = std::min(view_->anchor(), view_->caret());
+    const sq::gui::TextPosition end = std::max(view_->anchor(), view_->caret());
+    const std::optional<sq::gui::TextPosition> found =
+        back ? find_before(*model, what, start) : find_after(*model, what, end);
+    if (!found) {
+        said.set_text("Not found");
+        return;
+    }
+    view_->select(*found, {found->line, found->column + what.size()});
+    const auto [all, before] = count_found(*model, what, *found);
+    said.set_text(std::to_string(before + 1) + " of " + std::to_string(all));
+}
+
+void NativeCode::open_find() {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    if (popups == nullptr || view_->model() == nullptr) {
+        return;
+    }
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->close();
+    }
+    // What is selected, when it is on one line, is what to find.
+    std::string selected = view_->selected_text();
+    if (selected.find('\n') != std::string::npos) {
+        selected.clear();
+    }
+    auto body = std::make_unique<sq::gui::Table>();
+    const auto heading = [&body](std::string text) {
+        body->add(std::make_unique<sq::gui::Label>(std::move(text)))
+            .fill_x()
+            .grow_x()
+            .align(sq::gui::Alignment::start);
+        body->row();
+    };
+    heading("Find");
+    auto find_field = std::make_unique<sq::gui::TextField>(std::move(selected));
+    sq::gui::TextField* find = find_field.get();
+    body->add(std::move(find_field)).fill_x().grow_x().pad(4.0F);
+    body->row();
+    heading("Replace with");
+    auto replace_field = std::make_unique<sq::gui::TextField>();
+    sq::gui::TextField* replace = replace_field.get();
+    body->add(std::move(replace_field)).fill_x().grow_x().pad(4.0F);
+    body->row();
+    auto said_label = std::make_unique<sq::gui::Label>();
+    said_label->set_muted(true);
+    sq::gui::Label* said = said_label.get();
+    body->add(std::move(said_label)).fill_x().grow_x().pad(4.0F);
+    body->row();
+    const auto buttons = [&body](std::string left, sq::gui::Button::Callback left_tap,
+                                 std::string right, sq::gui::Button::Callback right_tap) {
+        auto row = std::make_unique<sq::gui::Table>();
+        row->add(std::make_unique<sq::gui::Button>(std::move(left), std::move(left_tap)))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+        row->add(std::make_unique<sq::gui::Button>(std::move(right), std::move(right_tap)))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+        body->add(std::move(row)).fill_x().grow_x();
+        body->row();
+    };
+    buttons(
+        "Previous", [this, find, said] { find_next(find->text(), true, *said); }, "Next",
+        [this, find, said] { find_next(find->text(), false, *said); });
+    buttons(
+        "Replace",
+        [this, find, replace, said] {
+            const std::string what = find->text();
+            const std::string with = replace->text();
+            if (what.empty()) {
+                return;
+            }
+            if (OpenFiles* files = current(); vim_has(files, *view_)) {
+                // The search set to it, then nvim's cgn: the one at the
+                // cursor, else the next, changed (and . does it again).
+                const std::string pattern = vim_pattern(what, 0);
+                std::string quoted;
+                for (const char c : pattern) {
+                    quoted += c;
+                    if (c == '\'') {
+                        quoted += '\'';
+                    }
+                }
+                static_cast<void>(
+                    vim_keys(":let @/='" + as_keys(quoted) + "'<CR>cgn" + as_keys(with) + "<Esc>"));
+                said->set_text({});
+                return;
+            }
+            // The selection, when it is what to find, replaced; then the next selected.
+            if (sq::code::EditText* text = view_->text();
+                text != nullptr && view_->editable() && view_->selected_text() == what) {
+                const sq::gui::TextPosition at =
+                    text->replace_range(view_->anchor(), view_->caret(), with);
+                view_->set_caret(at);
+                idle_ = 0.0;
+                typed_ = 0.0;
+            }
+            find_next(what, false, *said);
+        },
+        "Replace all",
+        [this, find, replace, said] {
+            const std::string what = find->text();
+            const std::string with = replace->text();
+            const sq::gui::TextModel* model = view_->model();
+            if (what.empty() || model == nullptr) {
+                return;
+            }
+            if (OpenFiles* files = current(); vim_has(files, *view_)) {
+                std::string put;
+                for (const char c : with) {
+                    if (c == '\\' || c == '/' || c == '&' || c == '~') {
+                        put += '\\';
+                    }
+                    put += c;
+                }
+                static_cast<void>(
+                    vim_keys(as_keys(":%s/" + vim_pattern(what, '/') + "/" + put + "/g") + "<CR>"));
+                said->set_text({});
+                return;
+            }
+            sq::code::EditText* text = view_->text();
+            if (text == nullptr || !view_->editable()) {
+                return;
+            }
+            // The whole text made again and put in at once: one undo step.
+            std::string all;
+            std::size_t replaced = 0;
+            for (std::size_t line = 0; line < model->line_count(); ++line) {
+                const std::string_view from = model->line(line);
+                std::size_t done = 0;
+                for (std::size_t at = from.find(what); at != std::string_view::npos;
+                     at = from.find(what, done)) {
+                    all.append(from.substr(done, at - done));
+                    all += with;
+                    done = at + what.size();
+                    ++replaced;
+                }
+                all.append(from.substr(done));
+                if (line + 1 < model->line_count()) {
+                    all += '\n';
+                }
+            }
+            if (replaced == 0) {
+                said->set_text("Not found");
+                return;
+            }
+            const sq::gui::TextPosition caret = view_->caret();
+            const std::size_t last = model->line_count() - 1;
+            static_cast<void>(text->replace_range({0, 0}, {last, model->line(last).size()}, all));
+            view_->set_caret(text->clamp(caret));
+            idle_ = 0.0;
+            typed_ = 0.0;
+            said->set_text(std::to_string(replaced) + " replaced");
+        });
+    sq::gui::Widget** sheet = &sheet_;
+    body->add(std::make_unique<sq::gui::Button>("Close",
+                                                [popups, sheet] {
+                                                    if (*sheet != nullptr) {
+                                                        popups->close(**sheet);
+                                                    }
+                                                }))
+        .fill_x()
+        .grow_x()
+        .pad(sq::gui::Insets{.top = sheet_margin});
+    if (sheet_ != nullptr) {
+        popups->close(*sheet_);
+    }
+    sheet_ = popups->open(
+        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
+        sq::gui::PopupPlace::sheet,
+        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
+        &sheet_);
+    static_cast<void>(stage_.focus(*find));
 }
 
 void NativeCode::open_commands() {
