@@ -37,6 +37,10 @@ constexpr std::array code_entries{
     sq::SettingEntry::toggle(code_grid_key, "Vim in the terminal-grid view (as before)", false),
     sq::SettingEntry::toggle(code_autosave_key, "Autosave (native editor)", false),
     sq::SettingEntry::toggle(code_symbols_key, "Symbol row under the tabs (native editor)", false),
+    sq::SettingEntry::number(code_tab_width_key, "Tab width (native editor)", 1.0, 8.0, 1.0, 4.0),
+    sq::SettingEntry::toggle(code_indent_tabs_key, "Indent with tabs (native editor)", false),
+    sq::SettingEntry::toggle(code_auto_close_key, "Close brackets and quotes (native editor)",
+                             true),
 };
 
 /// Code as nvim's terminal grid (Vim keys, and the grid view asked for);

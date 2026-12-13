@@ -47,6 +47,12 @@ inline constexpr std::string_view code_grid_key = "code.grid";
 inline constexpr std::string_view code_autosave_key = "code.autosave";
 /// The symbol row under the tabs (off by default).
 inline constexpr std::string_view code_symbols_key = "code.symbols";
+/// Columns a tab takes (4 by default).
+inline constexpr std::string_view code_tab_width_key = "code.tab_width";
+/// Tab and new indents put in tabs (off by default: spaces).
+inline constexpr std::string_view code_indent_tabs_key = "code.indent_tabs";
+/// Typing an opening bracket or quote puts its closer after it (on by default).
+inline constexpr std::string_view code_auto_close_key = "code.auto_close";
 
 /// Show `file` (a workspace's, relative to it or absolute; empty: the one
 /// shown, or the workspace's main.cpp) natively, at `line` (1-based; 0: where
@@ -180,6 +186,9 @@ private:
     /// Vim mode's edits (nvim's, so the view's change callback is quiet):
     /// Autosave's pause started again, and in Insert mode completion's.
     void follow_vim_edits();
+    /// Settings' tab width, tabs or spaces and auto close, into the view
+    /// when the preferences change.
+    void follow_editing();
     /// Undo or redo: nvim's with Vim keys, the view's own without.
     void undo(bool redo);
     /// With Vim keys on the file shown: `keys` sent to nvim from normal mode
@@ -229,6 +238,8 @@ private:
     /// The text nvim edits, and its version when last looked at.
     const sq::code::EditText* vim_text_ = nullptr;
     std::uint64_t vim_version_ = 0;
+    /// The preferences' generation the editing settings were read at.
+    std::uint64_t editing_generation_ = ~std::uint64_t{0};
     Scroller* completions_ = nullptr;
     /// nvim's command line, its last message, or its mode's: over the tabs.
     sq::gui::Label* status_ = nullptr;

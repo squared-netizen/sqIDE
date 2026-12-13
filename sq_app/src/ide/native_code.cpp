@@ -1848,6 +1848,18 @@ void NativeCode::follow_font(double delta_seconds) {
     }
 }
 
+void NativeCode::follow_editing() {
+    const sq::preferences::Preferences* kept = sqterm::preferences();
+    if (kept == nullptr || kept->generation() == editing_generation_) {
+        return;
+    }
+    editing_generation_ = kept->generation();
+    const double width = std::clamp(kept->get_number(code_tab_width_key, 4.0), 1.0, 8.0);
+    view_->set_tab_width(static_cast<std::uint8_t>(std::lround(width)));
+    view_->set_indent_tabs(kept->get_bool(code_indent_tabs_key, false));
+    view_->set_auto_close(kept->get_bool(code_auto_close_key, true));
+}
+
 void NativeCode::act(double delta_seconds) {
     if (shown_ != generation) {
         // The file shown before keeps where it was left.
@@ -1875,6 +1887,7 @@ void NativeCode::act(double delta_seconds) {
     }
     check_disk(delta_seconds);
     follow_font(delta_seconds);
+    follow_editing();
     follow_server(delta_seconds);
     follow_vim();
     follow_vim_edits();
