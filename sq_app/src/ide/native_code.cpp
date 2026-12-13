@@ -978,6 +978,7 @@ void NativeCode::make_commands() {
         {"run", "Run", "Run", "", build("run")},
         {"test", "Test", "Run", "", build("test")},
         {"install", "Install", "Run", "", build("install")},
+        {"line", "Go to line", "Edit", "", [this] { go_to_line(); }},
         {"definition", "Go to definition", "Navigate", "", [this] { go_to_definition(); }},
         {"home", "Home", "Navigate", "", [stage] { go_home(*stage); }},
         {"terminal", "Terminal", "Navigate", "",
@@ -995,6 +996,80 @@ void NativeCode::make_commands() {
                                  }
                              }});
     }
+}
+
+void NativeCode::go_to_line() {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    const sq::gui::TextModel* model = view_->model();
+    if (popups == nullptr || model == nullptr) {
+        return;
+    }
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->close();
+    }
+    const std::size_t last = model->line_count();
+    auto body = std::make_unique<sq::gui::Table>();
+    body->add(std::make_unique<sq::gui::Label>("Go to line (1 to " + std::to_string(last) + ")"))
+        .fill_x()
+        .grow_x()
+        .align(sq::gui::Alignment::start);
+    body->row();
+    auto field = std::make_unique<sq::gui::TextField>(std::to_string(view_->caret().line + 1));
+    sq::gui::TextField* typed = field.get();
+    body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
+    body->row();
+    sq::gui::Widget** sheet = &sheet_;
+    auto buttons = std::make_unique<sq::gui::Table>();
+    buttons
+        ->add(std::make_unique<sq::gui::Button>(
+            "Go",
+            [this, popups, sheet, typed, last] {
+                // Digits only (spaces around them let be); past the end is the last line.
+                const std::string text = typed->text();
+                const std::size_t from = text.find_first_not_of(' ');
+                const std::size_t to = text.find_last_not_of(' ');
+                std::size_t line = 0;
+                if (from != std::string::npos) {
+                    const char* first = text.data() + from;
+                    const char* end = text.data() + to + 1;
+                    const auto [stop, error] = std::from_chars(first, end, line);
+                    if (error != std::errc{} || stop != end) {
+                        line = 0;
+                    }
+                }
+                // Closing the sheet frees this button and what it holds: kept first.
+                NativeCode* self = this;
+                line = std::min(line, last);
+                if (*sheet != nullptr) {
+                    popups->close(**sheet);
+                }
+                if (line != 0 && !self->vim_keys(std::to_string(line) + "G")) {
+                    self->view_->set_caret({line - 1, 0});
+                }
+            }))
+        .fill_x()
+        .grow_x()
+        .pad(4.0F);
+    buttons
+        ->add(std::make_unique<sq::gui::Button>("Cancel",
+                                                [popups, sheet] {
+                                                    if (*sheet != nullptr) {
+                                                        popups->close(**sheet);
+                                                    }
+                                                }))
+        .fill_x()
+        .grow_x()
+        .pad(4.0F);
+    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
+    if (sheet_ != nullptr) {
+        popups->close(*sheet_);
+    }
+    sheet_ = popups->open(
+        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
+        sq::gui::PopupPlace::sheet,
+        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
+        &sheet_);
+    static_cast<void>(stage_.focus(*typed));
 }
 
 void NativeCode::open_commands() {

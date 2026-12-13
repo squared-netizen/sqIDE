@@ -124,6 +124,9 @@ private:
     void make_commands();
     /// The Commands sheet: a search, the pinned, the sections.
     void open_commands();
+    /// Go to line: a sheet asking which line (1 to the last), the caret put
+    /// at its start (with Vim keys, nvim's `<n>G`).
+    void go_to_line();
     /// The tabs made again (in act: never from inside one of their own taps).
     void fill_tabs();
     /// Tab `index` held at (`root_x`, `root_y`): what to close, in a context menu there.
