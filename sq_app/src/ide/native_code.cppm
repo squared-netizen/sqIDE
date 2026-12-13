@@ -127,6 +127,13 @@ private:
     /// Go to line: a sheet asking which line (1 to the last), the caret put
     /// at its start (with Vim keys, nvim's `<n>G`).
     void go_to_line();
+    /// Find and replace: a sheet with what to find and what to put in its
+    /// place, kept up while the caret moves from one to the next (with Vim
+    /// keys, nvim's search, `cgn` and `:s`).
+    void open_find();
+    /// `what` found next (or, `back`, before) the selection, selected; how
+    /// many there are, said in `said`.
+    void find_next(std::string_view what, bool back, sq::gui::Label& said);
     /// The tabs made again (in act: never from inside one of their own taps).
     void fill_tabs();
     /// Tab `index` held at (`root_x`, `root_y`): what to close, in a context menu there.
