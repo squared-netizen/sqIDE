@@ -222,6 +222,8 @@ struct OpenFiles {
     /// nvim asked to quit (Vim keys turned off): asked once.
     bool vim_quit_asked = false;
     bool lsp_tried = false;
+    /// Started again after it stopped by itself, since the last by hand.
+    int lsp_restarts = 0;
     std::vector<OpenFile> files;
     std::size_t shown = 0;
     /// A line asked for (a problem tapped), 1-based; 0: none.
@@ -243,6 +245,11 @@ std::uint64_t generation = 1;
     return files == nullptr || files->shown >= files->files.size() ? nullptr
                                                                    : &files->files[files->shown];
 }
+
+/// How often the language server is checked for having stopped, and how
+/// many times it is started again before it is left stopped.
+constexpr double server_check_every = 2.0;
+constexpr int most_server_restarts = 3;
 
 /// The largest file given to the language server whole (bigger: colours by the lexer only).
 constexpr std::size_t most_lsp_bytes = std::size_t{8} << 20U;
@@ -500,6 +507,19 @@ pcall(vim.cmd, 'qall')
                 {sq::data::JsonValue(lua), sq::data::JsonValue(sq::data::JsonValue::Array{})});
 }
 
+/// The language server let go: the files given again, and the server
+/// started again, with the next frame's sync_file (when `again`).
+void drop_server(OpenFiles& open, bool again) {
+    for (OpenFile& file : open.files) {
+        unsync_file(file);
+    }
+    if (open.lsp != nullptr) {
+        open.lsp->stop();
+        open.lsp.reset();
+    }
+    open.lsp_tried = !again;
+}
+
 void stop_native_helpers(const std::string& workspace) {
     const auto at = opened.find(workspace);
     if (at == opened.end()) {
@@ -508,14 +528,7 @@ void stop_native_helpers(const std::string& workspace) {
     OpenFiles& open = at->second;
     // The server holds nothing of the person's: its files given again with
     // the next one shown (sync_file).
-    for (OpenFile& file : open.files) {
-        unsync_file(file);
-    }
-    if (open.lsp != nullptr) {
-        open.lsp->stop();
-        open.lsp.reset();
-    }
-    open.lsp_tried = false;
+    drop_server(open, true);
     if (open.vim != nullptr && open.vim->running()) {
         quit_nvim_if_saved(open.vim->client());
     }
@@ -850,6 +863,25 @@ void NativeCode::follow_server(double delta_seconds) {
     sq::code::LspClient* lsp = files->lsp.get();
     if (lsp == nullptr) {
         return;
+    }
+    // A server that stopped by itself (a crash, killed for memory): started
+    // again, a few times; then left stopped, and said once.
+    server_checked_ += delta_seconds;
+    if (server_checked_ >= server_check_every) {
+        server_checked_ = 0.0;
+        if (!lsp->running()) {
+            const bool again = files->lsp_restarts < most_server_restarts;
+            files->lsp_restarts += again ? 1 : 0;
+            forget_server();
+            drop_server(*files, again);
+            if (!again) {
+                show_note("Language server stopped",
+                          "clangd stopped " + std::to_string(most_server_restarts + 1) +
+                              " times, so it is left stopped. Restart language server starts "
+                              "it again.");
+            }
+            return;
+        }
     }
     lsp->poll();
     const OpenFile* shown = shown_file();
@@ -1368,6 +1400,34 @@ void NativeCode::show_status(const std::string& said) {
     }
 }
 
+void NativeCode::forget_server() {
+    // Its answers' ids start again from the new one's.
+    completion_asked_ = 0;
+    completion_shown_ = 0;
+    definition_asked_ = 0;
+    format_asked_ = 0;
+    rename_asked_ = 0;
+    hover_asked_ = 0;
+    references_asked_ = 0;
+    typed_ = -1.0;
+    view_->set_diagnostics({});
+    diagnostics_seen_ = ~std::uint64_t{0};
+    if (completions_->visible()) {
+        completions_->set_visible(false);
+        invalidate_layout();
+    }
+}
+
+void NativeCode::restart_server() {
+    OpenFiles* files = current();
+    if (files == nullptr) {
+        return;
+    }
+    files->lsp_restarts = 0;
+    forget_server();
+    drop_server(*files, true);
+}
+
 void NativeCode::fill_completions() {
     // The name being typed: the word before the caret; after `.`, `->` or
     // `::`, an empty one (every member).
@@ -1577,6 +1637,7 @@ void NativeCode::make_commands() {
         {"hover", "Show info", "Navigate", "", [this] { show_hover(); }},
         {"format", "Format file", "Edit", "", [this] { format_file(); }},
         {"rename", "Rename", "Edit", "", [this] { ask_rename(); }},
+        {"restart_server", "Restart language server", "Edit", "", [this] { restart_server(); }},
         {"home", "Home", "Navigate", "", [stage] { go_home(*stage); }},
         {"terminal", "Terminal", "Navigate", "",
          [stage] { go_terminal(*stage, InWorkspace::first_time); }},

@@ -184,6 +184,12 @@ private:
     /// The language server's news: diagnostics into the view, completions
     /// shown, a definition gone to (each frame).
     void follow_server(double delta_seconds);
+    /// What was asked of the language server, and its problems, dropped
+    /// (it stopped, or is started again).
+    void forget_server();
+    /// The language server started again (Restart language server): after
+    /// compile_commands.json changes, or once it was left stopped.
+    void restart_server();
     /// A gutter mark tapped: that line's problems, in a sheet.
     void show_problems(std::size_t line);
     /// The completion list made again for the word being typed (empty: away).
@@ -269,6 +275,8 @@ private:
     double idle_ = -1.0;
     /// Since the last edit, for a completion's ask; negative: none to ask.
     double typed_ = -1.0;
+    /// Since the language server was last checked for running.
+    double server_checked_ = 0.0;
     /// The text nvim edits, and its version when last looked at.
     const sq::code::EditText* vim_text_ = nullptr;
     std::uint64_t vim_version_ = 0;
