@@ -706,6 +706,17 @@ void NativeCode::follow_server(double delta_seconds) {
     }
 }
 
+bool NativeCode::vim_keys(std::string_view keys) {
+    OpenFiles* files = current();
+    if (!vim_has(files, *view_)) {
+        return false;
+    }
+    // From normal mode, whatever mode nvim was in: its cursor and selection
+    // are the view's, so the move is nvim's.
+    files->vim->client().input("<C-\\><C-n>" + std::string(keys));
+    return true;
+}
+
 void NativeCode::undo(bool redo) {
     if (OpenFiles* files = current(); vim_has(files, *view_)) {
         files->vim->command(redo ? "redo" : "undo");  // nvim's undo: the text is its
@@ -937,13 +948,26 @@ void NativeCode::make_commands() {
          }},
         {"undo", "Undo", "Edit", "Ctrl+Z", [this] { undo(false); }},
         {"redo", "Redo", "Edit", "Ctrl+Y", [this] { undo(true); }},
-        {"select_all", "Select all", "Edit", "Ctrl+A", [this] { view_->select_all(); }},
+        {"select_all", "Select all", "Edit", "Ctrl+A",
+         [this] {
+             if (!vim_keys("ggVG")) {
+                 view_->select_all();
+             }
+         }},
         {"cut", "Cut", "Edit", "Ctrl+X", [this] { static_cast<void>(view_->cut()); }},
         {"copy", "Copy", "Edit", "Ctrl+C", [this] { static_cast<void>(view_->copy()); }},
         {"paste", "Paste", "Edit", "Ctrl+V", [this] { static_cast<void>(view_->paste()); }},
-        {"top", "Go to the top", "Edit", "", [this] { view_->set_caret({0, 0}); }},
+        {"top", "Go to the top", "Edit", "",
+         [this] {
+             if (!vim_keys("gg0")) {
+                 view_->set_caret({0, 0});
+             }
+         }},
         {"end", "Go to the end", "Edit", "",
          [this] {
+             if (vim_keys("G$")) {
+                 return;
+             }
              if (const sq::gui::TextModel* model = view_->model()) {
                  view_->set_caret(
                      {model->line_count() - 1, model->line(model->line_count() - 1).size()});
