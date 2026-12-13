@@ -154,6 +154,10 @@ Code → "Vim in the terminal-grid view", off).
   clipboard, undo, Enter keeping the indent.
 - **Saving** is by hand (Save, Ctrl+S, `:w`). Settings' Autosave saves two
   seconds after the typing stops.
+- **With Vim keys**, nvim's own completion menu (Ctrl-N, Ctrl-X Ctrl-O) is
+  the same list under the caret (`ext_popupmenu`): its chosen item checked
+  as Ctrl-N and Ctrl-P move, a tap puts one in (`nvim_select_popupmenu_item`).
+  While it is up, the server's list waits.
 - **clangd** (llvm-tools'), when it is installed, gets every C and C++ file
   and its edits (`LspClient`):
   - its problems are marked in the gutter and underlined (a tap on a mark

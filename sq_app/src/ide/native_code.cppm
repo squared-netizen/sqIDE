@@ -225,6 +225,10 @@ private:
     /// Vim mode's edits (nvim's, so the view's change callback is quiet):
     /// Autosave's pause started again, and in Insert mode completion's.
     void follow_vim_edits();
+    /// nvim's completion menu (Ctrl-N, Ctrl-X Ctrl-O, its own popups),
+    /// which nvim leaves to the app: the completions list shows it, its
+    /// pick sent back with nvim_select_popupmenu_item.
+    void follow_vim_popup();
     /// Settings' tab width, tabs or spaces, auto close and wrap, into the view
     /// when the preferences change.
     void follow_editing();
@@ -288,6 +292,10 @@ private:
     std::int64_t completion_asked_ = 0;
     std::int64_t completion_shown_ = 0;
     std::string completion_word_;
+    /// nvim's menu shown in the completions list (the server's waits), and
+    /// the menu's version last drawn.
+    bool vim_popup_shown_ = false;
+    std::uint32_t vim_popup_seen_ = 0;
     std::int64_t definition_asked_ = 0;
     /// Asked of the server and not yet answered (0: none).
     std::int64_t format_asked_ = 0;
