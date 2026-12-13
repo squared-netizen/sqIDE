@@ -330,27 +330,6 @@ end
     return kept != nullptr ? kept->get_bool(key, fallback) : fallback;
 }
 
-/// The workspace's own code size (a pinch's), kept in its build folder.
-[[nodiscard]] std::string zoom_file(const std::string& workspace) {
-    return workspace + "/build/.code_size";
-}
-
-[[nodiscard]] float kept_size(const std::string& workspace) {
-    std::ifstream in(zoom_file(workspace));
-    float size = 0.0F;
-    if (!(in >> size) || !std::isfinite(size)) {
-        return 0.0F;
-    }
-    return std::clamp(size, sq::code::CodeView::least_font, sq::code::CodeView::most_font);
-}
-
-void keep_size(const std::string& workspace, float size) {
-    std::error_code ignored;
-    std::filesystem::create_directories(workspace + "/build", ignored);
-    std::ofstream out(zoom_file(workspace), std::ios::trunc);
-    out << size << '\n';
-}
-
 /// The open files `keep` says no to, closed (their edits with them).
 void close_where(const std::function<bool(std::size_t)>& keep) {
     OpenFiles* open = current();
@@ -482,16 +461,25 @@ bool NativeCode::Glyphs::prepare(std::uint16_t pixels) {
     return files != nullptr && glyphs_.prepare(*files, pixels);
 }
 
-NativeCode::NativeCode(sq::Stage& stage, float font_units)
+NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent)
     : stage_(stage),
       terminal_glyphs_(sqterm::glyphs()),
       glyphs_(stage, terminal_glyphs_),
-      drawers_(stage) {
+      drawers_(stage),
+      font_units_(font_units),
+      font_percent_(percent) {
+    if (const sq::preferences::Preferences* kept = sqterm::preferences()) {
+        font_generation_ = kept->generation();
+    }
     auto view = std::make_unique<sq::code::CodeView>();
-    const float kept = kept_size(shown_workspace);
-    view->set_font_size(kept > 0.0F ? kept : font_units);
+    view->set_font_size(font_units_ * static_cast<float>(font_percent_) / 100.0F);
     view->set_on_zoom(
-        [](void* /*context*/, float size) noexcept { keep_size(shown_workspace, size); }, nullptr);
+        [](void* context, float size) noexcept {
+            auto& self = *static_cast<NativeCode*>(context);
+            self.zoom_size_ = size;
+            self.zoom_wait_ = 0.0;
+        },
+        this);
     view->set_on_change(
         [](void* context, sq::code::CodeView& /*view*/) noexcept {
             auto& self = *static_cast<NativeCode*>(context);
@@ -1407,6 +1395,38 @@ sq::gui::Size NativeCode::preferred_size(sq::gui::Painter& /*painter*/,
     return {320.0F, 240.0F};  // it grows to fill the screen
 }
 
+void NativeCode::follow_font(double delta_seconds) {
+    sq::preferences::Preferences* kept = sqterm::preferences();
+    if (kept == nullptr) {
+        return;
+    }
+    if (zoom_wait_ >= 0.0) {
+        zoom_wait_ += delta_seconds;
+        if (zoom_wait_ < 0.5) {
+            return;
+        }
+        // A pinch rested: its size is Code's font size now, in Settings'
+        // steps (the grid view's too), for every workspace.
+        zoom_wait_ = -1.0;
+        const auto steps = std::lround(zoom_size_ * 100.0F / font_units_ / 5.0F);
+        font_percent_ = std::clamp(static_cast<int>(steps) * 5, 50, 300);
+        static_cast<void>(
+            kept->set(code_font_key, sq::data::JsonValue(std::int64_t{font_percent_})));
+        font_generation_ = kept->generation();
+        return;
+    }
+    if (kept->generation() == font_generation_) {
+        return;
+    }
+    // The preferences changed (Settings, maybe its font size): read again.
+    font_generation_ = kept->generation();
+    const auto percent = static_cast<int>(std::lround(kept->get_number(code_font_key, 100.0)));
+    if (percent != font_percent_ && percent > 0) {
+        font_percent_ = percent;
+        view_->set_font_size(font_units_ * static_cast<float>(font_percent_) / 100.0F);
+    }
+}
+
 void NativeCode::act(double delta_seconds) {
     if (shown_ != generation) {
         // The file shown before keeps where it was left.
@@ -1433,6 +1453,7 @@ void NativeCode::act(double delta_seconds) {
         ask_disk();
     }
     check_disk(delta_seconds);
+    follow_font(delta_seconds);
     follow_server(delta_seconds);
     follow_vim();
     if (OpenFiles* files = current()) {
