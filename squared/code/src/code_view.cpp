@@ -187,6 +187,25 @@ std::size_t each_glyph( std::string_view line, std::size_t from, std::size_t to,
     return std::string_view::npos; // a blank line: its neighbours' guides go through it
 }
 
+/// `text` with its line endings as the text keeps them: "\r\n", and a '\r'
+/// alone (an old Mac's), each one '\n'.
+[[nodiscard]] std::string lines_ended( std::string_view text )
+{
+    std::string out;
+    out.reserve( text.size() );
+    std::size_t i = 0;
+    while( i < text.size() ) {
+        if( text[i] != '\r' ) {
+            out.push_back( text[i] );
+            ++i;
+            continue;
+        }
+        out.push_back( '\n' );
+        i += i + 1 < text.size() && text[i + 1] == '\n' ? 2 : 1;
+    }
+    return out;
+}
+
 } // namespace
 
 void CodeView::set_text( EditText *text ) noexcept
@@ -207,6 +226,7 @@ void CodeView::set_model( const gui::TextModel *model ) noexcept
     scroll_x_ = scroll_y_ = 0.0F;
     velocity_x_ = velocity_y_ = 0.0F;
     widest_ = 0;
+    lexed_ = {};
     invalidate_layout();
 }
 
@@ -372,8 +392,7 @@ bool CodeView::paste()
     }
     std::string text( clipboard_->text( {} ), '\0' );
     text.resize( clipboard_->text( text ) );
-    // Its line endings as the text keeps them.
-    std::erase( text, '\r' );
+    text = lines_ended( text );
     bar_wanted_ = false;
     if( text.empty() ) {
         return false;
@@ -764,6 +783,57 @@ void CodeView::paint_glyph( gui::Painter &painter, char32_t code, float left, fl
                          color );
 }
 
+void CodeView::lex_view( std::size_t first, std::size_t last ) const
+{
+    const std::uint64_t version = model_->version();
+    const bool same_text =
+        lexed_.model == model_ && lexed_.version == version && lexed_.language == language_;
+    if( same_text && lexed_.first == first && lexed_.last == last && !lexed_.starts.empty() ) {
+        return;
+    }
+    Lexed next{ .model = model_,
+                .version = version,
+                .language = language_,
+                .first = first,
+                .last = last,
+                .starts = {},
+                .spans = {},
+                .in_comment = {} };
+    next.starts.reserve( last - first + 1 );
+    next.in_comment.reserve( last - first + 1 );
+    bool in_comment = false;
+    std::size_t i = first;
+    if( same_text && !lexed_.starts.empty() && first >= lexed_.first && first < lexed_.last ) {
+        // Scrolled down (or the bottom moved): the lines still in view kept.
+        const std::size_t kept = std::min( last, lexed_.last );
+        const auto from = static_cast<std::ptrdiff_t>( lexed_.starts[first - lexed_.first] );
+        const auto to = static_cast<std::ptrdiff_t>( lexed_.starts[kept - lexed_.first] );
+        next.spans.assign( lexed_.spans.begin() + from, lexed_.spans.begin() + to );
+        for( ; i < kept; ++i ) {
+            const std::size_t k = i - lexed_.first;
+            next.starts.push_back( lexed_.starts[k] - static_cast<std::uint32_t>( from ) );
+            next.in_comment.push_back( lexed_.in_comment[k] );
+        }
+        in_comment = lexed_.in_comment[kept - lexed_.first];
+    } else {
+        // Whether the first line in view starts in a block comment: the lines
+        // above it lexed (as far back as `lex_back`), their spans not kept.
+        std::vector<TokenSpan> above;
+        for( std::size_t j = first - std::min( first, lex_back ); j < first; ++j ) {
+            above.clear();
+            lex_line( language_, model_->line( j ), in_comment, above );
+        }
+    }
+    for( ; i < last; ++i ) {
+        next.starts.push_back( static_cast<std::uint32_t>( next.spans.size() ) );
+        next.in_comment.push_back( in_comment );
+        lex_line( language_, model_->line( i ), in_comment, next.spans );
+    }
+    next.starts.push_back( static_cast<std::uint32_t>( next.spans.size() ) );
+    next.in_comment.push_back( in_comment );
+    lexed_ = std::move( next );
+}
+
 void CodeView::paint( gui::Painter &painter, const gui::Skin &skin, float x, float y ) const
 {
     const gui::CodeStyle &style = skin.code_style( style_ );
@@ -839,14 +909,7 @@ void CodeView::paint( gui::Painter &painter, const gui::Skin &skin, float x, flo
     }
     const float rule = std::max( 1.0F / pixels_per_unit_, 1.0F );
     std::size_t carried = 0; // a blank line's guides: the line above's
-    // Whether the first line in view starts in a block comment: the lines
-    // above it lexed (as far back as `lex_back`), their colours not kept.
-    std::vector<TokenSpan> spans;
-    bool in_comment = false;
-    for( std::size_t i = first - std::min( first, lex_back ); i < first; ++i ) {
-        spans.clear();
-        lex_line( language_, model_->line( i ), in_comment, spans );
-    }
+    lex_view( first, last );
     for( std::size_t i = first; i < last; ++i ) {
         const std::string_view line = model_->line( i );
         std::size_t indent = indent_of( line, tab );
@@ -860,8 +923,10 @@ void CodeView::paint( gui::Painter &painter, const gui::Skin &skin, float x, flo
             painter.fill_rectangle( { at, top_of( i ), rule, line_h_ }, style.indent_guide );
         }
         // Its colours: the lexer's spans, in order, walked with the glyphs.
-        spans.clear();
-        lex_line( language_, line, in_comment, spans );
+        const std::size_t k = i - first;
+        const std::span<const TokenSpan> spans =
+            std::span<const TokenSpan>( lexed_.spans )
+                .subspan( lexed_.starts[k], lexed_.starts[k + 1] - lexed_.starts[k] );
         std::size_t next = 0;
         each_glyph( line, first_column, first_column + columns, tab,
                     [&]( char32_t code, std::size_t column, std::size_t byte ) {
@@ -984,8 +1049,10 @@ bool CodeView::pointer_event( const gui::PointerEvent &event )
             velocity_x_ = velocity_y_ = 0.0F; // a finger down stops a fling
             sampled_ = 0;
             sample();
-            // On a selection's handle: that end is dragged.
-            if( has_selection() ) {
+            // On a selection's handle: that end is dragged. Not with a key
+            // sink (Vim keys): its selection is the editor's, no handles are
+            // drawn, and a drag scrolls.
+            if( has_selection() && sink_ == nullptr ) {
                 const float reach = std::max( 24.0F, line_h_ );
                 const auto near = [&]( gui::TextPosition at ) {
                     const auto [hx, hy] = handle_at( at );
@@ -1243,8 +1310,12 @@ bool CodeView::text_input( std::string_view text )
         return false;
     }
     composition_.clear();
-    if( text == "\n" || text == "\r" ) {
+    if( text == "\n" || text == "\r" || text == "\r\n" ) {
         new_line();
+    } else if( text.find( '\r' ) != std::string_view::npos ) {
+        // A paste a keyboard typed (Android's Ctrl+V, a clipboard strip):
+        // its "\r\n"s one line break each, as the view's own Paste has them.
+        insert( lines_ended( text ) );
     } else {
         insert( text );
     }
