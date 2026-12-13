@@ -794,6 +794,37 @@ void NativeCode::follow_server(double delta_seconds) {
     }
 }
 
+void NativeCode::follow_vim_edits() {
+    const sq::code::EditText* text = view_->text();
+    if (text == nullptr || !vim_has(current(), *view_)) {
+        vim_text_ = nullptr;
+        return;
+    }
+    const std::uint64_t version = text->version();
+    const bool typing = view_->caret_shape() == sq::code::CaretShape::bar;
+    if (!typing && completions_->visible()) {
+        // Out of Insert mode: no list to pick from.
+        completions_->set_visible(false);
+        completion_word_.clear();
+        typed_ = -1.0;
+        invalidate_layout();
+    }
+    if (text != vim_text_) {
+        // Another file shown, or Vim keys just on: nothing edited yet.
+        vim_text_ = text;
+        vim_version_ = version;
+        return;
+    }
+    if (version == vim_version_) {
+        return;
+    }
+    vim_version_ = version;
+    idle_ = 0.0;
+    if (typing) {
+        typed_ = 0.0;
+    }
+}
+
 bool NativeCode::vim_keys(std::string_view keys) {
     OpenFiles* files = current();
     if (!vim_has(files, *view_)) {
@@ -886,7 +917,10 @@ void NativeCode::fill_completions() {
     const sq::gui::TextModel* model = view_->model();
     std::string word;
     bool after_member = false;
-    if (model != nullptr && view_->editable() && !view_->has_selection()) {
+    // With Vim keys, only in Insert mode: other modes' keys are commands.
+    const bool vim_typing =
+        !vim_has(current(), *view_) || view_->caret_shape() == sq::code::CaretShape::bar;
+    if (model != nullptr && view_->editable() && !view_->has_selection() && vim_typing) {
         const std::string_view line = model->line(caret.line).substr(0, caret.column);
         std::size_t start = line.size();
         while (start > 0 && (std::isalnum(static_cast<unsigned char>(line[start - 1])) != 0 ||
@@ -911,17 +945,29 @@ void NativeCode::fill_completions() {
             ++count;
             const std::size_t typed = word.size();
             std::string insert = item.insert;
-            list->add(std::make_unique<sq::gui::Button>(
-                          item.label + (item.detail.empty() ? "" : "  " + item.detail),
-                          [this, typed, insert] {
-                              // The word typed so far replaced by the whole.
-                              const sq::gui::TextPosition at = view_->caret();
-                              view_->select({at.line, at.column - std::min(typed, at.column)}, at);
-                              view_->insert(insert);
-                              typed_ = -1.0;
-                              completion_word_.clear();
-                              completions_->set_visible(false);
-                          }))
+            list
+                ->add(std::make_unique<sq::gui::Button>(
+                    item.label + (item.detail.empty() ? "" : "  " + item.detail),
+                    [this, typed, insert] {
+                        // The word typed so far replaced by the whole: with
+                        // Vim keys, backspaced and typed in Insert mode.
+                        if (OpenFiles* files = current(); vim_has(files, *view_)) {
+                            if (view_->caret_shape() == sq::code::CaretShape::bar) {
+                                std::string keys;
+                                for (std::size_t i = 0; i < typed; ++i) {
+                                    keys += "<BS>";
+                                }
+                                files->vim->client().input(keys + as_keys(insert));
+                            }
+                        } else {
+                            const sq::gui::TextPosition at = view_->caret();
+                            view_->select({at.line, at.column - std::min(typed, at.column)}, at);
+                            view_->insert(insert);
+                        }
+                        typed_ = -1.0;
+                        completion_word_.clear();
+                        completions_->set_visible(false);
+                    }))
                 .fill_x()
                 .grow_x()
                 .pad(1.0F);
@@ -1831,6 +1877,7 @@ void NativeCode::act(double delta_seconds) {
     follow_font(delta_seconds);
     follow_server(delta_seconds);
     follow_vim();
+    follow_vim_edits();
     if (OpenFiles* files = current()) {
         const OpenFile* file = shown_file();
         const bool waiting = files->lsp != nullptr || files->vim != nullptr ||

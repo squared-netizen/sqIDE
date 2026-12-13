@@ -177,6 +177,9 @@ private:
     /// Vim keys: the workspace's nvim following the file shown, its news
     /// polled, its command line and messages in the status line (each frame).
     void follow_vim();
+    /// Vim mode's edits (nvim's, so the view's change callback is quiet):
+    /// Autosave's pause started again, and in Insert mode completion's.
+    void follow_vim_edits();
     /// Undo or redo: nvim's with Vim keys, the view's own without.
     void undo(bool redo);
     /// With Vim keys on the file shown: `keys` sent to nvim from normal mode
@@ -223,6 +226,9 @@ private:
     double idle_ = -1.0;
     /// Since the last edit, for a completion's ask; negative: none to ask.
     double typed_ = -1.0;
+    /// The text nvim edits, and its version when last looked at.
+    const sq::code::EditText* vim_text_ = nullptr;
+    std::uint64_t vim_version_ = 0;
     Scroller* completions_ = nullptr;
     /// nvim's command line, its last message, or its mode's: over the tabs.
     sq::gui::Label* status_ = nullptr;
