@@ -135,7 +135,10 @@ Code → "Vim in the terminal-grid view", off).
   - the open files' tabs (a dot on one with unsaved changes; held, squared's
     context menu where the finger is: Close, Close others, Close all, in the
     danger colour when they would lose unsaved changes);
-  - the symbol row (Esc, → = . '' "" () {} []; off by default).
+  - the symbol row (Esc, → = . '' "" () {} []; off by default);
+  - the key row, as the grid view's, while the soft keyboard is up and the
+    Settings key row is on: Esc, Tab, Ctrl (held for one key: an arrow for
+    a word jump, or with Vim keys the next letter typed), the arrows and `:`.
 - **The left drawer:** the workspace's card, then its file tree: type icons;
   a folder opens with a tap; held, a row opens squared's context menu where
   the finger is: New file, New folder, Import…, Copy path, Rename and Delete

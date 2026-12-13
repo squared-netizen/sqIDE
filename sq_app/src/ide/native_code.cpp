@@ -157,6 +157,18 @@ struct OpenFile {
     float scroll_y = 0.0F;
 };
 
+/// The native view's key row's Ctrl, while it is up: held for one key.
+sq::gui::ToggleButton* native_ctrl = nullptr;
+
+/// Ctrl held on the key row: true once, then let go.
+[[nodiscard]] bool take_native_ctrl() noexcept {
+    if (native_ctrl == nullptr || !native_ctrl->checked()) {
+        return false;
+    }
+    native_ctrl->set_checked(false);
+    return true;
+}
+
 /// Vim keys: what the view sends nvim. Keys, taps and typed text as nvim
 /// takes them (NvimMode), but text of more than one character with no
 /// modifier held is a paste (the view's Paste, Ctrl+V, a keyboard's clipboard
@@ -170,6 +182,10 @@ public:
         return vim_.key(key, modifiers);
     }
     bool text(std::string_view text, sq::app::KeyModifiers modifiers) override {
+        // The key row's Ctrl, held for the next key typed (Ctrl+W, Ctrl+O).
+        if (characters(text) == 1 && take_native_ctrl()) {
+            modifiers.control = true;
+        }
         const bool held = modifiers.control || modifiers.alt || modifiers.meta;
         if (held || characters(text) < 2) {
             return vim_.text(text, modifiers);
@@ -622,6 +638,7 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent)
     status->set_visible(false);
     status_ = &static_cast<sq::gui::Label&>(add_actor(std::move(status)));
     make_symbols();
+    make_key_row();
     make_commands();
     // The right drawer: the pinned commands, then Commands….
     drawers_.set(screen_items(stage_), std::make_unique<PinnedPanel>(
@@ -668,6 +685,7 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent)
 }
 
 NativeCode::~NativeCode() {
+    native_ctrl = nullptr;  // the key row goes with this widget
     // Where the shown file was left, for when it is shown again.
     if (OpenFile* file = shown_file(); file != nullptr && view_->text() == file->text.get()) {
         file->caret = view_->caret();
@@ -726,6 +744,50 @@ void NativeCode::make_symbols() {
     static_cast<void>(strip->set_content(std::move(row)));
     strip->set_visible(false);
     symbols_ = &static_cast<Scroller&>(add_actor(std::move(strip)));
+}
+
+void NativeCode::make_key_row() {
+    using sq::app::Key;
+    auto row = std::make_unique<sq::gui::Table>();
+    const sq::gui::Insets gap{.left = 2.0F, .top = 4.0F, .right = 2.0F, .bottom = 4.0F};
+    const auto add = [&](std::unique_ptr<sq::gui::Button> button, std::string_view icon) {
+        if (!icon.empty()) {
+            if (sq::gui::DrawablePtr drawn = icon_for(&stage_, icon)) {
+                button->set_text({});
+                button->set_icon(std::move(drawn));
+            }
+        }
+        row->add(std::move(button)).fill().grow_x().pad(gap);
+    };
+    const auto key = [&](std::string label, Key k, std::string_view icon = {}) {
+        add(std::make_unique<sq::gui::Button>(std::move(label), [this, k] { press(k); }), icon);
+    };
+    key("Esc", Key::escape);
+    key("Tab", Key::tab);
+    auto ctrl = std::make_unique<sq::gui::ToggleButton>("Ctrl");
+    native_ctrl = ctrl.get();
+    add(std::move(ctrl), {});
+    key("Left", Key::left, "fa-arrow_left");
+    key("Down", Key::down, "fa-arrow_down");
+    key("Up", Key::up, "fa-arrow_up");
+    key("Right", Key::right, "fa-arrow_right");
+    add(std::make_unique<sq::gui::Button>(":", [this] { press_colon(); }), {});
+    row->set_visible(false);
+    key_row_ = &static_cast<sq::gui::Table&>(add_actor(std::move(row)));
+}
+
+void NativeCode::press_colon() {
+    if (take_native_ctrl()) {
+        static_cast<void>(view_->key_text(":", {.control = true}));
+    } else {
+        static_cast<void>(view_->text_input(":"));
+    }
+}
+
+void NativeCode::press(sq::app::Key key) {
+    sq::app::KeyModifiers modifiers{};
+    modifiers.control = take_native_ctrl();
+    static_cast<void>(view_->key_down(key, modifiers));
 }
 
 void NativeCode::show() {
@@ -2302,6 +2364,15 @@ void NativeCode::act(double delta_seconds) {
         symbols_->set_visible(symbols);
         invalidate_layout();
     }
+    // The key row over the soft keyboard, while it is up (Settings has it).
+    if (const bool keys = setting(code_key_row_key, false) && stage_.keyboard_shown();
+        keys != key_row_->visible()) {
+        key_row_->set_visible(keys);
+        if (!keys) {
+            static_cast<void>(take_native_ctrl());  // a Ctrl held goes with the row
+        }
+        invalidate_layout();
+    }
     if (idle_ >= 0.0) {
         idle_ += delta_seconds;
         if (idle_ >= autosave_after) {
@@ -2327,12 +2398,12 @@ void NativeCode::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
         pixels_per_unit_ = scale;
         view_->set_glyphs(&glyphs_, scale);
     }
-    // From the foot up, where the thumbs are: the symbol row, the tabs, then
-    // the code above them.
+    // From the foot up, where the thumbs are: the key row (over the
+    // keyboard), the symbol row, the tabs, then the code above them.
     float foot = height();
     for (sq::gui::Widget* strip :
-         {static_cast<sq::gui::Widget*>(symbols_), static_cast<sq::gui::Widget*>(tabs_),
-          static_cast<sq::gui::Widget*>(status_)}) {
+         {static_cast<sq::gui::Widget*>(key_row_), static_cast<sq::gui::Widget*>(symbols_),
+          static_cast<sq::gui::Widget*>(tabs_), static_cast<sq::gui::Widget*>(status_)}) {
         if (!strip->visible()) {
             continue;
         }
@@ -2364,7 +2435,8 @@ void NativeCode::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
                        float stage_y) const {
     // The strips on the skin's own ground.
     for (const sq::gui::Widget* strip :
-         {static_cast<const sq::gui::Widget*>(symbols_), static_cast<const sq::gui::Widget*>(tabs_),
+         {static_cast<const sq::gui::Widget*>(key_row_),
+          static_cast<const sq::gui::Widget*>(symbols_), static_cast<const sq::gui::Widget*>(tabs_),
           static_cast<const sq::gui::Widget*>(status_)}) {
         if (strip->visible()) {
             paint_background(painter, skin,
