@@ -180,6 +180,29 @@ private:
     void fill_completions();
     /// Where the definition of what is at the caret is: asked of the server.
     void go_to_definition();
+    /// The shown file formatted by the server (clang-format's style), with
+    /// Settings' tab width and tabs or spaces.
+    void format_file();
+    /// Rename: a sheet asking the new name of what is at the caret; the
+    /// server's edits made in every file it names.
+    void ask_rename();
+    /// What is at the caret, described by the server, in a sheet.
+    void show_hover();
+    /// Where what is at the caret is used, asked of the server; a sheet of
+    /// them, each opening its file there.
+    void find_references();
+    /// The server's edits (a format's, a rename's) made: through nvim with
+    /// Vim keys, else into the open files (one undo step each), opening the
+    /// workspace's files they name; files outside it are left as they are.
+    void apply_edits(std::vector<sq::code::LspEdit> edits);
+    /// The edits waiting on a file's lines being found, made once they are.
+    void apply_pending();
+    /// `title` and `text` in a sheet with a Close button.
+    void show_note(const std::string& title, const std::string& text);
+    /// The last references found, in a sheet.
+    void show_references();
+    /// True when the shown file has a language server; else said in a sheet.
+    [[nodiscard]] bool server_ready();
     /// Vim keys: the workspace's nvim following the file shown, its news
     /// polled, its command line and messages in the status line (each frame).
     void follow_vim();
@@ -247,6 +270,17 @@ private:
     std::int64_t completion_shown_ = 0;
     std::string completion_word_;
     std::int64_t definition_asked_ = 0;
+    /// Asked of the server and not yet answered (0: none).
+    std::int64_t format_asked_ = 0;
+    std::int64_t rename_asked_ = 0;
+    std::int64_t hover_asked_ = 0;
+    std::int64_t references_asked_ = 0;
+    /// The shown text, and its version, when a format or rename was asked:
+    /// an answer to a text edited since is not made.
+    const sq::code::EditText* asked_text_ = nullptr;
+    std::uint64_t asked_version_ = 0;
+    /// A rename's edits to files whose lines are still being found.
+    std::vector<sq::code::LspEdit> pending_edits_;
     std::uint64_t diagnostics_seen_ = ~std::uint64_t{0};
     /// A save that failed ("Not saved: ..."), in the status line until a
     /// save works or nothing is left unsaved.
