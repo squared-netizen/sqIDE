@@ -24,10 +24,41 @@ struct Sync {
     std::string path;
 };
 
+/// How often the open files are looked at on the disk, for a change made
+/// outside Code (git, a formatter, another editor).
+constexpr double disk_every = 1.0;
+
+/// A file as the disk has it: when it was last written, and its size.
+struct Stamp {
+    std::filesystem::file_time_type written{};
+    std::uintmax_t size = 0;
+    bool exists = false;
+    bool operator==(const Stamp&) const = default;
+};
+
+[[nodiscard]] Stamp stamp_of(const std::string& path) {
+    std::error_code error;
+    Stamp stamp;
+    stamp.written = std::filesystem::last_write_time(path, error);
+    if (error) {
+        return {};
+    }
+    stamp.size = std::filesystem::file_size(path, error);
+    stamp.exists = !error;
+    return stamp;
+}
+
 /// A file open in Code, and where it was left.
 struct OpenFile {
     std::string path;
     std::unique_ptr<sq::code::EditText> text;
+    /// The file as it was when opened or last saved here.
+    Stamp disk;
+    /// Changed on the disk while it had edits here: a save asks first.
+    bool disk_changed = false;
+    /// The file as the disk has it now, its lines being found: it takes
+    /// `text`'s place once they are (the edits had none to lose).
+    std::unique_ptr<sq::code::EditText> reloading;
     /// Its edits to the language server, when it has one (a C or C++ file);
     /// tried once its lines are all found.
     std::unique_ptr<Sync> sync;
@@ -340,14 +371,21 @@ void close_where(const std::function<bool(std::size_t)>& keep) {
 }
 
 /// `file`'s edits written (the view's own, without Vim keys). False, and
-/// why in `said` for the status line, when they cannot be.
-[[nodiscard]] bool save_file(OpenFile& file, std::string& said) {
+/// why in `said` for the status line, when they cannot be, or when the file
+/// changed on the disk since and `overwrite` does not say to write over that.
+[[nodiscard]] bool save_file(OpenFile& file, std::string& said, bool overwrite = false) {
+    if (file.disk_changed && !overwrite) {
+        said = "Not saved: " + base_name(file.path) + " changed on the disk since you opened it";
+        return false;
+    }
     std::string why;
     if (!file.text->save(file.path, why)) {
         said = "Not saved: " + why;
         std::println(std::cerr, "sqide: {}", why);
         return false;
     }
+    file.disk = stamp_of(file.path);
+    file.disk_changed = false;
     if (file.sync != nullptr) {
         file.sync->lsp->saved(file.path);
     }
@@ -380,6 +418,7 @@ bool open_native_file(sq::Stage& stage, const std::string& workspace, const std:
             return true;
         }
     }
+    const Stamp disk = stamp_of(path);  // before the mapping: a change after it is seen
     sq::files::MapResult mapped = files->map(sq::files::FileType::Absolute, path);
     if (!mapped) {
         return !open.files.empty();
@@ -387,6 +426,7 @@ bool open_native_file(sq::Stage& stage, const std::string& workspace, const std:
     open.files.push_back({.path = path,
                           .text = std::make_unique<sq::code::EditText>(
                               std::make_unique<sq::code::MappedText>(std::move(mapped.file))),
+                          .disk = disk,
                           .sync = nullptr});
     open.shown = open.files.size() - 1;
     open.line = line;
@@ -469,6 +509,7 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units)
                     if (file.path == from || file.path.starts_with(from + "/")) {
                         unsync_file(file);  // opened again under its new name, in act
                         file.path = to.empty() ? std::string() : to + file.path.substr(from.size());
+                        file.disk = stamp_of(file.path);  // moved, not changed
                     }
                 }
                 std::erase_if(open->files, [](const OpenFile& f) { return f.path.empty(); });
@@ -496,6 +537,9 @@ NativeCode::~NativeCode() {
         }
         if (unsaved_menu_ != nullptr) {
             popups->close(*unsaved_menu_);
+        }
+        if (disk_menu_ != nullptr) {
+            popups->close(*disk_menu_);
         }
     }
     // As the terminal's: the texture belongs to this activity's context.
@@ -570,6 +614,13 @@ void NativeCode::save() {
     }
     OpenFile* file = shown_file();
     if (file == nullptr || !file->text->modified()) {
+        return;
+    }
+    if (file->disk_changed) {
+        // Saving would write over the change made outside: asked first, at
+        // the next frame (never from inside the key or the tap that saved).
+        disk_path_ = file->path;
+        ask_disk_ = true;
         return;
     }
     if (save_file(*file, said_)) {
@@ -656,7 +707,13 @@ void NativeCode::follow_vim() {
         vim->follow(file->path, *file->text);
         view_->set_key_sink(sink);
     }
+    const bool had_edits = file->text->modified();
     vim->poll(*view_);
+    if (had_edits && !file->text->modified()) {
+        // nvim wrote it (:w): the disk is as the text, not changed outside.
+        file->disk = stamp_of(file->path);
+        file->disk_changed = false;
+    }
     if (const std::optional<std::string> other = vim->switched()) {
         // `:e`, a tag jump: that file's tab (opened if it was not).
         files->vim_path = *other;
@@ -938,6 +995,9 @@ enum TabChoice : std::uint32_t { close_this, close_others, close_all };
 /// What the question before closing unsaved files offers.
 enum UnsavedChoice : std::uint32_t { save_close, discard, keep_open };
 
+/// What the question before saving over a change made outside offers.
+enum DiskChoice : std::uint32_t { overwrite, reload, keep_edits };
+
 [[nodiscard]] bool listed(const std::vector<std::string>& paths, const std::string& path) {
     return std::ranges::find(paths, path) != paths.end();
 }
@@ -1108,6 +1168,150 @@ void NativeCode::unsaved_chosen(void* context, std::uint32_t id) {
     }
 }
 
+void NativeCode::check_disk(double delta_seconds) {
+    OpenFiles* files = current();
+    sq::files::FileSystem* disk = stage_.files();
+    if (files == nullptr || disk == nullptr) {
+        return;
+    }
+    const bool vim = vim_has(files, *view_);
+    bool checktime = false;
+    // A file read again takes the old text's place once its lines are all
+    // found (the view never shows a file half found).
+    for (OpenFile& file : files->files) {
+        if (file.reloading == nullptr || !file.reloading->ready()) {
+            continue;
+        }
+        if (file.text->modified()) {
+            // Edited while it was being read: those edits stay, and a save asks.
+            file.reloading.reset();
+            file.disk_changed = true;
+            continue;
+        }
+        unsync_file(file);  // the server's copy is the old one: given the new (follow_server)
+        const bool shown = view_->text() == file.text.get();
+        if (shown) {
+            file.caret = view_->caret();
+            file.scroll_x = view_->scroll_x();
+            file.scroll_y = view_->scroll_y();
+        }
+        file.text = std::move(file.reloading);
+        file.disk_changed = false;
+        if (files->vim != nullptr && files->vim_path == file.path) {
+            files->vim->follow(file.path, *file.text);  // never the old text, gone
+        }
+        if (shown) {
+            view_->set_text(file.text.get());
+            view_->set_scroll(file.scroll_x, file.scroll_y);
+            view_->set_caret(file.caret);
+            diagnostics_seen_ = ~std::uint64_t{0};
+        }
+        checktime = checktime || vim;  // nvim reads it again too
+    }
+    disk_check_ += delta_seconds;
+    if (disk_check_ >= disk_every) {
+        disk_check_ = 0.0;
+        for (OpenFile& file : files->files) {
+            const Stamp now = stamp_of(file.path);
+            if (now == file.disk) {
+                continue;
+            }
+            file.disk = now;
+            if (!now.exists) {
+                said_ = base_name(file.path) + " is gone from the disk: saving writes it again";
+                continue;
+            }
+            if (file.text->modified()) {
+                file.disk_changed = true;
+                if (vim) {
+                    checktime = true;  // nvim says so, and asks before it writes
+                } else {
+                    said_ = base_name(file.path) + " changed on the disk: saving asks first";
+                }
+                continue;
+            }
+            // No edits to lose: read as the disk has it now.
+            sq::files::MapResult mapped = disk->map(sq::files::FileType::Absolute, file.path);
+            if (mapped) {
+                file.reloading = std::make_unique<sq::code::EditText>(
+                    std::make_unique<sq::code::MappedText>(std::move(mapped.file)));
+            }
+        }
+    }
+    if (checktime && files->vim != nullptr) {
+        files->vim->command("checktime");
+    }
+}
+
+void NativeCode::ask_disk() {
+    const OpenFiles* files = current();
+    if (files == nullptr) {
+        return;
+    }
+    auto menu = std::make_unique<sq::gui::ContextMenu>();
+    menu->set_title(base_name(disk_path_) + " changed on the disk since you opened it");
+    menu->add(overwrite, "Overwrite it with my edits", {}, {.danger = true}, 'o');
+    menu->add(reload, "Reload it, dropping my edits", {}, {.danger = true}, 'r');
+    menu->add(keep_edits, "Cancel", {}, {}, 'n');
+    menu->set_on_choose(&NativeCode::disk_chosen, this);
+    if (disk_menu_ != nullptr) {
+        disk_menu_->close();
+    }
+    disk_menu_ = sq::gui::ContextMenu::open(
+        std::move(menu), *this, width() * 0.5F, height() * 0.5F,
+        [](void* context) noexcept { static_cast<NativeCode*>(context)->disk_menu_ = nullptr; },
+        this);
+}
+
+void NativeCode::disk_chosen(void* context, std::uint32_t id) {
+    auto& self = *static_cast<NativeCode*>(context);
+    OpenFiles* files = current();
+    sq::files::FileSystem* disk = self.stage_.files();
+    if (files == nullptr || disk == nullptr) {
+        return;
+    }
+    // By path: what is open may have changed while the menu was.
+    const auto at = std::ranges::find(files->files, self.disk_path_, &OpenFile::path);
+    if (at == files->files.end()) {
+        return;
+    }
+    OpenFile& file = *at;
+    if (id == overwrite) {
+        if (save_file(file, self.said_, true)) {
+            self.said_.clear();
+        }
+    } else if (id == reload) {
+        sq::files::MapResult mapped = disk->map(sq::files::FileType::Absolute, file.path);
+        if (!mapped) {
+            self.said_ = base_name(file.path) + " cannot be read again";
+            return;
+        }
+        // Its edits dropped: the text as the disk has it, in place at once.
+        unsync_file(file);
+        const bool shown = self.view_->text() == file.text.get();
+        if (shown) {
+            file.caret = self.view_->caret();
+            file.scroll_x = self.view_->scroll_x();
+            file.scroll_y = self.view_->scroll_y();
+        }
+        file.text = std::make_unique<sq::code::EditText>(
+            std::make_unique<sq::code::MappedText>(std::move(mapped.file)));
+        if (files->vim != nullptr && files->vim_path == file.path) {
+            files->vim->follow(file.path, *file.text);  // never the old text, gone
+        }
+        file.reloading.reset();
+        file.disk = stamp_of(file.path);
+        file.disk_changed = false;
+        self.said_.clear();
+        if (shown) {
+            self.view_->set_text(file.text.get());  // at once: the old text is gone
+            self.view_->set_scroll(file.scroll_x, file.scroll_y);
+            self.view_->set_caret(file.caret);
+            self.diagnostics_seen_ = ~std::uint64_t{0};
+        }
+    }
+}
+
 void NativeCode::fill_tabs() {
     OpenFiles* files = current();
     std::string shown;
@@ -1174,6 +1378,11 @@ void NativeCode::act(double delta_seconds) {
         ask_unsaved_ = false;
         ask_unsaved();
     }
+    if (ask_disk_) {
+        ask_disk_ = false;
+        ask_disk();
+    }
+    check_disk(delta_seconds);
     follow_server(delta_seconds);
     follow_vim();
     if (OpenFiles* files = current()) {
@@ -1191,8 +1400,9 @@ void NativeCode::act(double delta_seconds) {
         idle_ += delta_seconds;
         if (idle_ >= autosave_after) {
             idle_ = -1.0;
-            if (setting(code_autosave_key, false)) {
-                save();
+            const OpenFile* file = shown_file();
+            if (setting(code_autosave_key, false) && (file == nullptr || !file->disk_changed)) {
+                save();  // never over a change made outside: that is asked, by hand
             }
         } else {
             request_frame_in(autosave_after - idle_);  // the save on time, the screen still
