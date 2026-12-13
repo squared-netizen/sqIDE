@@ -385,9 +385,12 @@ NativeCode::~NativeCode() {
         file->scroll_x = view_->scroll_x();
         file->scroll_y = view_->scroll_y();
     }
-    if (sheet_ != nullptr) {
-        if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
+    if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
+        if (sheet_ != nullptr) {
             popups->close(*sheet_);
+        }
+        if (tab_menu_ != nullptr) {
+            popups->close(*tab_menu_);
         }
     }
     // As the terminal's: the texture belongs to this activity's context.
@@ -822,60 +825,74 @@ void NativeCode::open_commands() {
         &sheet_);
 }
 
-void NativeCode::ask_close(std::size_t index) {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    OpenFiles* files = current();
-    if (popups == nullptr || files == nullptr || index >= files->files.size()) {
+namespace {
+
+/// What a tab's context menu offers.
+enum TabChoice : std::uint32_t { close_this, close_others, close_all };
+
+}  // namespace
+
+void NativeCode::ask_close(std::size_t index, float root_x, float root_y) {
+    const OpenFiles* files = current();
+    if (files == nullptr || index >= files->files.size()) {
         return;
     }
-    auto body = std::make_unique<sq::gui::Table>();
     const OpenFile& file = files->files[index];
-    auto title = std::make_unique<sq::gui::Label>(base_name(file.path));
-    body->add(std::move(title)).fill_x().grow_x().align(sq::gui::Alignment::start);
-    body->row();
-    if (file.text->modified()) {
-        auto unsaved = std::make_unique<sq::gui::Label>("unsaved changes: closing loses them");
-        unsaved->set_muted(true);
-        body->add(std::move(unsaved)).fill_x().grow_x().align(sq::gui::Alignment::start);
-        body->row();
+    // Which closes lose unsaved changes: drawn in the danger colour.
+    bool others_modified = false;
+    for (std::size_t i = 0; i < files->files.size(); ++i) {
+        others_modified = others_modified || (i != index && files->files[i].text->modified());
     }
-    // Which to keep: every file but `index` (Close Current), only it
-    // (Close Others), none (Close All).
-    sq::gui::Widget** sheet = &sheet_;
-    const auto close = [popups, sheet](std::function<bool(std::size_t)> keep) {
-        return [popups, sheet, keep = std::move(keep)] {
-            const std::function<bool(std::size_t)> keeping = keep;
-            if (*sheet != nullptr) {
-                popups->close(**sheet);  // frees this button: `keeping` is copied out
-            }
-            close_where(keeping);
-        };
-    };
-    auto buttons = std::make_unique<sq::gui::Table>();
-    const auto button = [&](std::string label, std::function<void()> then) {
-        buttons->add(std::make_unique<sq::gui::Button>(std::move(label), std::move(then)))
-            .fill_x()
-            .grow_x()
-            .pad(4.0F);
-        buttons->row();
-    };
-    button("Close Current", close([index](std::size_t i) { return i != index; }));
-    button("Close Others", close([index](std::size_t i) { return i == index; }));
-    button("Close All", close([](std::size_t /*i*/) { return false; }));
-    button("Cancel", [popups, sheet] {
-        if (*sheet != nullptr) {
-            popups->close(**sheet);
+    const bool modified = file.text->modified();
+    auto menu = std::make_unique<sq::gui::ContextMenu>();
+    menu->set_title(base_name(file.path) + (modified ? " · unsaved changes" : ""));
+    menu->add(close_this, "Close", {}, {.danger = modified}, 'c');
+    menu->add(close_others, "Close others", {},
+              {.disabled = files->files.size() < 2, .danger = others_modified}, 'o');
+    menu->add(close_all, "Close all", {}, {.danger = modified || others_modified}, 'a');
+    menu->set_on_choose(&NativeCode::close_chosen, this);
+    // By path, not index: what is open may change while the menu is.
+    tab_held_ = file.path;
+    if (tab_menu_ != nullptr) {
+        tab_menu_->close();  // from a hold (act), never a tap: gone at once
+    }
+    const sq::gui::Rectangle at = sq::gui::root_bounds(*this);
+    tab_menu_ = sq::gui::ContextMenu::open(
+        std::move(menu), *this, root_x - at.x, root_y - at.y,
+        [](void* context) noexcept { static_cast<NativeCode*>(context)->tab_menu_ = nullptr; },
+        this);
+}
+
+void NativeCode::close_chosen(void* context, std::uint32_t id) {
+    const auto& self = *static_cast<const NativeCode*>(context);
+    const OpenFiles* files = current();
+    if (files == nullptr) {
+        return;
+    }
+    std::size_t index = files->files.size();
+    for (std::size_t i = 0; i < files->files.size(); ++i) {
+        if (files->files[i].path == self.tab_held_) {
+            index = i;
         }
-    });
-    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
     }
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
+    if (index == files->files.size()) {
+        return;  // closed already
+    }
+    // Which to keep: every file but `index` (Close), only it (Close
+    // others), none (Close all). The tabs are made again in act.
+    switch (id) {
+        case close_this:
+            close_where([index](std::size_t i) { return i != index; });
+            break;
+        case close_others:
+            close_where([index](std::size_t i) { return i == index; });
+            break;
+        case close_all:
+            close_where([](std::size_t /*i*/) { return false; });
+            break;
+        default:
+            break;
+    }
 }
 
 void NativeCode::fill_tabs() {
@@ -905,7 +922,8 @@ void NativeCode::fill_tabs() {
         // Its name, a dot while it has unsaved changes.
         std::string label = base_name(file.path) + (file.text->modified() ? " ●" : "");
         auto tab = std::make_unique<Held<sq::gui::ToggleButton>>(
-            [this, i] { ask_close(i); }, std::move(label), i == files->shown);
+            [this, i](float x, float y) { ask_close(i, x, y); }, std::move(label),
+            i == files->shown);
         tab->set_on_change([i](bool /*checked*/) {
             if (OpenFiles* open = current(); open != nullptr && i < open->files.size()) {
                 open->shown = i;
