@@ -296,6 +296,9 @@ void lexed()
     CHECK( same( kinds( Language::lua, "]] end", open ), "cc.kkk" ) && !open );
     CHECK( same( kinds( Language::json, R"({"a": true, "b": 1.5})", open ),
                  ".sss..kkkk..sss..nnn." ) );
+    // A shell's # is a comment at a word's start only.
+    CHECK( same( kinds( Language::shell, "echo $# ${#a} # c", open ), "..............ccc" ) );
+    CHECK( same( kinds( Language::shell, "#!/bin/sh", open ), "ccccccccc" ) );
     CHECK( same( kinds( Language::plain, "int x", open ), "....." ) );
     CHECK( code::language_for( "a/b/main.cppm" ) == Language::cpp );
     CHECK( code::language_for( "build.lua" ) == Language::lua );
@@ -440,6 +443,25 @@ class Recording final : public gui::Painter
         void push_clip( const gui::Rectangle & ) override {}
         void pop_clip() override {}
 };
+
+void typed_line_ends()
+{
+    // Text typed with "\r\n" (or a '\r' alone) in it, as a keyboard's paste
+    // comes: one line break each, no '\r' kept.
+    const std::string text = "one\n";
+    auto file = std::make_unique<code::MappedText>( held( text ) );
+    file->wait();
+    code::EditText edit( std::move( file ) );
+    code::CodeView view;
+    view.set_text( &edit );
+    view.set_caret( { 0, 3 } );
+    CHECK( view.text_input( " a\r\nb\rc\r\n" ) );
+    CHECK( edit.line_count() == 5 && edit.line( 0 ) == "one a" && edit.line( 1 ) == "b" &&
+           edit.line( 2 ) == "c" && edit.line( 3 ).empty() && edit.line( 4 ).empty() );
+    CHECK( ( view.caret() == gui::TextPosition{ 3, 0 } ) );
+    // Enter as a keyboard may send it: a new line, as "\n" is.
+    CHECK( view.text_input( "\r\n" ) && edit.line_count() == 6 );
+}
 
 void view()
 {
@@ -658,6 +680,44 @@ void view()
 
 } // namespace
 
+void sink_selection()
+{
+    // With a key sink (Vim keys) the selection is the editor's: a finger on
+    // where a handle would be does not move it (no handles are drawn).
+    const std::string text = "abcdefgh\nijkl\n";
+    auto file = std::make_unique<code::MappedText>( held( text ) );
+    file->wait();
+    code::EditText edit( std::move( file ) );
+    struct Sink final : code::KeySink
+    {
+            int taps = 0;
+            bool key( app::Key, app::KeyModifiers ) override { return true; }
+            bool text( std::string_view, app::KeyModifiers ) override { return true; }
+            void tapped( gui::TextPosition ) override { ++taps; }
+    } sink;
+
+    Glyphs glyphs;
+    gui::Ui ui( 400.0F, 320.0F );
+    auto made = std::make_unique<code::CodeView>();
+    code::CodeView &view = *made;
+    view.set_glyphs( &glyphs, 2.0F );
+    view.set_font_size( 10.0F );
+    view.set_text( &edit );
+    view.set_key_sink( &sink );
+    ui.set_content( std::move( made ) );
+    Recording painter;
+    ui.layout( painter );
+    view.show_cursor( { 0, 4 }, gui::TextPosition{ 0, 0 } );
+    ui.layout( painter );
+    const float x = view.gutter_width() + ( 4.0F * 4.0F );
+    const float y = 8.0F + 4.0F; // under the line, where the caret's handle would be
+    static_cast<void>( ui.pointer( gui::PointerAction::down, x, y ) );
+    static_cast<void>( ui.pointer( gui::PointerAction::move, x + 30.0F, y + 20.0F ) );
+    static_cast<void>( ui.pointer( gui::PointerAction::up, x + 30.0F, y + 20.0F ) );
+    CHECK( ( view.caret() == gui::TextPosition{ 0, 4 } ) &&
+           ( view.anchor() == gui::TextPosition{ 0, 0 } ) && sink.taps == 0 );
+}
+
 void revealed()
 {
     // The caret brought into view across as well as down: on a long line,
@@ -701,6 +761,91 @@ void revealed()
     CHECK( view.scroll_x() == 0.0F && in_view( 1 ) );
 }
 
+/// A paint's glyph colours, to compare.
+std::vector<std::array<float, 4>> colours_of( const Recording &painter )
+{
+    std::vector<std::array<float, 4>> out;
+    for( const graphics::Color &c : painter.colours ) {
+        out.push_back( { c.red, c.green, c.blue, c.alpha } );
+    }
+    return out;
+}
+
+/// What a new view of `text`, scrolled to `y`, paints: lexed from nothing.
+std::vector<std::array<float, 4>> fresh_colours( const code::EditText &text, float y )
+{
+    Glyphs glyphs;
+    gui::Ui ui( 400.0F, 320.0F );
+    auto made = std::make_unique<code::CodeView>();
+    code::CodeView &view = *made;
+    view.set_glyphs( &glyphs, 2.0F );
+    view.set_font_size( 10.0F );
+    view.set_model( &text );
+    view.set_language( code::Language::cpp );
+    ui.set_content( std::move( made ) );
+    Recording painter;
+    ui.layout( painter );
+    view.set_scroll( 0.0F, y );
+    ui.paint( painter );
+    return colours_of( painter );
+}
+
+void lexed_view()
+{
+    // The lines in view lexed once and kept: their colours as a new view's
+    // after an edit above them, after a scroll down (only the new lines
+    // lexed), and after the edit is undone.
+    std::string text;
+    for( int i = 0; i < 300; ++i ) {
+        text += "x = 1;\n";
+    }
+    auto file = std::make_unique<code::MappedText>( held( text ) );
+    file->wait();
+    code::EditText edit( std::move( file ) );
+
+    Glyphs glyphs;
+    gui::Ui ui( 400.0F, 320.0F );
+    auto made = std::make_unique<code::CodeView>();
+    code::CodeView &view = *made;
+    view.set_glyphs( &glyphs, 2.0F );
+    view.set_font_size( 10.0F );
+    view.set_model( &edit );
+    view.set_language( code::Language::cpp );
+    ui.set_content( std::move( made ) );
+    Recording sizing;
+    ui.layout( sizing );
+    const auto painted = [&] {
+        Recording painter;
+        ui.paint( painter );
+        return colours_of( painter );
+    };
+
+    const auto plain = painted();
+    CHECK( !plain.empty() && plain == fresh_colours( edit, 0.0F ) );
+    CHECK( painted() == plain );
+
+    // A comment opened at the top: what follows it changes colour.
+    static_cast<void>( edit.insert( { 0, 0 }, "/*" ) );
+    const auto opened = painted();
+    CHECK( opened != plain && opened == fresh_colours( edit, 0.0F ) );
+    for( const float y : { 80.0F, 88.0F, 600.0F, 300.0F } ) {
+        view.set_scroll( 0.0F, y );
+        CHECK( painted() == fresh_colours( edit, y ) );
+    }
+    // Closed again further down: the lines after it back to code.
+    static_cast<void>( edit.insert( { 60, 0 }, "*/" ) );
+    view.set_scroll( 0.0F, 400.0F );
+    CHECK( painted() == fresh_colours( edit, 400.0F ) );
+    view.set_scroll( 0.0F, 440.0F );
+    CHECK( painted() == fresh_colours( edit, 440.0F ) );
+
+    // Undone: the text's colours back.
+    static_cast<void>( edit.undo() );
+    static_cast<void>( edit.undo() );
+    view.set_scroll( 0.0F, 0.0F );
+    CHECK( painted() == plain );
+}
+
 int main()
 {
     mapped();
@@ -709,8 +854,11 @@ int main()
     typing_steps();
     lexed();
     language_server();
+    typed_line_ends();
     view();
+    sink_selection();
     revealed();
+    lexed_view();
     std::puts( "code_test: ok" );
     return 0;
 }
