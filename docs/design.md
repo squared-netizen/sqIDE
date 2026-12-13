@@ -168,6 +168,10 @@ Code → "Vim in the terminal-grid view", off).
     its file there; Show info says what it is;
   - Format file and Rename make the server's edits (one undo step per file;
     with Vim keys, in nvim's buffers), in the workspace's files only.
+  - when it stops by itself it is started again, up to three times, its
+    files given again; then it is left stopped and says so. Restart language
+    server (Edit) starts it again by hand, as after compile_commands.json
+    changes.
 - **The look:** Settings → Look, squared's section (1.69.0): Motif light
   (industrial greys with bevels, the default), Motif dark or Dark. A look
   kept before as "Motif" is Motif light, "Dark" the dark look.
