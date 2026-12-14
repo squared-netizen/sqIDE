@@ -6,6 +6,7 @@ module sqide;
 
 import sqterm;
 import sq.code;
+import sq.data;
 import sq.files;
 import sq.nvim;
 import std;
@@ -230,6 +231,10 @@ struct OpenFiles {
     std::string vim_path;
     /// nvim asked to quit (Vim keys turned off): asked once.
     bool vim_quit_asked = false;
+    /// nvim-sqide's action paths, asked of this nvim; none: not asked, or answered.
+    std::optional<std::uint32_t> actions_asked;
+    /// This nvim answered (the drawer has its actions).
+    bool actions_read = false;
     bool lsp_tried = false;
     /// Started again after it stopped by itself, since the last by hand.
     int lsp_restarts = 0;
@@ -397,6 +402,8 @@ void unsync_file(OpenFile& file) {
     open.vim = std::move(vim);
     open.vim_path = file.path;
     open.vim_quit_asked = false;
+    open.actions_asked.reset();
+    open.actions_read = false;  // a new nvim: its actions.lua may have changed
     return open.vim.get();
 }
 
@@ -1397,8 +1404,30 @@ void NativeCode::follow_vim() {
         vim->follow(file->path, *file->text);
         view_->set_key_sink(sink);
     }
+    if (!files->actions_read && !files->actions_asked) {
+        // The drawer's Vim actions as nvim-sqide has them (actions.lua's
+        // too): nil where nvim-sqide is not there, and the list stays.
+        files->actions_asked = vim->evaluate(
+            "local ok, sqide = pcall(require, 'sqide') "
+            "if ok and type(sqide.paths) == 'function' then return sqide.paths() end");
+    }
     const bool had_edits = file->text->modified();
     vim->poll(*view_);
+    if (files->actions_asked) {
+        if (std::optional<sq::data::JsonValue> got = vim->answer(*files->actions_asked)) {
+            files->actions_asked.reset();
+            files->actions_read = true;
+            std::vector<std::string> paths;
+            if (const sq::data::JsonValue::Array* list = got->array_if()) {
+                for (const sq::data::JsonValue& each : *list) {
+                    if (const std::string* path = each.string_if()) {
+                        paths.push_back(*path);
+                    }
+                }
+            }
+            make_vim_commands(paths);
+        }
+    }
     if (had_edits && !file->text->modified()) {
         // nvim wrote it (:w): the disk is as the text, not changed outside.
         file->disk = stamp_of(file->path);
@@ -1728,13 +1757,20 @@ void NativeCode::make_commands() {
         {"workspaces", "Workspaces", "Navigate", "", [stage] { go_workspaces(*stage); }},
         {"settings", "Settings", "Navigate", "", [stage] { sqterm::show_settings(*stage); }},
     };
+    make_vim_commands({});
+}
+
+void NativeCode::make_vim_commands(const std::vector<std::string>& paths) {
     // nvim-sqide's actions (:SqAction), with Vim keys: what the terminal-grid
-    // Code's right drawer had.
-    for (const auto& [label, path] : code_action_paths()) {
+    // Code's right drawer had. The drawers read commands_ when they fill.
+    std::erase_if(commands_, [](const Command& c) { return c.id.starts_with("vim:"); });
+    for (const auto& [label, path] :
+         paths.empty() ? code_action_paths() : code_action_paths(paths)) {
         commands_.push_back({"vim:" + path, label, "Vim", "", [path] {
                                  if (OpenFiles* files = current(); files != nullptr && files->vim) {
                                      files->vim->client().input("<C-\\><C-n>");
-                                     files->vim->command("SqAction " + path);
+                                     files->vim->command(path.empty() ? std::string("SqActions")
+                                                                      : "SqAction " + path);
                                  }
                              }});
     }

@@ -114,6 +114,31 @@ std::vector<std::pair<std::string, std::string>> code_action_paths() {
             {"All actions...", ""}};
 }
 
+std::vector<std::pair<std::string, std::string>> code_action_paths(
+    const std::vector<std::string>& paths) {
+    const std::vector<std::pair<std::string, std::string>> known = code_action_paths();
+    std::vector<std::pair<std::string, std::string>> out;
+    out.reserve(paths.size() + 1);
+    for (const std::string& path : paths) {
+        if (path.empty()) {
+            continue;
+        }
+        const auto at =
+            std::ranges::find(known, path, &std::pair<std::string, std::string>::second);
+        if (at != known.end()) {
+            out.emplace_back(at->first, path);
+            continue;
+        }
+        const std::size_t slash = path.find('/');
+        out.emplace_back(slash == std::string::npos
+                             ? path
+                             : path.substr(0, slash) + ": " + path.substr(slash + 1),
+                         path);
+    }
+    out.emplace_back("All actions...", "");
+    return out;
+}
+
 std::vector<sqterm::SessionAction> code_actions() {
     // Ctrl-\ Ctrl-N first: normal mode from wherever nvim is (insert mode, a
     // terminal tab), so the command line is there to type into.

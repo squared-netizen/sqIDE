@@ -101,6 +101,12 @@ void go_terminal(sq::Stage& stage, InWorkspace in = InWorkspace::as_left);
 /// (`Group/name`; empty: all of them, :SqActions): Code's right drawer and
 /// the terminal's.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> code_action_paths();
+/// The same from the paths nvim-sqide gives (`require('sqide').paths()`, the
+/// user's ~/.config/sqide/actions.lua merged in), in its order: the labels
+/// above where a path is one of those, else `Group: name`; "All actions..."
+/// last.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> code_action_paths(
+    const std::vector<std::string>& paths);
 
 // ---- the drawers --------------------------------------------------------------------------------
 

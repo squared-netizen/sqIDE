@@ -149,6 +149,9 @@ private:
     void save_all();
     /// What Code can do, by name: the right drawer's and the Commands sheet's.
     void make_commands();
+    /// The Vim section of the commands: nvim-sqide's actions, `paths` from
+    /// nvim (the list nvim-sqide ships when empty), in place of the last.
+    void make_vim_commands(const std::vector<std::string>& paths);
     /// The Commands sheet: a search, the pinned, the sections.
     void open_commands();
     /// The question about the grid view's nvims still running (`grid_`).
