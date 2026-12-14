@@ -325,7 +325,7 @@ sq::icons::IconFont& app_icons(sq::Stage& stage) {
         constexpr std::string_view path = "fonts/SymbolsNerdFontMono-Regular.ttf";
         if (sq::files::FileSystem* files = stage.files()) {
             const sq::files::MapResult font = files->map(sq::files::FileType::Internal, path);
-            if (!font || icons.open(font.file.bytes()).code != sq::font::FaceErrorCode::none) {
+            if (!font || icons.open(font->bytes()).code != sq::font::FaceErrorCode::none) {
                 std::fprintf(stderr, "sqide: %.*s does not open: no icons\n",
                              static_cast<int>(path.size()), path.data());
             }

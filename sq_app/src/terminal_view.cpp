@@ -74,9 +74,9 @@ std::uint64_t font_generation = 0;
     int percent = 100;
     if (const sq::files::FileReadResult read =
             files.read(sq::files::FileType::Local, old_font_file)) {
-        const auto* text = reinterpret_cast<const char*>(read.bytes.data());
+        const auto* text = reinterpret_cast<const char*>(read->data());
         int was = 0;
-        if (std::from_chars(text, text + read.bytes.size(), was).ec == std::errc{}) {
+        if (std::from_chars(text, text + read->size(), was).ec == std::errc{}) {
             percent = to_font_step(static_cast<float>(was));
         }
         if (kept != nullptr) {
