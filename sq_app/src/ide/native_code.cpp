@@ -285,7 +285,7 @@ constexpr std::size_t most_lsp_bytes = std::size_t{8} << 20U;
     options.environment = environment(places);
     // compile_commands.json is the build's (sqmake's, or square intel's).
     options.arguments = {"--compile-commands-dir=build", "--header-insertion=never"};
-    if (lsp->start(options)) {
+    if (!lsp->start(options)) {
         return nullptr;
     }
     open.lsp = std::move(lsp);
@@ -381,7 +381,7 @@ void unsync_file(OpenFile& file) {
     options.directory = workspace;
     options.arguments = {"--listen", "build/.nvim.sock"};
     options.path = file.path;
-    if (vim->start(options, *file.text)) {
+    if (!vim->start(options, *file.text)) {
         return nullptr;
     }
     // The new sink made before the old one goes, so the view never finds

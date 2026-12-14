@@ -226,8 +226,9 @@ void start(sq::Stage& stage, Session& session, const std::string& workspace,
         options.arguments.push_back("+" + std::to_string(std::max<std::int64_t>(1, line)));
         options.arguments.push_back(file);
     }
-    if (const auto why = session.nvim.start(options)) {
-        session.why = *why;
+    if (const auto started = session.nvim.start(options); !started) {
+        session.why = std::string("nvim could not be started: ") + started.error().what() +
+                      " (errno " + std::to_string(started.error().system) + ")";
     }
 }
 
