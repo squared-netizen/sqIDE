@@ -9,9 +9,9 @@
 //
 //   - the model: one, made of parts (sq::messaging::Composite, squared
 //     1.2.0): sqterm's Shell (the shell in a pty), sqIDE's Workspaces
-//     (square's and sqpg's answers: the cards, opening one, making one) and
-//     its Runner (a build, its output watched as the pty is), each on the
-//     model's thread;
+//     (square's and sqpg's answers: the cards, opening one, making one), its
+//     Runner (a build, its output watched as the pty is) and its Git (status,
+//     a diff, a commit, the log for Code), each on the model's thread;
 //   - the screens: Workspaces, the root (the cards; a tap has the model open
 //     one), New (the wizard) or the open workspace's Home over it, and
 //     sqterm's terminal over that, when asked for (the terminal is optional:
@@ -60,9 +60,9 @@ std::unique_ptr<sq::gui::Widget> make_terminal(sq::Stage& stage) {
 namespace {
 
 /// sqIDE's model: the shell, what knows the workspaces, what runs a build,
-/// and what edits a layout (sqgui).
-using Model =
-    sq::messaging::Composite<sqterm::Shell, sqide::Workspaces, sqide::Runner, sqide::Editor>;
+/// what edits a layout (sqgui), and what asks git for Code.
+using Model = sq::messaging::Composite<sqterm::Shell, sqide::Workspaces, sqide::Runner,
+                                       sqide::Editor, sqide::Git>;
 
 }  // namespace
 
@@ -83,8 +83,9 @@ void squared_main(sq::App& app) {
     for_workspaces.staged.clear();  // the Shell unpacks them; the cards need only where
     sqterm::Places for_runner = for_workspaces;
     sqterm::Places for_editor = for_workspaces;
+    sqterm::Places for_git = for_workspaces;
     app.run<Model>(std::move(places), std::move(for_workspaces), std::move(for_runner),
-                   std::move(for_editor));
+                   std::move(for_editor), std::move(for_git));
     static_cast<void>(app.keep_running({.title = sqterm::app_name, .text = "1 session"}));
 
     // Settings (squared's screen, sqterm's settings.cpp): in every drawer's

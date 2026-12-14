@@ -243,6 +243,23 @@ private:
     /// Every problem: the last build's (its output, read again) and clangd's
     /// for each file it has looked at. A tap opens one at its line.
     void show_all_problems();
+    /// `body` in a sheet, a Close button under it.
+    void open_sheet(std::unique_ptr<sq::gui::Table> body);
+    /// The sheet open, closed.
+    void close_sheet();
+    /// git asked `what` about the shown workspace (Git's git.ask): "status",
+    /// "log", "diff" (of `path`; `untracked`: a new file) or "commit" (all
+    /// changes, with `message`); its answer shown once it comes (follow_git).
+    void ask_git(std::string_view what, std::string_view path = {}, bool untracked = false,
+                 std::string_view message = {});
+    /// git's answer to the last ask, when it has come: a sheet, a diff opened (each frame).
+    void follow_git();
+    /// The changes git found, in a sheet: a tap shows one's diff; Commit all, History.
+    void show_changes(const sq::code::GitStatus& status);
+    /// The last commits, in a sheet.
+    void show_history(const std::vector<sq::code::GitCommit>& commits);
+    /// Commit all: a sheet asking the message; the open files saved, then committed.
+    void ask_commit();
     /// True when the shown file has a language server; else said in a sheet.
     [[nodiscard]] bool server_ready();
     /// Vim keys: the workspace's nvim following the file shown, its news
@@ -339,6 +356,10 @@ private:
     /// A rename's edits to files whose lines are still being found.
     std::vector<sq::code::LspEdit> pending_edits_;
     std::uint64_t diagnostics_seen_ = ~std::uint64_t{0};
+    /// What git was last asked ("status", "log", ...; empty: nothing waits),
+    /// and git.state's sequence when it was asked.
+    std::string git_asked_;
+    std::uint64_t git_seen_ = 0;
     /// A save that failed ("Not saved: ..."), in the status line until a
     /// save works or nothing is left unsaved.
     std::string said_;

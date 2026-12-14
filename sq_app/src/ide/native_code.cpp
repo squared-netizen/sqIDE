@@ -19,6 +19,8 @@ namespace {
 constexpr double autosave_after = 2.0;
 /// A pause in typing this long asks the server for completions.
 constexpr double complete_after = 0.3;
+/// While git answers, looked at this often.
+constexpr double git_poll = 0.1;
 
 /// What a file's edits are sent to: its workspace's language server, its path.
 struct Sync {
@@ -1468,6 +1470,286 @@ void NativeCode::show_all_problems() {
         &sheet_);
 }
 
+void NativeCode::open_sheet(std::unique_ptr<sq::gui::Table> body) {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    if (popups == nullptr) {
+        return;
+    }
+    sq::gui::Widget** sheet = &sheet_;
+    body->add(std::make_unique<sq::gui::Button>("Close",
+                                                [popups, sheet] {
+                                                    if (*sheet != nullptr) {
+                                                        popups->close(**sheet);
+                                                    }
+                                                }))
+        .fill_x()
+        .grow_x()
+        .pad(sq::gui::Insets{.top = sheet_margin});
+    if (sheet_ != nullptr) {
+        popups->close(*sheet_);
+    }
+    sheet_ = popups->open(
+        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
+        sq::gui::PopupPlace::sheet,
+        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
+        &sheet_);
+}
+
+void NativeCode::close_sheet() {
+    if (sq::gui::Popups* popups = sq::gui::popups_of(*this);
+        popups != nullptr && sheet_ != nullptr) {
+        popups->close(*sheet_);
+    }
+}
+
+void NativeCode::ask_git(std::string_view what, std::string_view path, bool untracked,
+                         std::string_view message) {
+    if (shown_workspace.empty()) {
+        return;
+    }
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->close();
+    }
+    auto& t = stage_.telegraph();
+    const auto shot = t.snapshot(addresses::git_state);
+    git_seen_ = shot ? shot->sequence : 0;
+    git_asked_ = std::string(what);
+    const std::string request = "{\"cwd\": " + json_string(shown_workspace) +
+                                ", \"what\": " + json_string(what) +
+                                ", \"path\": " + json_string(path) +
+                                ", \"untracked\": " + json_string(untracked ? "yes" : "no") +
+                                ", \"message\": " + json_string(message) + "}";
+    static_cast<void>(t.do_(addresses::git, std::string_view(request)));
+    request_frame_in(git_poll);
+}
+
+void NativeCode::follow_git() {
+    if (git_asked_.empty()) {
+        return;
+    }
+    const auto wait = [this] {
+        show_status("git: " + git_asked_ + "...");  // over nvim's line while it lasts
+        request_frame_in(git_poll);
+    };
+    auto& t = stage_.telegraph();
+    const auto shot = t.snapshot(addresses::git_state);
+    if (!shot || shot->sequence == git_seen_) {
+        wait();
+        return;
+    }
+    git_seen_ = shot->sequence;
+    const auto parsed = sq::data::parse_json(
+        {reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
+    if (!parsed.has_value() || text_of(parsed->find("cwd")) != shown_workspace ||
+        text_of(parsed->find("what")) != git_asked_ ||
+        text_of(parsed->find("state")) == "running") {
+        wait();  // another's, or ours not yet
+        return;
+    }
+    const std::string state = text_of(parsed->find("state"));
+    const std::string what = std::exchange(git_asked_, std::string());
+    show_status(said_);  // the git line away: a save's failure stays
+    if (state != "done") {
+        std::string said = text_of(parsed->find("said"));
+        if (said.empty()) {
+            said = "git stopped without saying why.";
+        }
+        show_note(what == "commit" ? "Not committed" : "Git", said);
+        return;
+    }
+    const std::string output = text_of(parsed->find("output"));
+    if (what == "status") {
+        show_changes(sq::code::read_git_status(output));
+    } else if (what == "log") {
+        show_history(sq::code::read_git_log(output));
+    } else if (what == "diff") {
+        static_cast<void>(
+            open_native_file(stage_, shown_workspace, text_of(parsed->find("file")), 1));
+    } else if (what == "commit") {
+        show_note("Committed", output);
+    }
+}
+
+namespace {
+
+/// A change in a few words: what became of the file, and whether it is staged.
+[[nodiscard]] std::string change_name(const sq::code::GitChange& c) {
+    using Kind = sq::code::GitChangeKind;
+    if (c.kind == Kind::untracked) {
+        return "new";
+    }
+    if (c.kind == Kind::unmerged) {
+        return "conflict";
+    }
+    if (c.kind == Kind::renamed) {
+        return "renamed from " + c.from;
+    }
+    const char letter = c.unstaged != '.' ? c.unstaged : c.staged;
+    const std::string_view word = letter == 'A'   ? "added"
+                                  : letter == 'D' ? "deleted"
+                                  : letter == 'T' ? "type changed"
+                                                  : "changed";
+    return std::string(word) + (c.unstaged == '.' ? ", staged" : "");
+}
+
+}  // namespace
+
+void NativeCode::show_changes(const sq::code::GitStatus& status) {
+    // A sheet shows a few: the rest counted.
+    constexpr std::size_t most = 30;
+    auto body = std::make_unique<sq::gui::Table>();
+    std::string head =
+        status.branch.empty() ? std::string("No branch (detached)") : "On " + status.branch;
+    if (status.ahead > 0 || status.behind > 0) {
+        head += ", " + std::to_string(status.ahead) + " ahead and " +
+                std::to_string(status.behind) + " behind " + status.upstream;
+    }
+    body->add(std::make_unique<sq::gui::Label>(head))
+        .fill_x()
+        .grow_x()
+        .align(sq::gui::Alignment::start);
+    body->row();
+    if (status.changes.empty()) {
+        body->add(std::make_unique<sq::gui::Label>("Nothing to commit."))
+            .fill_x()
+            .grow_x()
+            .align(sq::gui::Alignment::start)
+            .pad(4.0F);
+        body->row();
+    }
+    for (std::size_t i = 0; i < status.changes.size() && i < most; ++i) {
+        const sq::code::GitChange& c = status.changes[i];
+        if (c.kind == sq::code::GitChangeKind::ignored) {
+            continue;
+        }
+        body
+            ->add(std::make_unique<sq::gui::Button>(
+                c.path + "  " + change_name(c),
+                [this, path = c.path, untracked = c.kind == sq::code::GitChangeKind::untracked] {
+                    // Closing the sheet frees this button and what it holds: kept first.
+                    NativeCode* self = this;
+                    const std::string file = path;
+                    const bool is_new = untracked;
+                    self->close_sheet();
+                    self->ask_git("diff", file, is_new);
+                }))
+            .fill_x()
+            .grow_x()
+            .pad(2.0F);
+        body->row();
+    }
+    if (status.changes.size() > most) {
+        body->add(std::make_unique<sq::gui::Label>(
+                      "and " + std::to_string(status.changes.size() - most) + " more"))
+            .fill_x()
+            .grow_x()
+            .align(sq::gui::Alignment::start);
+        body->row();
+    }
+    auto buttons = std::make_unique<sq::gui::Table>();
+    if (!status.changes.empty()) {
+        buttons
+            ->add(std::make_unique<sq::gui::Button>("Commit all",
+                                                    [this] {
+                                                        NativeCode* self = this;
+                                                        self->close_sheet();
+                                                        self->ask_commit();
+                                                    }))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+    }
+    buttons
+        ->add(std::make_unique<sq::gui::Button>("History",
+                                                [this] {
+                                                    NativeCode* self = this;
+                                                    self->close_sheet();
+                                                    self->ask_git("log");
+                                                }))
+        .fill_x()
+        .grow_x()
+        .pad(4.0F);
+    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
+    body->row();
+    open_sheet(std::move(body));
+}
+
+void NativeCode::show_history(const std::vector<sq::code::GitCommit>& commits) {
+    if (commits.empty()) {
+        show_note("History", "No commits yet.");
+        return;
+    }
+    constexpr std::size_t longest = 72;  // characters of a subject
+    auto body = std::make_unique<sq::gui::Table>();
+    body->add(std::make_unique<sq::gui::Label>("The last " + std::to_string(commits.size()) +
+                                               (commits.size() == 1 ? " commit" : " commits")))
+        .fill_x()
+        .grow_x()
+        .align(sq::gui::Alignment::start);
+    body->row();
+    for (const sq::code::GitCommit& c : commits) {
+        const std::chrono::sys_days day = std::chrono::floor<std::chrono::days>(
+            std::chrono::sys_seconds{std::chrono::seconds{c.time}});
+        std::string subject = c.subject;
+        if (subject.size() > longest) {
+            subject.resize(longest);
+            subject += "...";
+        }
+        const std::chrono::year_month_day date{day};
+        auto label = std::make_unique<sq::gui::Label>(
+            c.short_hash + "  " + subject + "\n" + c.author + ", " +
+            std::format("{:04}-{:02}-{:02}", static_cast<int>(date.year()),
+                        static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day())));
+        label->set_overflow(sq::gui::TextOverflow::wrap);
+        body->add(std::move(label)).fill_x().grow_x().pad(4.0F);
+        body->row();
+    }
+    open_sheet(std::move(body));
+}
+
+void NativeCode::ask_commit() {
+    if (shown_workspace.empty()) {
+        return;
+    }
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->close();
+    }
+    auto body = std::make_unique<sq::gui::Table>();
+    body->add(std::make_unique<sq::gui::Label>("Commit all changes, with the message"))
+        .fill_x()
+        .grow_x()
+        .align(sq::gui::Alignment::start);
+    body->row();
+    auto field = std::make_unique<sq::gui::TextField>(std::string());
+    sq::gui::TextField* typed = field.get();
+    body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
+    body->row();
+    auto buttons = std::make_unique<sq::gui::Table>();
+    buttons
+        ->add(std::make_unique<sq::gui::Button>(
+            "Commit",
+            [this, typed] {
+                // Closing the sheet frees this button and
+                // the field: the message kept first.
+                NativeCode* self = this;
+                const std::string message = typed->text();
+                self->close_sheet();
+                if (message.empty()) {
+                    self->show_note("Not committed", "A commit needs a message.");
+                    return;
+                }
+                self->save_all();  // what is shown is committed
+                self->ask_git("commit", {}, false, message);
+            }))
+        .fill_x()
+        .grow_x()
+        .pad(4.0F);
+    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
+    body->row();
+    open_sheet(std::move(body));
+    static_cast<void>(stage_.focus(*typed));
+}
+
 void NativeCode::follow_vim_edits() {
     const sq::code::EditText* text = view_->text();
     if (text == nullptr || !vim_has(current(), *view_)) {
@@ -1889,6 +2171,9 @@ void NativeCode::make_commands() {
         {"test", "Test", "Run", "", build("test")},
         {"install", "Install", "Run", "", build("install")},
         {"problems", "Problems", "Run", "", [this] { show_all_problems(); }},
+        {"git_changes", "Changes", "Git", "", [this] { ask_git("status"); }},
+        {"git_commit", "Commit all", "Git", "", [this] { ask_commit(); }},
+        {"git_history", "History", "Git", "", [this] { ask_git("log"); }},
         {"line", "Go to line", "Edit", "", [this] { go_to_line(); }},
         {"find", "Find and replace", "Edit", "", [this] { open_find(); }},
         {"definition", "Go to definition", "Navigate", "", [this] { go_to_definition(); }},
@@ -2748,6 +3033,7 @@ void NativeCode::act(double delta_seconds) {
     follow_vim();
     follow_vim_edits();
     follow_vim_popup();
+    follow_git();
     if (OpenFiles* files = current()) {
         const OpenFile* file = shown_file();
         const bool waiting = files->lsp != nullptr || files->vim != nullptr ||
