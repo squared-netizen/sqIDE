@@ -2260,6 +2260,13 @@ void NativeCode::check_disk(double delta_seconds) {
             }
             if (file.text->modified()) {
                 file.disk_changed = true;
+                if (file.text->file().cut_short()) {
+                    // Saving is refused (EditText::save): the unedited lines read as zeros.
+                    said_ =
+                        base_name(file.path) +
+                        " was cut short on the disk: part of it reads as zeros here, so reload it";
+                    continue;
+                }
                 if (vim) {
                     checktime = true;  // nvim says so, and asks before it writes
                 } else {
