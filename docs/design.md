@@ -166,6 +166,9 @@ Code → "Vim in the terminal-grid view", off).
   - Go to definition opens the file at the line;
   - Find references lists where what is at the cursor is used, each opening
     its file there; Show info says what it is;
+  - Symbols lists the shown file's symbols, nested ones indented under
+    theirs; Find symbol searches the workspace's by name; a tap on either
+    opens the file at the symbol (lists past a screenful scroll, 500 at most);
   - Format file and Rename make the server's edits (one undo step per file;
     with Vim keys, in nvim's buffers), in the workspace's files only.
   - when it stops by itself it is started again, up to three times, its

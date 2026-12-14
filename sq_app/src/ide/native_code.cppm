@@ -230,6 +230,14 @@ private:
     /// Where what is at the caret is used, asked of the server; a sheet of
     /// them, each opening its file there.
     void find_references();
+    /// The shown file's symbols, asked of the server; a sheet of them,
+    /// nested ones indented, each opening the file at it (Symbols).
+    void find_outline();
+    /// A sheet asking a name (the word at the caret to start); the
+    /// workspace's symbols that match, asked of the server (Find symbol).
+    void ask_symbol();
+    /// The word at the caret: its start and end on the caret's line.
+    [[nodiscard]] std::pair<std::size_t, std::size_t> word_at_caret() const;
     /// The server's edits (a format's, a rename's) made: through nvim with
     /// Vim keys, else into the open files (one undo step each), opening the
     /// workspace's files they name; files outside it are left as they are.
@@ -238,8 +246,27 @@ private:
     void apply_pending();
     /// `title` and `text` in a sheet with a Close button.
     void show_note(const std::string& title, const std::string& text);
+    /// One line of a places sheet: what it says, and the file and line
+    /// (0-based) a tap opens.
+    struct Place {
+        std::string label;
+        std::string path;
+        std::uint32_t line = 0;
+    };
+    /// `places` in a sheet under `title`, scrolling, the ones past them of
+    /// `total` counted (callers give at most `most_places`): a tap closes it
+    /// and opens that file at that line.
+    void show_places(const std::string& title, const std::vector<Place>& places, std::size_t total);
+    /// A sheet shows at most this many places: buttons cost memory.
+    static constexpr std::size_t most_places = 500;
+    /// `path` as the sheets say it: from the workspace, when it is inside.
+    [[nodiscard]] std::string workspace_name(const std::string& path) const;
     /// The last references found, in a sheet.
     void show_references();
+    /// The last outline (the shown file's symbols), in a sheet.
+    void show_outline();
+    /// The last symbols found in the workspace, in a sheet.
+    void show_found_symbols();
     /// Every problem: the last build's (its output, read again) and clangd's
     /// for each file it has looked at. A tap opens one at its line.
     void show_all_problems();
@@ -349,6 +376,8 @@ private:
     std::int64_t rename_asked_ = 0;
     std::int64_t hover_asked_ = 0;
     std::int64_t references_asked_ = 0;
+    std::int64_t outline_asked_ = 0;
+    std::int64_t symbols_asked_ = 0;
     /// The shown text, and its version, when a format or rename was asked:
     /// an answer to a text edited since is not made.
     const sq::code::EditText* asked_text_ = nullptr;

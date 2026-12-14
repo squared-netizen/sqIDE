@@ -428,7 +428,8 @@ void SettingsEditView::make_preview() {
     if (!scratch_) {
         sq::files::FileSystem* files = stage_.files();
         if (files != nullptr) {
-            if (auto opened = sq::preferences::Preferences::open(*files, "dev.squared.sqide.preview");
+            if (auto opened =
+                    sq::preferences::Preferences::open(*files, "dev.squared.sqide.preview");
                 opened.has_value()) {
                 scratch_.emplace(std::move(*opened));
             }
