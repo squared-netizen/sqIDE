@@ -261,6 +261,10 @@ void HomeView::read_home_json(std::string_view json) {
         message_ = "opening " + opening + " ...";
         return;
     }
+    if (const std::string cloning = text_of(home.find("cloning")); !cloning.empty()) {
+        message_ = "cloning " + cloning + " ...";
+        return;
+    }
     if (const sq::data::JsonValue* ran = home.find("ran");
         ran != nullptr && ran->array_if() != nullptr) {
         for (const auto& command : *ran->array_if()) {

@@ -64,6 +64,10 @@ inline constexpr sq::messaging::SnapshotKey created{"ws.created"};
 /// square said; and when files it would change were edited here and
 /// on_conflict was not given, "ask": {"kit": ID, "conflicts": [PATH, ...]}.
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> add_kit{"ws.add_kit"};
+/// Clone a git repository into the home folder (git clone), in a folder
+/// named after it (clone_name), then open it as ws.open does. ws.home has
+/// {"cloning": URL} first, and {"error", "ran"} when git could not.
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> clone{"ws.clone"};
 }  // namespace addresses
 
 /// The model's part that knows the workspaces (sq::messaging::Composite).
@@ -72,7 +76,7 @@ public:
     static constexpr std::array takes{addresses::refresh.name(),   addresses::open.name(),
                                       addresses::templates.name(), addresses::create.name(),
                                       addresses::add_kit.name(),   addresses::export_.name(),
-                                      addresses::remove.name()};
+                                      addresses::remove.name(),    addresses::clone.name()};
 
     explicit Workspaces(sqterm::Places places);
 
@@ -91,12 +95,15 @@ private:
     void add_kit(sq::messaging::Telegraph& t, std::string_view request);
     void templates(sq::messaging::Telegraph& t);
     void create(sq::messaging::Telegraph& t, std::string_view request);
+    void clone(sq::messaging::Telegraph& t, std::string_view url);
     /// A program from the prefix's bin/ with `arguments` (each quoted): its
     /// exit status and what it wrote: stderr too, so its error says why,
-    /// unless it answers in JSON on stdout alone (sqpg --json).
+    /// unless it answers in JSON on stdout alone (sqpg --json). `also`:
+    /// more of the environment, as NAME=value words, each quoted.
     [[nodiscard]] std::pair<int, std::string> run(std::string_view program,
                                                   std::string_view arguments,
-                                                  bool with_stderr = true) const;
+                                                  bool with_stderr = true,
+                                                  std::string_view also = {}) const;
     [[nodiscard]] std::pair<int, std::string> square(std::string_view arguments) const {
         return run("square", arguments);
     }
@@ -142,6 +149,10 @@ private:
     void ask(const Card& card);
     /// Delete's second question: the folder and all in it go.
     void ask_remove(const Card& card);
+    /// Clone: a sheet that asks for a git URL.
+    void ask_clone();
+    /// Enter in the URL: cloned after this event, as Clone would.
+    static void clone_committed(void* context, sq::gui::TextField& field) noexcept;
     /// The sheet open (each button closes it first), and a button on it.
     void show_sheet(std::unique_ptr<sq::gui::Table> body);
     [[nodiscard]] std::unique_ptr<sq::gui::Button> choice(std::string label,
@@ -157,6 +168,8 @@ private:
     std::string message_;               ///< square's error, or "no workspaces"
     std::string said_;                  ///< what a change to the cards said (an export, a delete)
     sq::gui::Widget* sheet_ = nullptr;  ///< a card's sheet, while open
+    sq::gui::TextField* clone_url_ = nullptr;  ///< the Clone sheet's field, while it is open
+    bool clone_soon_ = false;                  ///< Clone (or Enter) pressed: done after this event
 };
 
 /// The screen: the root of sqIDE's stack.
@@ -168,6 +181,10 @@ struct WorkspacesScreen {
 /// The custom node's maker (Stage::custom).
 std::unique_ptr<sq::gui::Widget> make_workspaces(sq::Stage& stage);
 
+/// The folder a clone of `url` goes in: its last part, without ".git" (for
+/// https://host/owner/name.git and git@host:owner/name, "name"); "" when
+/// that is no name a folder can have.
+[[nodiscard]] std::string clone_name(std::string_view url);
 /// `s` in single quotes for the shell, each ' as '\''.
 [[nodiscard]] std::string shell_quoted(std::string_view s);
 /// `s` as a JSON string, quotes and all.

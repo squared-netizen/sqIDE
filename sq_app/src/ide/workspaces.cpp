@@ -89,17 +89,22 @@ void Workspaces::receive(sq::messaging::Telegraph& t, const sq::messaging::Recei
     } else if (to == addresses::remove.name()) {
         remove(t, std::string(reinterpret_cast<const char*>(received.data.data()),
                               received.data.size()));
+    } else if (to == addresses::clone.name()) {
+        clone(t, {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
     }
 }
 
 std::pair<int, std::string> Workspaces::run(std::string_view program, std::string_view arguments,
-                                            bool with_stderr) const {
+                                            bool with_stderr, std::string_view also) const {
     // The environment the terminal's commands have (HOME for sqpg's own
     // resources, PATH for what these run in turn), as NAME='value' words.
     std::string command;
     for (const std::string& e : environment(places_)) {
         const std::size_t eq = e.find('=');
         command += e.substr(0, eq + 1) + shell_quoted(e.substr(eq + 1)) + " ";
+    }
+    if (!also.empty()) {
+        command += std::string(also) + " ";
     }
     command += shell_quoted(places_.prefix + "/bin/" + std::string(program)) + " " +
                std::string(arguments) + (with_stderr ? " 2>&1" : " 2>/dev/null");
@@ -387,6 +392,67 @@ void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
     open(t, workspace);  // Home shows it, the cards have it
 }
 
+std::string clone_name(std::string_view url) {
+    while (!url.empty() && (url.back() == '/' || url.back() == ' ')) {
+        url.remove_suffix(1);
+    }
+    if (const std::size_t cut = url.find_last_of("/:"); cut != std::string_view::npos) {
+        url.remove_prefix(cut + 1);
+    }
+    if (url.ends_with(".git")) {
+        url.remove_suffix(4);
+    }
+    if (url.empty() || url == "." || url == ".." || url.starts_with('-') ||
+        url.find('\0') != std::string_view::npos) {
+        return {};
+    }
+    return std::string(url);
+}
+
+void Workspaces::clone(sq::messaging::Telegraph& t, std::string_view asked) {
+    constexpr std::string_view blank = " \t\r\n";
+    const std::size_t first = asked.find_first_not_of(blank);
+    const std::string url =
+        first == std::string_view::npos
+            ? std::string()
+            : std::string(asked.substr(first, asked.find_last_not_of(blank) - first + 1));
+    publish(t, addresses::home, "{\"cloning\": " + json_string(url) + "}");
+    const auto refused = [&](std::string_view why, std::string_view ran) {
+        publish(t, addresses::home,
+                "{\"error\": " + json_string(why) + ", \"ran\": [" + std::string(ran) + "]}");
+        find(t);
+    };
+    const std::string name = clone_name(url);
+    if (url.starts_with('-') || name.empty()) {
+        refused("not a git URL: " + url, "");
+        return;
+    }
+    const std::string target = places_.home + "/" + name;
+    if (std::error_code error; std::filesystem::exists(target, error)) {
+        refused(target + " is already there: open it, or delete it first", "");
+        return;
+    }
+    // No password asked of no one: a private repository says so and stops.
+    const std::string args = "clone -- " + shell_quoted(url) + " " + shell_quoted(target);
+    const auto [status, out] = run("git", args, true, "GIT_TERMINAL_PROMPT=0");
+    if (status != 0) {
+        // git's last line says why (fatal: ...); it leaves no folder behind.
+        std::string_view said = out;
+        while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) {
+            said.remove_suffix(1);
+        }
+        if (const std::size_t line = said.find_last_of('\n'); line != std::string_view::npos) {
+            said.remove_prefix(line + 1);
+        }
+        refused(status == 127  ? std::string_view("git is not installed: pkg install git")
+                : said.empty() ? std::string_view("git could not clone it")
+                               : said,
+                json_string("git " + args));
+        return;
+    }
+    open(t, target, "cloned from " + url);
+}
+
 void Workspaces::add_kit(sq::messaging::Telegraph& t, std::string_view request) {
     const auto parsed = sq::data::parse_json(request);
     const std::string path = parsed.has_value() ? text_of(parsed->find("path")) : std::string();
@@ -460,6 +526,7 @@ WorkspacesView::WorkspacesView(sq::Stage& stage) noexcept : stage_(stage), drawe
     drawers_.set(
         screen_items(stage_),
         {{"New workspace", [this] { static_cast<void>(stage_.push<NewScreen>()); }},
+         {"Clone", [this] { ask_clone(); }},
          {"Refresh", [this] { static_cast<void>(stage_.telegraph().do_(addresses::refresh)); }}});
     drawers_.attach(*this);  // over this screen, behind their tags
     // Shown again (back from Home): the cards as they are now.
@@ -481,6 +548,23 @@ sq::gui::Size WorkspacesView::preferred_size(sq::gui::Painter& /*painter*/,
 
 void WorkspacesView::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
+    if (clone_soon_) {
+        // Not from inside the button's or the field's own event: closing the
+        // sheet frees them. The URL is read first, while the field is there.
+        clone_soon_ = false;
+        const std::string url =
+            clone_url_ != nullptr && sheet_ != nullptr ? clone_url_->text() : std::string();
+        if (url.find_first_not_of(" \t") != std::string::npos) {
+            if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
+                popups->close(*sheet_);
+            }
+            clone_url_ = nullptr;
+            // The model clones it, then opens it; Home shows both.
+            static_cast<void>(stage_.telegraph().do_(addresses::clone, std::string_view(url)));
+            set_workspace_open(true);
+            static_cast<void>(stage_.push<HomeScreen>());
+        }
+    }
     if (const auto shot = stage_.telegraph().snapshot(addresses::cards);
         shot && (!have_cards_ || shot->sequence != sequence_)) {
         sequence_ = shot->sequence;
@@ -591,6 +675,7 @@ void WorkspacesView::show_sheet(std::unique_ptr<sq::gui::Table> body) {
     if (sheet_ != nullptr) {
         popups->close(*sheet_);
     }
+    clone_url_ = nullptr;  // a sheet of its own sets it again
     sheet_ = popups->open(
         *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
         sq::gui::PopupPlace::sheet,
@@ -647,6 +732,44 @@ void WorkspacesView::ask(const Card& card) {
     button(choice("Cancel", {}));
     body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = margin});
     show_sheet(std::move(body));
+}
+
+void WorkspacesView::ask_clone() {
+    auto body = std::make_unique<sq::gui::Table>();
+    auto said = std::make_unique<sq::gui::Label>("Clone a git repository");
+    body->add(std::move(said)).fill_x().grow_x().align(sq::gui::Alignment::start);
+    body->row();
+    auto field = std::make_unique<sq::gui::TextField>();
+    sq::gui::TextField* url = field.get();
+    field->set_on_commit(&WorkspacesView::clone_committed, this);
+    body->add(std::move(field)).fill_x().grow_x().pad(sq::gui::Insets{.top = margin});
+    body->row();
+    auto hint = std::make_unique<sq::gui::Label>(
+        "Its URL (https://host/owner/name.git). It goes in a folder named after it, beside "
+        "the other workspaces, then opens. A private one needs git's credentials set up in "
+        "the terminal: nothing asks for a password here.");
+    hint->set_muted(true);
+    hint->set_overflow(sq::gui::TextOverflow::wrap);
+    body->add(std::move(hint)).fill_x().grow_x().align(sq::gui::Alignment::start);
+    body->row();
+    auto buttons = std::make_unique<sq::gui::Table>();
+    WorkspacesView* self = this;
+    buttons->add(std::make_unique<sq::gui::Button>("Clone", [self] { self->clone_soon_ = true; }))
+        .fill_x()
+        .grow_x()
+        .pad(4.0F);
+    buttons->add(choice("Cancel", {})).fill_x().grow_x().pad(4.0F);
+    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = margin});
+    show_sheet(std::move(body));
+    clone_url_ = url;
+    static_cast<void>(stage_.focus(*url));
+}
+
+void WorkspacesView::clone_committed(void* context, sq::gui::TextField& field) noexcept {
+    // Enter, the field still focused: not a focus that moved away.
+    if (field.focused()) {
+        static_cast<WorkspacesView*>(context)->clone_soon_ = true;
+    }
 }
 
 void WorkspacesView::ask_remove(const Card& card) {

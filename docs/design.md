@@ -47,7 +47,10 @@ The workspace's `SQ-INF/manifest.json` says which template made it.
 - **New** is a short wizard: the template (every template square can find,
   your own included), a name, then that template's options; it runs `sqpg
   new` and says so.
-- **Clone**: a git URL, then the same as opening.
+- **Clone**: a git URL, then the same as opening. git clones it beside the
+  other workspaces, in a folder named after it (`name` for
+  `https://host/owner/name.git`); nothing asks for a password, so a private
+  repository needs git's credentials set up in the terminal first.
 
 ## The workspace home: from what the workspace is
 
