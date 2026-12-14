@@ -136,7 +136,8 @@ void Workspaces::export_workspace(sq::messaging::Telegraph& t, const std::string
     // square packs it beside itself (build/ left out): a .sq to copy or share.
     const auto [status, out] = square("--json --workspace " + shell_quoted(path) + " pack");
     const auto answer = sq::data::parse_json(out);
-    const std::string packed = answer.has_value() ? text_of(answer->find("cartridge")) : std::string();
+    const std::string packed =
+        answer.has_value() ? text_of(answer->find("cartridge")) : std::string();
     if (status == 0) {
         find(t, "exported to " + (packed.empty() ? std::string("a .sq beside it") : packed));
     } else {
@@ -275,7 +276,8 @@ void Workspaces::templates(sq::messaging::Telegraph& t) {
     const auto listed_json = [this](std::string_view kind) {
         const auto [code, text] = run("sqpg", "list " + std::string(kind) + " --json", false);
         const auto read = sq::data::parse_json(text);
-        return code == 0 && read.has_value() && read->array_if() != nullptr ? text : std::string("[]");
+        return code == 0 && read.has_value() && read->array_if() != nullptr ? text
+                                                                            : std::string("[]");
     };
     publish(t, addresses::template_list,
             list + "], \"kits\": " + listed_json("kit") +
@@ -367,13 +369,15 @@ void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
         }
     }
     ran += "]";
-    const std::string workspace = answer.has_value() ? text_of(answer->find("workspace")) : std::string();
+    const std::string workspace =
+        answer.has_value() ? text_of(answer->find("workspace")) : std::string();
     if (status != 0 || workspace.empty()) {
         const std::string why =
-            !answer.has_value() ? (status == 127 || out.empty()
-                           ? std::string("sqpg is not installed: pkg install squared-pg")
-                           : out)
-                    : sqpg_error(*answer);
+            !answer.has_value()
+                ? (status == 127 || out.empty()
+                       ? std::string("sqpg is not installed: pkg install squared-pg")
+                       : out)
+                : sqpg_error(*answer);
         publish(t, addresses::created,
                 "{\"error\": " + json_string(why) + ", \"ran\": " + ran + "}");
         return;
@@ -387,7 +391,8 @@ void Workspaces::add_kit(sq::messaging::Telegraph& t, std::string_view request) 
     const auto parsed = sq::data::parse_json(request);
     const std::string path = parsed.has_value() ? text_of(parsed->find("path")) : std::string();
     const std::string id = parsed.has_value() ? text_of(parsed->find("id")) : std::string();
-    const std::string on = parsed.has_value() ? text_of(parsed->find("on_conflict")) : std::string();
+    const std::string on =
+        parsed.has_value() ? text_of(parsed->find("on_conflict")) : std::string();
     if (path.empty() || id.empty() ||
         (!on.empty() && on != "mine" && on != "theirs" && on != "beside")) {
         return;
@@ -406,7 +411,8 @@ void Workspaces::add_kit(sq::messaging::Telegraph& t, std::string_view request) 
         const auto detail = brace != std::string::npos
                                 ? sq::data::parse_json(std::string_view(out).substr(brace))
                                 : sq::data::JsonParseResult{};
-        const sq::data::JsonValue* conflicts = detail.has_value() ? detail->find("conflicts") : nullptr;
+        const sq::data::JsonValue* conflicts =
+            detail.has_value() ? detail->find("conflicts") : nullptr;
         if (conflicts != nullptr && conflicts->array_if() != nullptr &&
             !conflicts->array_if()->empty()) {
             std::string list = "[";

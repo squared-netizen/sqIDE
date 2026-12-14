@@ -3047,9 +3047,9 @@ void EditorView::move_to(std::size_t node, Drop at) {
         if (!json.has_value()) {
             return;
         }
-        request_all({{"set", target, with_cell(*json, layout_->nodes()[at.node])},
-                     {"remove", from}},
-                    target);
+        request_all(
+            {{"set", target, with_cell(*json, layout_->nodes()[at.node])}, {"remove", from}},
+            target);
         return;
     }
     // Beside a widget: sqgui's move reads where to as the file is with it
