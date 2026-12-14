@@ -1177,7 +1177,7 @@ void NativeCode::ask_symbol() {
                 if (*sheet != nullptr) {
                     popups->close(**sheet);
                 }
-                OpenFiles* files = self->current();
+                OpenFiles* files = current();
                 if (query.empty() || files == nullptr || files->lsp == nullptr) {
                     return;
                 }
