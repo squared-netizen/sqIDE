@@ -64,7 +64,8 @@ constexpr std::array code_entries{
     }
     int percent = 100;
     if (const sq::files::FileReadResult read =
-            files.read(sq::files::FileType::Local, old_font_file)) {
+            files.read(sq::files::FileType::Local, old_font_file);
+        read.has_value()) {
         const auto* text = reinterpret_cast<const char*>(read->data());
         int was = 0;
         if (std::from_chars(text, text + read->size(), was).ec == std::errc{}) {
@@ -226,7 +227,7 @@ void start(sq::Stage& stage, Session& session, const std::string& workspace,
         options.arguments.push_back("+" + std::to_string(std::max<std::int64_t>(1, line)));
         options.arguments.push_back(file);
     }
-    if (const auto started = session.nvim.start(options); !started) {
+    if (const auto started = session.nvim.start(options); !started.has_value()) {
         session.why = std::string("nvim could not be started: ") + started.error().what() +
                       " (errno " + std::to_string(started.error().system) + ")";
     }

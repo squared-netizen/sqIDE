@@ -179,7 +179,7 @@ void Shell::spawn(sq::messaging::Telegraph& t, Session& session, std::string_vie
         .columns = session.terminal.columns(),
         .rows = session.terminal.rows(),
     };
-    if (const sq::term::PtyResult started = session.pty.spawn(config); !started) {
+    if (const sq::term::PtyResult started = session.pty.spawn(config); !started.has_value()) {
         std::array<char, 160> line{};
         const int n = std::snprintf(line.data(), line.size(), "\r\n[%s: %s (errno %d)]\r\n",
                                     places_.name.c_str(), started.error().what(),

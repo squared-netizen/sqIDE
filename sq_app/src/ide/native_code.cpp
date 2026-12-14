@@ -285,7 +285,7 @@ constexpr std::size_t most_lsp_bytes = std::size_t{8} << 20U;
     options.environment = environment(places);
     // compile_commands.json is the build's (sqmake's, or square intel's).
     options.arguments = {"--compile-commands-dir=build", "--header-insertion=never"};
-    if (!lsp->start(options)) {
+    if (!lsp->start(options).has_value()) {
         return nullptr;
     }
     open.lsp = std::move(lsp);
@@ -381,7 +381,7 @@ void unsync_file(OpenFile& file) {
     options.directory = workspace;
     options.arguments = {"--listen", "build/.nvim.sock"};
     options.path = file.path;
-    if (!vim->start(options, *file.text)) {
+    if (!vim->start(options, *file.text).has_value()) {
         return nullptr;
     }
     // The new sink made before the old one goes, so the view never finds
@@ -551,7 +551,7 @@ void stop_native_helpers(const std::string& workspace) {
     }
     const Stamp disk = stamp_of(path);
     sq::files::MapResult mapped = files->map(sq::files::FileType::Absolute, path);
-    if (!mapped) {
+    if (!mapped.has_value()) {
         return nullptr;
     }
     open.files.push_back({.path = path,
@@ -589,7 +589,7 @@ bool open_native_file(sq::Stage& stage, const std::string& workspace, const std:
     }
     const Stamp disk = stamp_of(path);  // before the mapping: a change after it is seen
     sq::files::MapResult mapped = files->map(sq::files::FileType::Absolute, path);
-    if (!mapped) {
+    if (!mapped.has_value()) {
         return !open.files.empty();
     }
     open.files.push_back({.path = path,
@@ -2276,7 +2276,7 @@ void NativeCode::check_disk(double delta_seconds) {
             }
             // No edits to lose: read as the disk has it now.
             sq::files::MapResult mapped = disk->map(sq::files::FileType::Absolute, file.path);
-            if (mapped) {
+            if (mapped.has_value()) {
                 file.reloading = std::make_unique<sq::code::EditText>(
                     std::make_unique<sq::code::MappedText>(std::move(*mapped)));
             }
@@ -2326,7 +2326,7 @@ void NativeCode::disk_chosen(void* context, std::uint32_t id) {
         }
     } else if (id == reload) {
         sq::files::MapResult mapped = disk->map(sq::files::FileType::Absolute, file.path);
-        if (!mapped) {
+        if (!mapped.has_value()) {
             self.said_ = base_name(file.path) + " cannot be read again";
             return;
         }
