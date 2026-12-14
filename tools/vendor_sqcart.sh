@@ -23,7 +23,7 @@ cp "$SRC"/v3/src/*.cppm "$SRC"/v3/src/*.inc "$OUT/v3/src/"
 [ -f "$SRC/v3/build.lua" ] || { echo "no v3/build.lua under $SRC (sqcart before sqmake)" >&2; exit 1; }
 cp "$SRC/v3/build.lua" "$OUT/v3/"
 cp "$SRC/LICENSE" "$OUT/"
-for d in monocypher-4.0.3 squared-data yyjson-0.12.0 zstd-1.5.7; do
+for d in monocypher-4.0.3 squared-data squared-errors yyjson-0.12.0 zstd-1.5.7; do
   cp -R "$SRC/third_party/$d" "$OUT/third_party/"
 done
 commit=$(git -C "$SRC" rev-parse HEAD 2>/dev/null || echo unknown)

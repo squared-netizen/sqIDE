@@ -85,6 +85,11 @@ bool write_all(int fd, std::span<const std::byte> bytes) {
     return true;
 }
 
+/// A cartridge error as text: what went wrong, and the number it concerns.
+std::string cart_text(const sq::cart::Error& e) {
+    return e.at != 0 ? std::format("{} (at {})", e.what(), e.at) : std::string(e.what());
+}
+
 /// One entry, into `full`, through a part file.
 std::optional<std::string> install_entry(const sq::cart::Archive& a, const sq::cart::Entry& e, const std::string& full,
                                          const std::string& to) {
@@ -97,10 +102,10 @@ std::optional<std::string> install_entry(const sq::cart::Archive& a, const sq::c
         const std::uint64_t n = std::min<std::uint64_t>(sq::cart::chunk_size, e.size - at);
         if (n == 0) break;
         auto bytes = a.read_range(e, at, n);
-        if (!bytes) {
+        if (!bytes.has_value()) {
             ::close(fd);
             ::unlink(part.c_str());
-            return e.path + ": " + bytes.error().message;
+            return e.path + ": " + cart_text(bytes.error());
         }
         if (!write_all(fd, *bytes)) {
             const std::string why = os_error("cannot write", part);
@@ -130,10 +135,10 @@ std::optional<std::string> install_entry(const sq::cart::Archive& a, const sq::c
 
 std::optional<std::string> unpack(const char* archive, const char* prefix, const char* meta) {
     auto a = sq::cart::Archive::open(archive);
-    if (!a) return a.error().message;
+    if (!a.has_value()) return std::string(archive) + ": " + cart_text(a.error());
     if (a->manifest().kind != "package") return std::format("a cartridge of kind \"{}\", not a package", a->manifest().kind);
     auto live = a->entries();
-    if (!live) return (live.error().entry ? *live.error().entry + ": " : std::string{}) + live.error().message;
+    if (!live.has_value()) return std::string(archive) + ": " + cart_text(live.error());
     auto manifest = sq::data::parse_json(a->manifest().json, {.ijson = true});
     if (!manifest.has_value())
         return "SQ-INF/manifest.json: " + std::string(manifest.error().what());
