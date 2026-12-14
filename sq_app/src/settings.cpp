@@ -44,7 +44,7 @@ void start_settings(sq::Stage& stage, std::string_view app_id, std::string_view 
         return;
     }
     auto opened = sq::preferences::Preferences::open(*files, app_id);
-    if (!opened) {
+    if (!opened.has_value()) {
         return;  // no Settings: the app runs with squared's defaults
     }
     the_preferences.emplace(std::move(*opened));

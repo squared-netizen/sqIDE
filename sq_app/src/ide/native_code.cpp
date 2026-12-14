@@ -991,6 +991,22 @@ void NativeCode::follow_server(double delta_seconds) {
             show_references();
         }
     }
+    if (outline_asked_ != 0 && lsp->outlined_id() == outline_asked_) {
+        outline_asked_ = 0;
+        if (!lsp->refused().empty()) {
+            show_note("Symbols", lsp->refused());
+        } else {
+            show_outline();
+        }
+    }
+    if (symbols_asked_ != 0 && lsp->found_id() == symbols_asked_) {
+        symbols_asked_ = 0;
+        if (!lsp->refused().empty()) {
+            show_note("Find symbol", lsp->refused());
+        } else {
+            show_found_symbols();
+        }
+    }
 }
 
 bool NativeCode::server_ready() {
@@ -1027,17 +1043,7 @@ void NativeCode::ask_rename() {
     // The name at the caret, as the field's start.
     const sq::gui::TextPosition at = view_->caret();
     const std::string_view line = model->line(at.line);
-    const auto word = [](char c) {
-        return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
-    };
-    std::size_t from = std::min(at.column, line.size());
-    std::size_t to = from;
-    while (from > 0 && word(line[from - 1])) {
-        --from;
-    }
-    while (to < line.size() && word(line[to])) {
-        ++to;
-    }
+    const auto [from, to] = word_at_caret();
     auto body = std::make_unique<sq::gui::Table>();
     body->add(std::make_unique<sq::gui::Label>("Rename to"))
         .fill_x()
@@ -1108,6 +1114,97 @@ void NativeCode::find_references() {
         return;
     }
     references_asked_ = current()->lsp->references(shown_file()->path, view_->caret());
+}
+
+void NativeCode::find_outline() {
+    if (!server_ready()) {
+        return;
+    }
+    outline_asked_ = current()->lsp->outline(shown_file()->path);
+}
+
+std::pair<std::size_t, std::size_t> NativeCode::word_at_caret() const {
+    const sq::gui::TextModel* model = view_->model();
+    if (model == nullptr) {
+        return {0, 0};
+    }
+    const sq::gui::TextPosition at = view_->caret();
+    const std::string_view line = model->line(at.line);
+    const auto word = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
+    };
+    std::size_t from = std::min(at.column, line.size());
+    std::size_t to = from;
+    while (from > 0 && word(line[from - 1])) {
+        --from;
+    }
+    while (to < line.size() && word(line[to])) {
+        ++to;
+    }
+    return {from, to};
+}
+
+void NativeCode::ask_symbol() {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    const sq::gui::TextModel* model = view_->model();
+    if (popups == nullptr || model == nullptr || !server_ready()) {
+        return;
+    }
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->close();
+    }
+    const std::string_view line = model->line(view_->caret().line);
+    const auto [from, to] = word_at_caret();
+    auto body = std::make_unique<sq::gui::Table>();
+    body->add(std::make_unique<sq::gui::Label>("Find symbol"))
+        .fill_x()
+        .grow_x()
+        .align(sq::gui::Alignment::start);
+    body->row();
+    auto field = std::make_unique<sq::gui::TextField>(std::string(line.substr(from, to - from)));
+    sq::gui::TextField* typed = field.get();
+    body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
+    body->row();
+    sq::gui::Widget** sheet = &sheet_;
+    auto buttons = std::make_unique<sq::gui::Table>();
+    buttons
+        ->add(std::make_unique<sq::gui::Button>(
+            "Find",
+            [this, popups, sheet, typed] {
+                // Closing the sheet frees this button and what it holds: kept first.
+                NativeCode* self = this;
+                const std::string query = typed->text();
+                if (*sheet != nullptr) {
+                    popups->close(**sheet);
+                }
+                OpenFiles* files = current();
+                if (query.empty() || files == nullptr || files->lsp == nullptr) {
+                    return;
+                }
+                self->symbols_asked_ = files->lsp->find_symbols(query);
+            }))
+        .fill_x()
+        .grow_x()
+        .pad(4.0F);
+    buttons
+        ->add(std::make_unique<sq::gui::Button>("Cancel",
+                                                [popups, sheet] {
+                                                    if (*sheet != nullptr) {
+                                                        popups->close(**sheet);
+                                                    }
+                                                }))
+        .fill_x()
+        .grow_x()
+        .pad(4.0F);
+    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
+    if (sheet_ != nullptr) {
+        popups->close(*sheet_);
+    }
+    sheet_ = popups->open(
+        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
+        sq::gui::PopupPlace::sheet,
+        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
+        &sheet_);
 }
 
 void NativeCode::apply_edits(std::vector<sq::code::LspEdit> edits) {
@@ -1254,58 +1351,53 @@ void NativeCode::show_note(const std::string& title, const std::string& text) {
         &sheet_);
 }
 
-void NativeCode::show_references() {
+std::string NativeCode::workspace_name(const std::string& path) const {
+    const std::string inside = shown_workspace + "/";
+    return path.starts_with(inside) ? path.substr(inside.size()) : path;
+}
+
+void NativeCode::show_places(const std::string& title, const std::vector<Place>& places,
+                             std::size_t total) {
     sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    const OpenFiles* files = current();
-    if (popups == nullptr || files == nullptr || files->lsp == nullptr) {
+    if (popups == nullptr) {
         return;
     }
-    const std::vector<sq::code::LspLocation>& found = files->lsp->references();
-    if (found.empty()) {
-        show_note("References", "No uses found.");
-        return;
-    }
-    // A sheet shows a few: the rest counted.
-    constexpr std::size_t most = 20;
     auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>(std::to_string(found.size()) +
-                                               (found.size() == 1 ? " use" : " uses")))
+    body->add(std::make_unique<sq::gui::Label>(title))
         .fill_x()
         .grow_x()
         .align(sq::gui::Alignment::start);
     body->row();
     sq::gui::Widget** sheet = &sheet_;
-    const std::string inside = shown_workspace + "/";
-    for (std::size_t i = 0; i < found.size() && i < most; ++i) {
-        const sq::code::LspLocation& place = found[i];
-        const std::string name =
-            place.path.starts_with(inside) ? place.path.substr(inside.size()) : place.path;
-        body
-            ->add(std::make_unique<sq::gui::Button>(
-                name + ":" + std::to_string(place.at.line + 1),
-                [this, popups, sheet, path = place.path, line = place.at.line] {
-                    // Closing the sheet frees this button and what it holds: kept first.
-                    NativeCode* self = this;
-                    const std::string file = path;
-                    const auto go = static_cast<std::int64_t>(line) + 1;
-                    if (*sheet != nullptr) {
-                        popups->close(**sheet);
-                    }
-                    static_cast<void>(open_native_file(self->stage_, shown_workspace, file, go));
-                }))
-            .fill_x()
-            .grow_x()
-            .pad(2.0F);
-        body->row();
+    auto rows = std::make_unique<sq::gui::Table>();
+    for (const Place& place : places) {
+        auto button = std::make_unique<sq::gui::Button>(
+            place.label, [this, popups, sheet, path = place.path, line = place.line] {
+                // Closing the sheet frees this button and what it holds: kept first.
+                NativeCode* self = this;
+                const std::string file = path;
+                const auto go = static_cast<std::int64_t>(line) + 1;
+                if (*sheet != nullptr) {
+                    popups->close(**sheet);
+                }
+                static_cast<void>(open_native_file(self->stage_, shown_workspace, file, go));
+            });
+        rows->add(std::move(button)).fill_x().grow_x().pad(2.0F);
+        rows->row();
     }
-    if (found.size() > most) {
-        body->add(std::make_unique<sq::gui::Label>("and " + std::to_string(found.size() - most) +
+    if (total > places.size()) {
+        rows->add(std::make_unique<sq::gui::Label>("and " + std::to_string(total - places.size()) +
                                                    " more"))
             .fill_x()
             .grow_x()
             .align(sq::gui::Alignment::start);
-        body->row();
+        rows->row();
     }
+    // A long list scrolls inside the sheet (at most most of the screen).
+    auto scroll = std::make_unique<sq::gui::ScrollPane>();
+    static_cast<void>(scroll->set_content(std::move(rows)));
+    body->add(std::move(scroll)).fill().grow();
+    body->row();
     body->add(std::make_unique<sq::gui::Button>("Close",
                                                 [popups, sheet] {
                                                     if (*sheet != nullptr) {
@@ -1323,6 +1415,88 @@ void NativeCode::show_references() {
         sq::gui::PopupPlace::sheet,
         [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
         &sheet_);
+}
+
+void NativeCode::show_references() {
+    const OpenFiles* files = current();
+    if (files == nullptr || files->lsp == nullptr) {
+        return;
+    }
+    const std::vector<sq::code::LspLocation>& found = files->lsp->references();
+    if (found.empty()) {
+        show_note("References", "No uses found.");
+        return;
+    }
+    std::vector<Place> places;
+    places.reserve(std::min(found.size(), most_places));
+    for (std::size_t i = 0; i < found.size() && i < most_places; ++i) {
+        const sq::code::LspLocation& at = found[i];
+        places.push_back({.label = workspace_name(at.path) + ":" + std::to_string(at.at.line + 1),
+                          .path = at.path,
+                          .line = static_cast<std::uint32_t>(at.at.line)});
+    }
+    show_places(std::to_string(found.size()) + (found.size() == 1 ? " use" : " uses"), places,
+                found.size());
+}
+
+void NativeCode::show_outline() {
+    const OpenFiles* files = current();
+    const OpenFile* shown = shown_file();
+    if (files == nullptr || files->lsp == nullptr || shown == nullptr) {
+        return;
+    }
+    const std::vector<sq::code::LspSymbol>& found = files->lsp->outline();
+    if (found.empty()) {
+        show_note("Symbols", "The language server found no symbols in this file.");
+        return;
+    }
+    // Nested symbols indented under theirs, a few levels at most (a phone's width).
+    constexpr std::uint8_t deepest = 6;
+    std::vector<Place> places;
+    places.reserve(std::min(found.size(), most_places));
+    for (std::size_t i = 0; i < found.size() && i < most_places; ++i) {
+        const sq::code::LspSymbol& symbol = found[i];
+        std::string label(2U * std::min(symbol.depth, deepest), ' ');
+        label += symbol.name;
+        label += "  ";
+        label += sq::code::symbol_kind_name(symbol.kind);
+        places.push_back({.label = std::move(label),
+                          .path = symbol.place.path,
+                          .line = static_cast<std::uint32_t>(symbol.place.at.line)});
+    }
+    show_places(workspace_name(shown->path) + ": " + std::to_string(found.size()) +
+                    (found.size() == 1 ? " symbol" : " symbols"),
+                places, found.size());
+}
+
+void NativeCode::show_found_symbols() {
+    const OpenFiles* files = current();
+    if (files == nullptr || files->lsp == nullptr) {
+        return;
+    }
+    const std::vector<sq::code::LspSymbol>& found = files->lsp->found_symbols();
+    if (found.empty()) {
+        show_note("Find symbol", "No symbol of that name in the workspace.");
+        return;
+    }
+    std::vector<Place> places;
+    places.reserve(std::min(found.size(), most_places));
+    for (std::size_t i = 0; i < found.size() && i < most_places; ++i) {
+        const sq::code::LspSymbol& symbol = found[i];
+        std::string label =
+            symbol.detail.empty() ? symbol.name : symbol.detail + "::" + symbol.name;
+        label += "  ";
+        label += sq::code::symbol_kind_name(symbol.kind);
+        label += "  ";
+        label += workspace_name(symbol.place.path);
+        label += ":";
+        label += std::to_string(symbol.place.at.line + 1);
+        places.push_back({.label = std::move(label),
+                          .path = symbol.place.path,
+                          .line = static_cast<std::uint32_t>(symbol.place.at.line)});
+    }
+    show_places(std::to_string(found.size()) + (found.size() == 1 ? " symbol" : " symbols"), places,
+                found.size());
 }
 
 namespace {
@@ -1897,6 +2071,8 @@ void NativeCode::forget_server() {
     rename_asked_ = 0;
     hover_asked_ = 0;
     references_asked_ = 0;
+    outline_asked_ = 0;
+    symbols_asked_ = 0;
     typed_ = -1.0;
     view_->set_diagnostics({});
     diagnostics_seen_ = ~std::uint64_t{0};
@@ -2178,6 +2354,8 @@ void NativeCode::make_commands() {
         {"find", "Find and replace", "Edit", "", [this] { open_find(); }},
         {"definition", "Go to definition", "Navigate", "", [this] { go_to_definition(); }},
         {"references", "Find references", "Navigate", "", [this] { find_references(); }},
+        {"symbols", "Symbols", "Navigate", "", [this] { find_outline(); }},
+        {"find_symbol", "Find symbol", "Navigate", "", [this] { ask_symbol(); }},
         {"hover", "Show info", "Navigate", "", [this] { show_hover(); }},
         {"format", "Format file", "Edit", "", [this] { format_file(); }},
         {"rename", "Rename", "Edit", "", [this] { ask_rename(); }},

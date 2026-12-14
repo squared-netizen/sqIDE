@@ -92,7 +92,7 @@ std::uint64_t font_generation = 0;
 
 void keep_font(int percent) noexcept {
     if (sq::preferences::Preferences* kept = preferences()) {
-        if (kept->set(terminal_font_key, sq::data::JsonValue(std::int64_t{percent}))) {
+        if (!kept->set(terminal_font_key, sq::data::JsonValue(std::int64_t{percent})).has_value()) {
             std::fprintf(stderr, "sqterm: the font size could not be kept\n");
         }
     }

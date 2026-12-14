@@ -68,6 +68,21 @@ std::string trimmed(std::string_view text) {
     return std::string(text.substr(first, text.find_last_not_of(" \t") - first + 1));
 }
 
+/// A settings file's error for the screen: what is wrong, and where.
+[[nodiscard]] std::string settings_message(const sq::SettingsError& error) {
+    std::string text = error.what();
+    if (error.code == sq::SettingsErrorCode::NotJson) {
+        text += " (byte " + std::to_string(error.at) + ")";
+    } else if (const sq::SettingsPlace place = sq::settings_place(error); place.section != 0) {
+        text += " (section " + std::to_string(place.section);
+        if (place.entry != 0) {
+            text += ", entry " + std::to_string(place.entry);
+        }
+        text += ")";
+    }
+    return text;
+}
+
 }  // namespace
 
 fs::path SettingsEditView::file_in(const fs::path& workspace) {
@@ -199,8 +214,8 @@ std::string SettingsEditView::json() const {
 
 bool SettingsEditView::save() {
     const std::string text = json();
-    if (const auto checked = sq::SettingsFile::parse(text); !checked) {
-        message_ = checked.error() + ": not saved";
+    if (const auto checked = sq::SettingsFile::parse(text); !checked.has_value()) {
+        message_ = settings_message(checked.error()) + ": not saved";
         message_is_error_ = true;
         return false;
     }
@@ -406,14 +421,16 @@ void SettingsEditView::make_preview() {
     preview_file_.reset();
     auto parsed = sq::SettingsFile::parse(json());
     if (!parsed.has_value()) {
-        message_ = parsed.error();
+        message_ = settings_message(parsed.error());
         message_is_error_ = true;
         return;
     }
     if (!scratch_) {
         sq::files::FileSystem* files = stage_.files();
         if (files != nullptr) {
-            if (auto opened = sq::preferences::Preferences::open(*files, "dev.squared.sqide.preview")) {
+            if (auto opened =
+                    sq::preferences::Preferences::open(*files, "dev.squared.sqide.preview");
+                opened.has_value()) {
                 scratch_.emplace(std::move(*opened));
             }
         }
