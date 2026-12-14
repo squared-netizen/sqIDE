@@ -69,26 +69,32 @@ int main()
         CHECK( stage.pinch_zooms() );
 
         // Kept: applied, as at a start.
-        CHECK( !preferences.set( sq::Settings::zoom_least,
-                                 sq::data::JsonValue( std::int64_t{ 75 } ) ) );
-        CHECK( !preferences.set( sq::Settings::zoom_most,
-                                 sq::data::JsonValue( std::int64_t{ 200 } ) ) );
-        CHECK( !preferences.set( sq::Settings::zoom_pinch, sq::data::JsonValue( false ) ) );
+        CHECK(
+            preferences.set( sq::Settings::zoom_least, sq::data::JsonValue( std::int64_t{ 75 } ) )
+                .has_value() );
+        CHECK(
+            preferences.set( sq::Settings::zoom_most, sq::data::JsonValue( std::int64_t{ 200 } ) )
+                .has_value() );
+        CHECK(
+            preferences.set( sq::Settings::zoom_pinch, sq::data::JsonValue( false ) ).has_value() );
         settings.apply();
         CHECK( stage.zoom_least() == 75 && stage.zoom_most() == 200 && !stage.pinch_zooms() );
 
         // The look, kept by its id; sqIDE's older names still read; one
         // that names no look is the default, which an app may choose.
-        CHECK(
-            !preferences.set( sq::Settings::look_key, sq::data::JsonValue( "look.motif-dark" ) ) );
+        CHECK( preferences.set( sq::Settings::look_key, sq::data::JsonValue( "look.motif-dark" ) )
+                   .has_value() );
         settings.apply();
         CHECK( settings.look().title == "Motif dark" && stage.look().bevel > 0.0F &&
                same( stage.look().background, sq::gui::motif_dark_tokens().background ) );
-        CHECK( !preferences.set( sq::Settings::look_key, sq::data::JsonValue( "Motif" ) ) );
+        CHECK(
+            preferences.set( sq::Settings::look_key, sq::data::JsonValue( "Motif" ) ).has_value() );
         CHECK( settings.look().id == "look.motif-light" );
-        CHECK( !preferences.set( sq::Settings::look_key, sq::data::JsonValue( "Dark" ) ) );
+        CHECK(
+            preferences.set( sq::Settings::look_key, sq::data::JsonValue( "Dark" ) ).has_value() );
         CHECK( settings.look().id == "look.dark" );
-        CHECK( !preferences.set( sq::Settings::look_key, sq::data::JsonValue( "neon" ) ) );
+        CHECK(
+            preferences.set( sq::Settings::look_key, sq::data::JsonValue( "neon" ) ).has_value() );
         CHECK( settings.look().id == "look.dark" );
         CHECK( !settings.set_default_look( "look.neon" ) );
         CHECK( settings.set_default_look( "look.motif-light" ) );
@@ -128,8 +134,8 @@ int main()
         sq::Settings bare( stage, preferences, sq::StandardSettings::none );
         CHECK( sq::Settings::current() == &bare );
         CHECK( bare.make_view() != nullptr );
-        CHECK(
-            !preferences.set( sq::Settings::look_key, sq::data::JsonValue( "look.motif-dark" ) ) );
+        CHECK( preferences.set( sq::Settings::look_key, sq::data::JsonValue( "look.motif-dark" ) )
+                   .has_value() );
         bare.apply(); // no Zoom or Look section: the Stage is left as it is
         CHECK( stage.zoom_least() == 75 && !stage.pinch_zooms() && stage.look().bevel == 0.0F );
 
@@ -155,7 +161,7 @@ int main()
     CHECK( sq::Settings::current() == nullptr );
 
     // Reset: squared's limits again.
-    CHECK( !preferences.reset_all() );
+    CHECK( preferences.reset_all().has_value() );
     {
         sq::Settings settings( stage, preferences,
                                sq::StandardSettings::zoom | sq::StandardSettings::input );
@@ -222,20 +228,30 @@ int main()
     }
     // Mistakes say where.
     {
-        CHECK( !sq::SettingsFile::parse( "nope" ).has_value() );
-        CHECK( !sq::SettingsFile::parse( R"({"sections": 3})" ).has_value() );
+        const auto nope = sq::SettingsFile::parse( "nope" );
+        CHECK( !nope.has_value() && nope.error().code == sq::SettingsErrorCode::NotJson &&
+               nope.error().system != 0 );
+        const auto three = sq::SettingsFile::parse( R"({"sections": 3})" );
+        CHECK( !three.has_value() && three.error().code == sq::SettingsErrorCode::NoSections );
         const auto bad = sq::SettingsFile::parse(
             R"({"sections": [{"title": "A", "entries": [
                 {"type": "toggle", "key": "a.b", "label": "B"},
                 {"type": "slider", "key": "a.c", "label": "C"}]}]})" );
-        CHECK( !bad && bad.error().find( "section 1, entry 2" ) != std::string::npos &&
-               bad.error().find( "slider" ) != std::string::npos );
+        CHECK( !bad.has_value() && bad.error().code == sq::SettingsErrorCode::UnknownType );
+        CHECK( sq::settings_place( bad.error() ).section == 1 &&
+               sq::settings_place( bad.error() ).entry == 2 );
         const auto range = sq::SettingsFile::parse(
             R"({"sections": [{"entries": [{"type": "number", "key": "n", "least": 5, "most": 1}]}]})" );
-        CHECK( !range && range.error().find( "least" ) != std::string::npos );
+        CHECK( !range.has_value() && range.error().code == sq::SettingsErrorCode::NumberRange );
         const auto keyless = sq::SettingsFile::parse(
             R"({"sections": [{"entries": [{"type": "toggle", "label": "K"}]}]})" );
-        CHECK( !keyless && keyless.error().find( "key" ) != std::string::npos );
+        CHECK( !keyless.has_value() && keyless.error().code == sq::SettingsErrorCode::NoKey &&
+               std::string_view( keyless.error().what() ).find( "key" ) != std::string_view::npos );
+        const auto bare = sq::SettingsFile::parse( R"({"sections": [{}, {"title": "B"}]})" );
+        CHECK( !bare.has_value() && bare.error().code == sq::SettingsErrorCode::NoEntries &&
+               sq::settings_place( bare.error() ).section == 1 &&
+               sq::settings_place( bare.error() ).entry == 0 );
+        static_assert( sizeof( sq::SettingsError ) == 12 );
     }
 
     // start_settings: with no files (no window's runtime), no Settings.
