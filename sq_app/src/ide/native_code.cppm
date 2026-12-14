@@ -69,6 +69,21 @@ bool open_native_file(sq::Stage& stage, const std::string& workspace, const std:
 /// job is running: then it stays, and they with it.
 void quit_nvim_if_saved(sq::nvim::NvimClient& nvim);
 
+/// `nvim` ended now, whatever it holds: its buffers written first (`save`;
+/// one that cannot be written keeps it running, with the rest written),
+/// else their changes dropped. Its terminals' jobs end with it.
+void end_nvim(sq::nvim::NvimClient& nvim, bool save);
+
+/// The grid view's nvims, for the native view to ask about when the view
+/// changes to it: one asked to quit and still running holds unsaved
+/// changes or a terminal's job.
+struct GridNvims {
+    /// The workspaces whose grid view nvim is still running.
+    std::function<std::vector<std::string>()> running;
+    /// One ended (end_nvim): written first (`save`), else dropped.
+    std::function<void(const std::string& workspace, bool save)> end;
+};
+
 /// `workspace`'s native Code helpers stopped, as Code goes to another
 /// workspace or the grid view: its language server (started again with its
 /// next C or C++ file), and its nvim unless something in it is unsaved
@@ -80,7 +95,9 @@ class NativeCode final : public sq::gui::Widget {
 public:
     /// At `percent` of `font_units` logical units: Settings' Code font size,
     /// which a pinch sets too (followed when Settings changes it).
-    NativeCode(sq::Stage& stage, float font_units, int percent);
+    /// `grid`: the grid view's nvims (it was shown before), asked about a
+    /// moment after.
+    NativeCode(sq::Stage& stage, float font_units, int percent, GridNvims grid = {});
     ~NativeCode() override;
     NativeCode(const NativeCode&) = delete;
     NativeCode& operator=(const NativeCode&) = delete;
@@ -134,6 +151,9 @@ private:
     void make_commands();
     /// The Commands sheet: a search, the pinned, the sections.
     void open_commands();
+    /// The question about the grid view's nvims still running (`grid_`).
+    void ask_grid();
+    static void grid_chosen(void* context, std::uint32_t id);
     /// Go to line: a sheet asking which line (1 to the last), the caret put
     /// at its start (with Vim keys, nvim's `<n>G`).
     void go_to_line();
@@ -252,6 +272,10 @@ private:
     std::string tab_held_;                      ///< the file whose tab was held
     float held_x_ = 0.0F;                       ///< where it was held, in this widget
     float held_y_ = 0.0F;
+    GridNvims grid_;                      ///< the grid view's nvims, asked about once
+    double grid_wait_ = 0.0;              ///< till they are asked about (their quit takes a moment)
+    std::vector<std::string> grid_left_;  ///< the workspaces that question is about
+    sq::gui::ContextMenu* grid_menu_ = nullptr;     ///< that question, while open
     sq::gui::ContextMenu* unsaved_menu_ = nullptr;  ///< the question before a close, while open
     std::vector<std::string> closing_;              ///< the files a close waits on that answer for
     bool ask_unsaved_ = false;                      ///< the question to open at the next frame

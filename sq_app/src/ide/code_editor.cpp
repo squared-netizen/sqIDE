@@ -1009,18 +1009,39 @@ std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage) {
     if (!grid_view()) {
         // The grid view's nvims are not shown now: asked to quit, so the
         // native view's nvim has the socket (one with anything unsaved, or a
-        // terminal's job running, stays).
+        // terminal's job running, stays, and the native view asks about it).
+        bool asked = false;
         for (const auto& [workspace, session] : sessions) {
             if (session != nullptr && session->nvim.running()) {
                 quit_nvim_if_saved(session->nvim);
+                asked = true;
             }
         }
+        GridNvims grid;
+        if (asked) {
+            grid.running = [] {
+                std::vector<std::string> out;
+                for (const auto& [workspace, session] : sessions) {
+                    if (session != nullptr && session->nvim.running()) {
+                        out.push_back(workspace);
+                    }
+                }
+                return out;
+            };
+            grid.end = [](const std::string& workspace, bool save) {
+                const auto at = sessions.find(workspace);
+                if (at != sessions.end() && at->second != nullptr && at->second->nvim.running()) {
+                    end_nvim(at->second->nvim, save);
+                }
+            };
+        }
+        int percent = 100;
         if (sq::files::FileSystem* files = stage.files()) {
-            if (const int percent = read_font(*files); percent > 0) {
-                return std::make_unique<NativeCode>(stage, font_units, percent);
+            if (const int read = read_font(*files); read > 0) {
+                percent = read;
             }
         }
-        return std::make_unique<NativeCode>(stage, font_units, 100);
+        return std::make_unique<NativeCode>(stage, font_units, percent, std::move(grid));
     }
     return std::make_unique<CodeEditor>(stage);
 }
