@@ -176,9 +176,15 @@ jobs:
             files+=("$apk" "$apk.sha256")
             ls -l "$apk"
           done
-          gh release create "$tag" "${files[@]}" --prerelease --target "$GITHUB_SHA" \
-            --title "sqIDE $(date -u '+%Y-%m-%d %H:%M') UTC $tag (arm64-v8a, test)" \
-            --notes "Test builds of $GITHUB_SHA for arm64-v8a, API 28 and later. basic: zsh and pkg (pkg installs the rest). all: every package bundled. Signed with the squared key, certificate SHA-256 $want (SIGNING.md): apkpack verify prints it."
+          # A run again at a commit already released (a re-run, or one started
+          # by hand): its builds replace that release's files.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            gh release create "$tag" "${files[@]}" --prerelease --target "$GITHUB_SHA" \
+              --title "sqIDE $(date -u '+%Y-%m-%d %H:%M') UTC $tag (arm64-v8a, test)" \
+              --notes "Test builds of $GITHUB_SHA for arm64-v8a, API 28 and later. basic: zsh and pkg (pkg installs the rest). all: every package bundled. Signed with the squared key, certificate SHA-256 $want (SIGNING.md): apkpack verify prints it."
+          fi
 
       # Only the current test release and the one before it are kept: the
       # older test-<commit> prereleases go, with their tags.
