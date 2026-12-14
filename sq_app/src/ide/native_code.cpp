@@ -1331,15 +1331,10 @@ namespace {
 
 /// The last run's problems with a place (made absolute), when it ran in
 /// `workspace`.
-[[nodiscard]] std::vector<sq::code::BuildProblem> build_problems_in(sq::messaging::Telegraph& t,
+[[nodiscard]] std::vector<sq::code::BuildProblem> build_problems_in(std::string_view run,
                                                                     const std::string& workspace) {
     std::vector<sq::code::BuildProblem> found;
-    const auto shot = t.snapshot(addresses::output);
-    if (!shot) {
-        return found;
-    }
-    const auto parsed = sq::data::parse_json(
-        {reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
+    const auto parsed = sq::data::parse_json(run);  // the runner's snapshot
     if (!parsed.has_value()) {
         return found;
     }
@@ -1367,8 +1362,13 @@ void NativeCode::show_all_problems() {
         return;
     }
     // clangd's in the same shape as the build's: one list, no surprises.
-    const std::vector<sq::code::BuildProblem> built =
-        build_problems_in(stage_.telegraph(), shown_workspace);
+    std::vector<sq::code::BuildProblem> built;
+    auto& t = stage_.telegraph();
+    if (const auto shot = t.snapshot(addresses::output)) {
+        built = build_problems_in(
+            {reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()},
+            shown_workspace);
+    }
     std::vector<sq::code::BuildProblem> served;
     if (const OpenFiles* files = current(); files != nullptr && files->lsp != nullptr) {
         for (const std::string_view path : files->lsp->diagnosed()) {
