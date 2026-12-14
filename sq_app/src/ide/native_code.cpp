@@ -519,10 +519,8 @@ void drop_server(OpenFiles& open, bool again) {
     for (OpenFile& file : open.files) {
         unsync_file(file);
     }
-    if (open.lsp != nullptr) {
-        open.lsp->stop();
-        open.lsp.reset();
-    }
+    // Ended on a thread of its own: a server slow to go never holds a frame.
+    sq::code::LspClient::stop_later(std::move(open.lsp));
     open.lsp_tried = !again;
 }
 
