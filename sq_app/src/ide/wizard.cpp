@@ -98,17 +98,17 @@ void NewView::act(double delta_seconds) {
 void NewView::read_templates(std::string_view json) {
     templates_.clear();
     const auto parsed = sq::data::parse_json(json);
-    if (!parsed) {
+    if (!parsed.has_value()) {
         message_ = "sqpg's answer is not JSON";
         message_is_error_ = true;
         return;
     }
-    if (const std::string error = text_of(parsed.value.find("error")); !error.empty()) {
+    if (const std::string error = text_of(parsed->find("error")); !error.empty()) {
         message_ = error;
         message_is_error_ = true;
         return;
     }
-    const sq::data::JsonValue* list = parsed.value.find("templates");
+    const sq::data::JsonValue* list = parsed->find("templates");
     if (list != nullptr && list->array_if() != nullptr) {
         for (const auto& item : *list->array_if()) {
             Template t{.id = text_of(item.find("id")),
@@ -139,7 +139,7 @@ void NewView::read_templates(std::string_view json) {
     // The kits and packages, each list as sqpg list gives it.
     extras_.clear();
     for (const auto& [list, kit] : {std::pair{"kits", true}, std::pair{"packages", false}}) {
-        const sq::data::JsonValue* items = parsed.value.find(list);
+        const sq::data::JsonValue* items = parsed->find(list);
         if (items == nullptr || items->array_if() == nullptr) {
             continue;
         }
@@ -163,22 +163,22 @@ void NewView::read_templates(std::string_view json) {
 
 void NewView::read_created(std::string_view json) {
     const auto parsed = sq::data::parse_json(json);
-    if (!parsed) {
+    if (!parsed.has_value()) {
         return;
     }
-    if (const std::string name = text_of(parsed.value.find("creating")); !name.empty()) {
+    if (const std::string name = text_of(parsed->find("creating")); !name.empty()) {
         message_ = "Making " + name + " ...";
         show();
         return;
     }
     ran_.clear();
-    if (const sq::data::JsonValue* ran = parsed.value.find("ran");
+    if (const sq::data::JsonValue* ran = parsed->find("ran");
         ran != nullptr && ran->array_if() != nullptr) {
         for (const auto& command : *ran->array_if()) {
             ran_.push_back("ran: " + text_of(&command));
         }
     }
-    if (const std::string error = text_of(parsed.value.find("error")); !error.empty()) {
+    if (const std::string error = text_of(parsed->find("error")); !error.empty()) {
         to(Step::extras);  // the choices kept: one changed, Create again
         message_ = error;
         message_is_error_ = true;

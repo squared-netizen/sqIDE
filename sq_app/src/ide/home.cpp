@@ -271,11 +271,11 @@ void HomeView::read_home_json(std::string_view json) {
     message_.clear();
     key_path_.clear();
     const auto parsed = sq::data::parse_json(json);
-    if (!parsed) {
+    if (!parsed.has_value()) {
         message_ = "square's answer is not JSON";
         return;
     }
-    const sq::data::JsonValue& home = parsed.value;
+    const sq::data::JsonValue& home = *parsed;
     if (const std::string opening = text_of(home.find("opening")); !opening.empty()) {
         message_ = "opening " + opening + " ...";
         return;
@@ -480,10 +480,10 @@ void HomeView::key_chosen(void* context, std::string_view path) noexcept {
 
 void HomeView::read_output(std::string_view json) {
     const auto parsed = sq::data::parse_json(json);
-    if (!parsed) {
+    if (!parsed.has_value()) {
         return;
     }
-    const sq::data::JsonValue& o = parsed.value;
+    const sq::data::JsonValue& o = *parsed;
     run_title_ = text_of(o.find("title"));
     run_command_ = text_of(o.find("command"));
     run_state_ = text_of(o.find("state"));

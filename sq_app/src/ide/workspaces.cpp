@@ -136,7 +136,8 @@ void Workspaces::export_workspace(sq::messaging::Telegraph& t, const std::string
     // square packs it beside itself (build/ left out): a .sq to copy or share.
     const auto [status, out] = square("--json --workspace " + shell_quoted(path) + " pack");
     const auto answer = sq::data::parse_json(out);
-    const std::string packed = answer ? text_of(answer.value.find("cartridge")) : std::string();
+    const std::string packed =
+        answer.has_value() ? text_of(answer->find("cartridge")) : std::string();
     if (status == 0) {
         find(t, "exported to " + (packed.empty() ? std::string("a .sq beside it") : packed));
     } else {
@@ -171,7 +172,7 @@ void Workspaces::open(sq::messaging::Telegraph& t, std::string path, std::string
         const auto [status, out] = square("--json " + args);
         const auto parsed = sq::data::parse_json(out);
         const std::string exploded =
-            parsed ? text_of(parsed.value.find("workspace")) : std::string();
+            parsed.has_value() ? text_of(parsed->find("workspace")) : std::string();
         if (status != 0 || exploded.empty()) {
             publish(t, addresses::home,
                     "{\"error\": " + json_string(out) + ", \"ran\": " + ran + "]}");
@@ -201,9 +202,9 @@ void Workspaces::open(sq::messaging::Telegraph& t, std::string path, std::string
     ran += ", " + json_string("sqmake call (plan)") + "]";
     std::string verbs = "[]";
     std::string actions = "[]";
-    if (const auto p = sq::data::parse_json(plan); planned == 0 && p) {
-        const sq::data::JsonValue* result = p.value.find("result");
-        const sq::data::JsonValue& r = result != nullptr ? *result : p.value;
+    if (const auto p = sq::data::parse_json(plan); planned == 0 && p.has_value()) {
+        const sq::data::JsonValue* result = p->find("result");
+        const sq::data::JsonValue& r = result != nullptr ? *result : *p;
         if (const sq::data::JsonValue* v = r.find("verbs");
             v != nullptr && v->array_if() != nullptr) {
             verbs = "[";
@@ -226,8 +227,8 @@ void Workspaces::open(sq::messaging::Telegraph& t, std::string path, std::string
     // (~/.android/apkpack.pem): this app's home, not sqterm's (each app has
     // its own). Home offers to import one, or make one, while there is none.
     std::string key;
-    if (const auto info = sq::data::parse_json(out); info) {
-        const sq::data::JsonValue* made = info.value.find("made_from");
+    if (const auto info = sq::data::parse_json(out); info.has_value()) {
+        const sq::data::JsonValue* made = info->find("made_from");
         if (text_of(made != nullptr ? made->find("template") : nullptr)
                 .starts_with("template.android")) {
             const std::string at = places_.home + "/.android/apkpack.pem";
@@ -247,7 +248,7 @@ void Workspaces::open(sq::messaging::Telegraph& t, std::string path, std::string
 void Workspaces::templates(sq::messaging::Telegraph& t) {
     const auto [status, out] = run("sqpg", "list template --json", false);
     const auto listed = sq::data::parse_json(out);
-    if (status != 0 || !listed || listed.value.array_if() == nullptr) {
+    if (status != 0 || !listed.has_value() || listed->array_if() == nullptr) {
         publish(t, addresses::template_list,
                 "{\"error\": " +
                     json_string(status == 127 || out.empty()
@@ -259,13 +260,13 @@ void Workspaces::templates(sq::messaging::Telegraph& t) {
     // Each with its parameters, which only `show` says.
     std::string list = "{\"templates\": [";
     bool first = true;
-    for (const auto& item : *listed.value.array_if()) {
+    for (const auto& item : *listed->array_if()) {
         const std::string id = text_of(item.find("id"));
         if (id.empty()) {
             continue;
         }
         const auto [shown, text] = run("sqpg", "show " + shell_quoted(id) + " --json", false);
-        if (shown != 0 || !sq::data::parse_json(text)) {
+        if (shown != 0 || !sq::data::parse_json(text).has_value()) {
             continue;
         }
         list += (first ? "" : ", ") + text;
@@ -275,7 +276,8 @@ void Workspaces::templates(sq::messaging::Telegraph& t) {
     const auto listed_json = [this](std::string_view kind) {
         const auto [code, text] = run("sqpg", "list " + std::string(kind) + " --json", false);
         const auto read = sq::data::parse_json(text);
-        return code == 0 && read && read.value.array_if() != nullptr ? text : std::string("[]");
+        return code == 0 && read.has_value() && read->array_if() != nullptr ? text
+                                                                            : std::string("[]");
     };
     publish(t, addresses::template_list,
             list + "], \"kits\": " + listed_json("kit") +
@@ -311,8 +313,8 @@ std::string sqpg_error(const sq::data::JsonValue& answer) {
 
 void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
     const auto parsed = sq::data::parse_json(request);
-    const std::string id = parsed ? text_of(parsed.value.find("template")) : std::string();
-    const std::string name = parsed ? text_of(parsed.value.find("name")) : std::string();
+    const std::string id = parsed.has_value() ? text_of(parsed->find("template")) : std::string();
+    const std::string name = parsed.has_value() ? text_of(parsed->find("name")) : std::string();
     if (id.empty() || name.empty()) {
         publish(t, addresses::created, R"({"error": "a template and a name, both", "ran": []})");
         return;
@@ -320,7 +322,7 @@ void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
     publish(t, addresses::created, "{\"creating\": " + json_string(name) + "}");
     std::string args = "new " + shell_quoted(name) + " --template " + shell_quoted(id) + " -o " +
                        shell_quoted(places_.home + "/" + name);
-    if (const sq::data::JsonValue* params = parsed.value.find("params");
+    if (const sq::data::JsonValue* params = parsed->find("params");
         params != nullptr && params->object_if() != nullptr) {
         for (const auto& [key, value] : *params->object_if()) {
             if (const std::string v = text_of(&value); !v.empty()) {
@@ -331,7 +333,7 @@ void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
     // The kits and packages chosen, in order.
     std::vector<std::string> kits;
     const auto chosen = [&](const char* list, const char* option, std::vector<std::string>* keep) {
-        const sq::data::JsonValue* ids = parsed.value.find(list);
+        const sq::data::JsonValue* ids = parsed->find(list);
         if (ids == nullptr || ids->array_if() == nullptr) {
             return;
         }
@@ -350,8 +352,8 @@ void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
     auto [status, out] = run("sqpg", args + " --json", false);
     auto answer = sq::data::parse_json(out);
     // A template that needs a kit says which: made again with them.
-    if (status != 0 && answer) {
-        const sq::data::JsonValue* error = answer.value.find("error");
+    if (status != 0 && answer.has_value()) {
+        const sq::data::JsonValue* error = answer->find("error");
         const sq::data::JsonValue* d = error != nullptr ? error->find("diagnostics") : nullptr;
         const sq::data::JsonValue* needed = d != nullptr ? d->find("required_kits") : nullptr;
         if (text_of(error != nullptr ? error->find("code") : nullptr) == "template.kit.required" &&
@@ -367,13 +369,15 @@ void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
         }
     }
     ran += "]";
-    const std::string workspace = answer ? text_of(answer.value.find("workspace")) : std::string();
+    const std::string workspace =
+        answer.has_value() ? text_of(answer->find("workspace")) : std::string();
     if (status != 0 || workspace.empty()) {
         const std::string why =
-            !answer ? (status == 127 || out.empty()
-                           ? std::string("sqpg is not installed: pkg install squared-pg")
-                           : out)
-                    : sqpg_error(answer.value);
+            !answer.has_value()
+                ? (status == 127 || out.empty()
+                       ? std::string("sqpg is not installed: pkg install squared-pg")
+                       : out)
+                : sqpg_error(*answer);
         publish(t, addresses::created,
                 "{\"error\": " + json_string(why) + ", \"ran\": " + ran + "}");
         return;
@@ -385,9 +389,10 @@ void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
 
 void Workspaces::add_kit(sq::messaging::Telegraph& t, std::string_view request) {
     const auto parsed = sq::data::parse_json(request);
-    const std::string path = parsed ? text_of(parsed.value.find("path")) : std::string();
-    const std::string id = parsed ? text_of(parsed.value.find("id")) : std::string();
-    const std::string on = parsed ? text_of(parsed.value.find("on_conflict")) : std::string();
+    const std::string path = parsed.has_value() ? text_of(parsed->find("path")) : std::string();
+    const std::string id = parsed.has_value() ? text_of(parsed->find("id")) : std::string();
+    const std::string on =
+        parsed.has_value() ? text_of(parsed->find("on_conflict")) : std::string();
     if (path.empty() || id.empty() ||
         (!on.empty() && on != "mine" && on != "theirs" && on != "beside")) {
         return;
@@ -406,7 +411,8 @@ void Workspaces::add_kit(sq::messaging::Telegraph& t, std::string_view request) 
         const auto detail = brace != std::string::npos
                                 ? sq::data::parse_json(std::string_view(out).substr(brace))
                                 : sq::data::JsonParseResult{};
-        const sq::data::JsonValue* conflicts = detail ? detail.value.find("conflicts") : nullptr;
+        const sq::data::JsonValue* conflicts =
+            detail.has_value() ? detail->find("conflicts") : nullptr;
         if (conflicts != nullptr && conflicts->array_if() != nullptr &&
             !conflicts->array_if()->empty()) {
             std::string list = "[";
@@ -423,7 +429,7 @@ void Workspaces::add_kit(sq::messaging::Telegraph& t, std::string_view request) 
     if (status == 0) {
         // Its answer: what was added, at its version (kit.lua@0.6.0).
         const auto answer = sq::data::parse_json(out);
-        std::string added = answer ? text_of(answer.value.find("id")) : std::string();
+        std::string added = answer.has_value() ? text_of(answer->find("id")) : std::string();
         open(t, path, "added " + (added.empty() ? id : added) + ": rebuild to use it");
         return;
     }
@@ -488,16 +494,16 @@ void WorkspacesView::read_cards(std::string_view json) {
     cards_.clear();
     message_.clear();
     const auto parsed = sq::data::parse_json(json);
-    if (!parsed) {
+    if (!parsed.has_value()) {
         message_ = "square's answer is not JSON";
         return;
     }
-    if (const std::string error = text_of(parsed.value.find("error")); !error.empty()) {
+    if (const std::string error = text_of(parsed->find("error")); !error.empty()) {
         message_ = error;
         return;
     }
-    said_ = text_of(parsed.value.find("said"));
-    const sq::data::JsonValue* list = parsed.value.find("workspaces");
+    said_ = text_of(parsed->find("said"));
+    const sq::data::JsonValue* list = parsed->find("workspaces");
     if (list != nullptr && list->array_if() != nullptr) {
         for (const auto& w : *list->array_if()) {
             cards_.push_back({.path = text_of(w.find("path")),

@@ -135,8 +135,9 @@ std::optional<std::string> unpack(const char* archive, const char* prefix, const
     auto live = a->entries();
     if (!live) return (live.error().entry ? *live.error().entry + ": " : std::string{}) + live.error().message;
     auto manifest = sq::data::parse_json(a->manifest().json, {.ijson = true});
-    if (!manifest) return "SQ-INF/manifest.json: " + manifest.error.message;
-    const sq::data::JsonValue* consumers = manifest.value.find("consumers");
+    if (!manifest.has_value())
+        return "SQ-INF/manifest.json: " + std::string(manifest.error().what());
+    const sq::data::JsonValue* consumers = manifest->find("consumers");
     const sq::data::JsonValue* sqterm = consumers ? consumers->find("sqterm") : nullptr;
     const sq::data::JsonValue* links = sqterm ? sqterm->find("links") : nullptr;
     if (links && !links->object_if()) return "SQ-INF/manifest.json: consumers.sqterm.links is not an object";

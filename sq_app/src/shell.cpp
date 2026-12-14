@@ -278,11 +278,11 @@ void Shell::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& 
 
 void Shell::open(sq::messaging::Telegraph& t, std::string_view request) {
     const auto parsed = sq::data::parse_json(request);
-    if (!parsed) {
+    if (!parsed.has_value()) {
         return;
     }
     const auto text = [&](std::string_view key) {
-        const sq::data::JsonValue* value = parsed.value.find(key);
+        const sq::data::JsonValue* value = parsed->find(key);
         const std::string* s = value != nullptr ? value->string_if() : nullptr;
         return s != nullptr ? *s : std::string();
     };

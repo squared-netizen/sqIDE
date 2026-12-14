@@ -362,13 +362,13 @@ bool has_layouts(const std::string& workspace) {
 
 void Editor::go_to(std::string_view request) {
     const auto parsed = sq::data::parse_json(request);
-    if (!parsed) {
+    if (!parsed.has_value()) {
         return;
     }
-    const std::string workspace = text_of(parsed.value.find("workspace"));
-    const std::string file = text_of(parsed.value.find("file"));
+    const std::string workspace = text_of(parsed->find("workspace"));
+    const std::string file = text_of(parsed->find("file"));
     std::int64_t line = 1;
-    if (const sq::data::JsonValue* n = parsed.value.find("line")) {
+    if (const sq::data::JsonValue* n = parsed->find("line")) {
         if (const std::int64_t* v = n->signed_integer_if()) {
             line = *v;
         } else if (const std::uint64_t* u = n->unsigned_integer_if()) {
@@ -406,8 +406,8 @@ void Editor::go_to(std::string_view request) {
 
 void Editor::describe(sq::messaging::Telegraph& t, std::string_view request) {
     const auto parsed = sq::data::parse_json(request);
-    const std::string workspace = parsed ? text_of(parsed.value.find("workspace")) : "";
-    const std::string address = parsed ? text_of(parsed.value.find("address")) : "";
+    const std::string workspace = parsed.has_value() ? text_of(parsed->find("workspace")) : "";
+    const std::string address = parsed.has_value() ? text_of(parsed->find("address")) : "";
     const auto answer = [&](std::string body) {
         publish_text(t, addresses::described,
                      "{\"address\": " + json_string(address) + ", " + body + "}");
@@ -442,7 +442,7 @@ void Editor::describe(sq::messaging::Telegraph& t, std::string_view request) {
         const int raw = ::pclose(pipe);
         status = WIFEXITED(raw) ? WEXITSTATUS(raw) : -1;
     }
-    if (status != 0 || !sq::data::parse_json(out)) {
+    if (status != 0 || !sq::data::parse_json(out).has_value()) {
         answer("\"error\": " +
                json_string(out.empty() ? "Code's neovim did not answer" : out.substr(0, 400)));
         return;
@@ -464,8 +464,8 @@ void Editor::receive(sq::messaging::Telegraph& t, const sq::messaging::Received&
     }
     const auto parsed = sq::data::parse_json(
         {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
-    const sq::data::JsonValue* args = parsed ? parsed.value.find("args") : nullptr;
-    if (!parsed || args == nullptr || args->array_if() == nullptr) {
+    const sq::data::JsonValue* args = parsed.has_value() ? parsed->find("args") : nullptr;
+    if (!parsed.has_value() || args == nullptr || args->array_if() == nullptr) {
         publish_text(t, addresses::edited, R"({"status": 2, "output": "not an edit"})");
         return;
     }
@@ -476,7 +476,7 @@ void Editor::receive(sq::messaging::Telegraph& t, const sq::messaging::Received&
         prefix += e.substr(0, eq + 1) + shell_quoted(e.substr(eq + 1)) + " ";
     }
     prefix += shell_quoted(places_.prefix + "/bin/sqgui") + " --json --app " +
-              shell_quoted(text_of(parsed.value.find("app")));
+              shell_quoted(text_of(parsed->find("app")));
     // One edit (["set", ...]) or several in turn ([["set", ...], ["unset", ...]]),
     // stopping at the first refused: the properties' fields, saved together.
     std::vector<const sq::data::JsonValue::Array*> edits;
@@ -2863,15 +2863,15 @@ void EditorView::ask_types(const sq::gui::NameEntry& entry) {
 void EditorView::described(std::string_view json) {
     model_dirty_ = true;  // the card says what clangd did
     const auto parsed = sq::data::parse_json(json);
-    if (!parsed || text_of(parsed.value.find("address")) != types_for_) {
+    if (!parsed.has_value() || text_of(parsed->find("address")) != types_for_) {
         return;
     }
     types_.clear();
-    if (const std::string error = text_of(parsed.value.find("error")); !error.empty()) {
+    if (const std::string error = text_of(parsed->find("error")); !error.empty()) {
         types_.push_back(error);
         return;
     }
-    const sq::data::JsonValue* answer = parsed.value.find("answer");
+    const sq::data::JsonValue* answer = parsed->find("answer");
     if (answer == nullptr) {
         return;
     }
@@ -3044,12 +3044,12 @@ void EditorView::move_to(std::size_t node, Drop at) {
             }
         }
         const sq::data::JsonWriteResult json = sq::data::write_json(sq::data::JsonValue(std::move(kept)));
-        if (!json) {
+        if (!json.has_value()) {
             return;
         }
-        request_all({{"set", target, with_cell(json.text, layout_->nodes()[at.node])},
-                     {"remove", from}},
-                    target);
+        request_all(
+            {{"set", target, with_cell(*json, layout_->nodes()[at.node])}, {"remove", from}},
+            target);
         return;
     }
     // Beside a widget: sqgui's move reads where to as the file is with it
@@ -3191,18 +3191,18 @@ void EditorView::use(Tool tool) {
 
 void EditorView::edited(std::string_view json) {
     const auto parsed = sq::data::parse_json(json);
-    if (!parsed) {
+    if (!parsed.has_value()) {
         return;
     }
     std::int64_t status = -1;
-    if (const sq::data::JsonValue* s = parsed.value.find("status")) {
+    if (const sq::data::JsonValue* s = parsed->find("status")) {
         if (const std::int64_t* n = s->signed_integer_if()) {
             status = *n;
         } else if (const std::uint64_t* u = s->unsigned_integer_if()) {
             status = static_cast<std::int64_t>(*u);
         }
     }
-    const std::string output = text_of(parsed.value.find("output"));
+    const std::string output = text_of(parsed->find("output"));
     if (status != 0) {
         // sqgui's words: the last line says why (the build's problem first).
         std::string said = output;
@@ -3217,7 +3217,7 @@ void EditorView::edited(std::string_view json) {
         return;
     }
     const auto result = sq::data::parse_json(output);
-    message_ = result ? text_of(result.value.find("did")) : std::string();
+    message_ = result.has_value() ? text_of(result->find("did")) : std::string();
     if (message_.empty()) {
         message_ = "no change";
     }

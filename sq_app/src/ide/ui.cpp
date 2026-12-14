@@ -203,7 +203,7 @@ void Drawers::ask_kit() {
     if (const auto shot = stage_.telegraph().snapshot(addresses::template_list)) {
         const auto parsed = sq::data::parse_json(
             {reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
-        const sq::data::JsonValue* list = parsed ? parsed.value.find("kits") : nullptr;
+        const sq::data::JsonValue* list = parsed.has_value() ? parsed->find("kits") : nullptr;
         if (list != nullptr && list->array_if() != nullptr) {
             for (const auto& k : *list->array_if()) {
                 if (std::string id = text_of(k.find("id")); !id.empty()) {
