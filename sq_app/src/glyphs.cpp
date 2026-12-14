@@ -40,11 +40,7 @@ bool Glyphs::prepare(sq::files::FileSystem& files, std::uint16_t pixels) {
     if (!opened_) {
         sq::files::MapResult regular = files.map(sq::files::FileType::Internal, regular_path);
         sq::font::Face face;
-        sq::font::FaceError error;
-        if (regular) {
-            error = face.open_memory(regular->bytes());
-        }
-        if (!regular || error || fonts_.add(std::move(face))) {
+        if (!regular || !face.open_memory(regular->bytes()) || !fonts_.add(std::move(face))) {
             std::fprintf(stderr, "sqterm: %.*s does not open\n",
                          static_cast<int>(regular_path.size()), regular_path.data());
             failed_ = true;
@@ -53,8 +49,8 @@ bool Glyphs::prepare(sq::files::FileSystem& files, std::uint16_t pixels) {
         regular_file_ = std::move(*regular);
         sq::files::MapResult bold = files.map(sq::files::FileType::Internal, bold_path);
         sq::font::Face bold_face;
-        if (bold && !bold_face.open_memory(bold->bytes()) &&
-            !fonts_.set_bold(std::move(bold_face))) {
+        if (bold && bold_face.open_memory(bold->bytes()) &&
+            fonts_.set_bold(std::move(bold_face))) {
             bold_file_ = std::move(*bold);  // else bold is made by emboldening
         }
         // The icons: after JetBrains Mono, before Android's fonts (whose own
@@ -62,15 +58,15 @@ bool Glyphs::prepare(sq::files::FileSystem& files, std::uint16_t pixels) {
         // before: the icons fall to Android's fonts, or a box.
         sq::files::MapResult symbols = files.map(sq::files::FileType::Internal, symbols_path);
         sq::font::Face symbols_face;
-        if (symbols && !symbols_face.open_memory(symbols->bytes()) &&
-            !fonts_.add(std::move(symbols_face))) {
+        if (symbols && symbols_face.open_memory(symbols->bytes()) &&
+            fonts_.add(std::move(symbols_face))) {
             symbols_file_ = std::move(*symbols);
         }
         static_cast<void>(fonts_.add_system_fallbacks());
         opened_ = true;
     }
     if (pixels != pixels_) {
-        if (fonts_.set_pixel_size(pixels)) {
+        if (!fonts_.set_pixel_size(pixels)) {
             return false;
         }
         pixels_ = pixels;

@@ -494,24 +494,24 @@ bool Stage::Drawing::bake_font( files::FileSystem &files, float pixels_per_unit 
         return false;
     }
     graphics::BitmapFont sized;
-    if( sized.load( *fnt ) || sized.info().size <= 0 ) {
+    if( !sized.load( *fnt ) || sized.info().size <= 0 ) {
         return false;
     }
     const float wanted = static_cast<float>( sized.info().size ) * pixels_per_unit;
     const auto pixels = static_cast<std::uint16_t>( std::clamp( std::lround( wanted ), 6L, 256L ) );
     font::Face face;
-    if( face.open_memory( *ttf ) ) {
+    if( !face.open_memory( *ttf ) ) {
         return false;
     }
     font::FontSet fonts;
-    if( fonts.add( std::move( face ) ) ) {
+    if( !fonts.add( std::move( face ) ) ) {
         return false;
     }
     static_cast<void>( fonts.add_system_fallbacks() );
     std::optional<font::BakedFont> baked =
         font::bake( fonts, font::interface_codes(), pixels, "default.ttf" );
     graphics::BitmapFont bitmap;
-    if( !baked || bitmap.load( baked->descriptor ) ) {
+    if( !baked || !bitmap.load( baked->descriptor ) ) {
         return false;
     }
     auto page = std::make_unique<graphics::Texture>();
@@ -542,8 +542,8 @@ bool Stage::Drawing::load_font( files::FileSystem &files, std::string &why )
         return false;
     }
     graphics::BitmapFont bitmap;
-    if( const auto error = bitmap.load( *text ) ) {
-        why = path + " line " + std::to_string( error.line ) + ": " + error.message;
+    if( const graphics::BitmapFontResult loaded = bitmap.load( *text ); !loaded ) {
+        why = path + " line " + std::to_string( loaded.error().at ) + ": " + loaded.error().what();
         return false;
     }
     // A skin packs the font's page into its atlas, under the page file's stem.

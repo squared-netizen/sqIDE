@@ -179,11 +179,11 @@ void Shell::spawn(sq::messaging::Telegraph& t, Session& session, std::string_vie
         .columns = session.terminal.columns(),
         .rows = session.terminal.rows(),
     };
-    if (const sq::term::PtyError error = session.pty.spawn(config)) {
+    if (const sq::term::PtyResult started = session.pty.spawn(config); !started) {
         std::array<char, 160> line{};
-        const int n = std::snprintf(line.data(), line.size(), "\r\n[%s: %.*s (errno %d)]\r\n",
-                                    places_.name.c_str(), static_cast<int>(error.what().size()),
-                                    error.what().data(), error.system_error);
+        const int n = std::snprintf(line.data(), line.size(), "\r\n[%s: %s (errno %d)]\r\n",
+                                    places_.name.c_str(), started.error().what(),
+                                    started.error().system);
         session.terminal.feed(
             std::string_view{line.data(), static_cast<std::size_t>(n > 0 ? n : 0)});
         session.terminal.feed(std::string_view{"[Process completed - press Enter]"});
