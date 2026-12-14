@@ -29,6 +29,9 @@ struct Sync {
 /// How often the open files are looked at on the disk, for a change made
 /// outside Code (git, a formatter, another editor).
 constexpr double disk_every = 1.0;
+/// How long after the view changes the grid view's nvims are asked about:
+/// one that took the quit has ended by then.
+constexpr double grid_ask_after = 1.0;
 
 /// A file as the disk has it: when it was last written, and its size.
 struct Stamp {
@@ -520,6 +523,27 @@ pcall(vim.cmd, 'qall')
                 {sq::data::JsonValue(lua), sq::data::JsonValue(sq::data::JsonValue::Array{})});
 }
 
+void end_nvim(sq::nvim::NvimClient& nvim, bool save) {
+    static constexpr std::string_view lua = R"lua(
+local save = ...
+for _, address in ipairs(vim.fn.serverlist()) do pcall(vim.fn.serverstop, address) end
+if save then
+  pcall(vim.cmd, 'silent! wall')
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].modified then return end
+  end
+end
+pcall(vim.cmd, 'qall!')
+)lua";
+    nvim.notify("nvim_exec_lua",
+                {sq::data::JsonValue(lua),
+                 sq::data::JsonValue(sq::data::JsonValue::Array{sq::data::JsonValue(save)})});
+}
+
+/// Grid view nvims the person chose to keep running: not asked about again
+/// (the native view is made again on a rotation).
+std::vector<std::string> grid_kept;
+
 /// The language server let go: the files given again, and the server
 /// started again, with the next frame's sync_file (when `again`).
 void drop_server(OpenFiles& open, bool again) {
@@ -615,11 +639,12 @@ bool NativeCode::Glyphs::prepare(std::uint16_t pixels) {
     return files != nullptr && glyphs_.prepare(*files, pixels);
 }
 
-NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent)
+NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvims grid)
     : stage_(stage),
       terminal_glyphs_(sqterm::glyphs()),
       glyphs_(stage, terminal_glyphs_),
       drawers_(stage),
+      grid_(std::move(grid)),
       font_units_(font_units),
       font_percent_(percent) {
     if (const sq::preferences::Preferences* kept = sqterm::preferences()) {
@@ -725,6 +750,9 @@ NativeCode::~NativeCode() {
         }
         if (unsaved_menu_ != nullptr) {
             popups->close(*unsaved_menu_);
+        }
+        if (grid_menu_ != nullptr) {
+            popups->close(*grid_menu_);
         }
         if (disk_menu_ != nullptr) {
             popups->close(*disk_menu_);
@@ -2205,6 +2233,47 @@ void NativeCode::ask_unsaved() {
         this);
 }
 
+void NativeCode::ask_grid() {
+    std::vector<std::string> left = grid_.running();
+    grid_.running = nullptr;  // asked once
+    std::erase_if(left, [](const std::string& workspace) { return listed(grid_kept, workspace); });
+    if (left.empty()) {
+        return;
+    }
+    grid_left_ = std::move(left);
+    auto menu = std::make_unique<sq::gui::ContextMenu>();
+    menu->set_title(grid_left_.size() == 1
+                        ? "The grid view's Neovim is still open in " + base_name(grid_left_.front())
+                        : "The grid view's Neovim is still open in " +
+                              std::to_string(grid_left_.size()) + " workspaces");
+    menu->add(save_close, "Save and quit it", {}, {}, 's');
+    menu->add(discard, "Quit without saving", {}, {.danger = true}, 'd');
+    menu->add(keep_open, "Keep it running", {}, {}, 'n');
+    menu->set_on_choose(&NativeCode::grid_chosen, this);
+    if (grid_menu_ != nullptr) {
+        grid_menu_->close();
+    }
+    grid_menu_ = sq::gui::ContextMenu::open(
+        std::move(menu), *this, width() / 2.0F, height() / 2.0F,
+        [](void* context) noexcept { static_cast<NativeCode*>(context)->grid_menu_ = nullptr; },
+        this);
+}
+
+void NativeCode::grid_chosen(void* context, std::uint32_t id) {
+    auto& self = *static_cast<NativeCode*>(context);
+    const std::vector<std::string> left = std::exchange(self.grid_left_, {});
+    if (id != save_close && id != discard) {
+        // Kept: its unsaved changes or its job are there in the grid view.
+        grid_kept.insert(grid_kept.end(), left.begin(), left.end());
+        return;
+    }
+    for (const std::string& workspace : left) {
+        if (self.grid_.end) {
+            self.grid_.end(workspace, id == save_close);
+        }
+    }
+}
+
 void NativeCode::unsaved_chosen(void* context, std::uint32_t id) {
     auto& self = *static_cast<NativeCode*>(context);
     std::vector<std::string> closing = std::exchange(self.closing_, {});
@@ -2508,6 +2577,16 @@ void NativeCode::act(double delta_seconds) {
         tabs_shown_.clear();  // checked as the files have it, not as a tap left it
     }
     fill_tabs();
+    if (grid_.running) {
+        // A grid view nvim that took the quit ends within a moment; one
+        // still running then holds something, and the person is asked.
+        grid_wait_ += delta_seconds;
+        if (grid_wait_ >= grid_ask_after) {
+            ask_grid();
+        } else {
+            request_frame_in(grid_ask_after - grid_wait_);
+        }
+    }
     if (ask_unsaved_) {
         ask_unsaved_ = false;
         ask_unsaved();
