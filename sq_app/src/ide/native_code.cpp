@@ -152,6 +152,9 @@ struct OpenFile {
     /// tried once its lines are all found.
     std::unique_ptr<Sync> sync;
     bool sync_tried = false;
+    /// Its text found cut short on the disk (a read met the missing pages):
+    /// looked at once, at the next frame, not each frame after.
+    bool cut_noticed = false;
     sq::gui::TextPosition caret{};
     float scroll_x = 0.0F;
     float scroll_y = 0.0F;
@@ -2244,6 +2247,14 @@ void NativeCode::check_disk(double delta_seconds) {
             diagnostics_seen_ = ~std::uint64_t{0};
         }
         checktime = checktime || vim;  // nvim reads it again too
+    }
+    // A file cut short under its text is looked at now, not at the next
+    // second's check: until it is, its missing lines read as zeros.
+    for (OpenFile& file : files->files) {
+        if (!file.cut_noticed && file.text->file().cut_short()) {
+            file.cut_noticed = true;
+            disk_check_ = disk_every;
+        }
     }
     disk_check_ += delta_seconds;
     if (disk_check_ >= disk_every) {
