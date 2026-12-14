@@ -205,6 +205,8 @@ struct OpenFile {
     /// Its text found cut short on the disk (a read met the missing pages):
     /// looked at once, at the next frame, not each frame after.
     bool cut_noticed = false;
+    /// Vim keys: it had edits before nvim's news was read this frame.
+    bool had_edits = false;
     sq::gui::TextPosition caret{};
     float scroll_x = 0.0F;
     float scroll_y = 0.0F;
@@ -458,6 +460,18 @@ void unsync_file(OpenFile& file) {
     if (!vim->start(options, *file.text).has_value()) {
         return nullptr;
     }
+    // nvim's edits and writes of the files not shown (:wall, :bufdo, a
+    // rename across files) reach their own texts, found as they come.
+    vim->set_text_for(
+        [](void* context, std::string_view path) noexcept -> sq::code::EditText* {
+            for (OpenFile& each : static_cast<OpenFiles*>(context)->files) {
+                if (each.path == path) {
+                    return each.text.get();
+                }
+            }
+            return nullptr;
+        },
+        &open);
     // The new sink made before the old one goes, so the view never finds
     // the new at the old one's address and takes it for the one it has.
     auto sink = std::make_unique<VimSink>(*vim);
@@ -2080,7 +2094,11 @@ void NativeCode::follow_vim() {
             "local ok, sqide = pcall(require, 'sqide') "
             "if ok and type(sqide.paths) == 'function' then return sqide.paths() end");
     }
-    const bool had_edits = file->text->modified();
+    // Which files had edits: one nvim wrote (:w, :wall) is as its file on
+    // the disk, not changed outside.
+    for (OpenFile& each : files->files) {
+        each.had_edits = each.text->modified();
+    }
     vim->poll(*view_);
     if (files->actions_asked) {
         if (std::optional<sq::data::JsonValue> got = vim->answer(*files->actions_asked)) {
@@ -2097,10 +2115,11 @@ void NativeCode::follow_vim() {
             make_vim_commands(paths);
         }
     }
-    if (had_edits && !file->text->modified()) {
-        // nvim wrote it (:w): the disk is as the text, not changed outside.
-        file->disk = stamp_of(file->path);
-        file->disk_changed = false;
+    for (OpenFile& each : files->files) {
+        if (each.had_edits && !each.text->modified()) {
+            each.disk = stamp_of(each.path);
+            each.disk_changed = false;
+        }
     }
     if (const std::optional<std::string> other = vim->switched()) {
         // `:e`, a tag jump: that file's tab (opened if it was not).
