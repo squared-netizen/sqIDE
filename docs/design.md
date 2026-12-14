@@ -176,6 +176,14 @@ Code → "Vim in the terminal-grid view", off).
   workspace) and then clangd's for every file it has looked at, both read
   by squared's `sq::code` (`build_problems`, `LspClient::diagnosed`); a tap
   opens the file at the line. Home's output reads its lines the same way.
+- **Git** (its own section): Changes lists what `git status` says (the
+  branch, how far from its upstream, each file and what became of it); a
+  tap opens that file's diff as a `.diff` file in Code, coloured by
+  `sq::code`'s diff lexer. Commit all asks for a message, saves the open
+  files, then `git add -A` and `git commit`. History lists the last 50
+  commits. The model's `Git` part runs git (the prefix's) with
+  `sq::term::run_to_end` on a thread made for each ask, and squared's
+  `read_git_status` and `read_git_log` read its output; no git library.
 - **The look:** Settings → Look, squared's section (1.69.0): Motif light
   (industrial greys with bevels, the default), Motif dark or Dark. A look
   kept before as "Motif" is Motif light, "Dark" the dark look.
