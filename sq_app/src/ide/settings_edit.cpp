@@ -124,7 +124,7 @@ void SettingsEditView::read() {
     }
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const auto parsed = sq::data::parse_json(text);
-    const JsonValue* list = parsed ? parsed.value.find("sections") : nullptr;
+    const JsonValue* list = parsed.has_value() ? parsed->find("sections") : nullptr;
     if (list == nullptr || list->array_if() == nullptr) {
         message_ = file_.filename().string() + " does not read as settings: fix it in the code editor";
         message_is_error_ = true;
@@ -194,7 +194,7 @@ std::string SettingsEditView::json() const {
     const auto written = sq::data::write_json(
         JsonValue(JsonValue::Object{{"sections", JsonValue(std::move(sections))}}),
         {.pretty = true, .newline_at_end = true});
-    return written ? written.text : std::string();
+    return written.has_value() ? *written : std::string();
 }
 
 bool SettingsEditView::save() {
@@ -405,7 +405,7 @@ void SettingsEditView::make_preview() {
     preview_.reset();
     preview_file_.reset();
     auto parsed = sq::SettingsFile::parse(json());
-    if (!parsed) {
+    if (!parsed.has_value()) {
         message_ = parsed.error();
         message_is_error_ = true;
         return;

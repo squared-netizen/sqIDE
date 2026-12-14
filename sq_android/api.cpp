@@ -69,7 +69,7 @@ using sq::data::JsonValue;
 
 std::string response(JsonValue value) {
     auto text = sq::data::write_json(value);
-    return text ? text.text + "\n" : std::string("{\"sq\": 1, \"ok\": false}\n");
+    return text.has_value() ? *text + "\n" : std::string("{\"sq\": 1, \"ok\": false}\n");
 }
 
 std::string ok(JsonValue result) {
@@ -238,8 +238,8 @@ void Api::answer(int connection, JNIEnv* env) noexcept {
 
 std::string Api::handle(std::string_view request, JNIEnv* env) noexcept {
     auto parsed = sq::data::parse_json(request);
-    if (!parsed) return fail("bad_request", "not JSON");
-    const JsonValue& r = parsed.value;
+    if (!parsed.has_value()) return fail("bad_request", "not JSON");
+    const JsonValue& r = *parsed;
     // sq.data keeps a number that fits as unsigned when it is not negative:
     // 1 is either kind.
     const JsonValue* sq = r.find("sq");

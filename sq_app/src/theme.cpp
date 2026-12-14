@@ -88,13 +88,13 @@ Theme read_theme(std::string_view home) {
         text.append(buffer.data(), n);
     std::fclose(file);
     const auto parsed = sq::data::parse_json(text);
-    if (!parsed || parsed.value.object_if() == nullptr) {
+    if (!parsed.has_value() || parsed->object_if() == nullptr) {
         std::fprintf(stderr, "sqterm: %s is not a JSON object; the default theme stays\n",
                      path.c_str());
         return t;
     }
     const auto set = [&](std::string_view key, sq::term::Rgb& into) {
-        const sq::data::JsonValue* value = parsed.value.find(key);
+        const sq::data::JsonValue* value = parsed->find(key);
         if (value == nullptr) return;
         if (const auto c = colour_of(value)) {
             into = *c;
@@ -107,7 +107,7 @@ Theme read_theme(std::string_view home) {
     set("background", t.background);
     set("cursor", t.cursor);
     set("selection", t.selection);
-    if (const sq::data::JsonValue* palette = parsed.value.find("palette")) {
+    if (const sq::data::JsonValue* palette = parsed->find("palette")) {
         if (const auto* list = palette->array_if()) {
             for (std::size_t i = 0; i < list->size() && i < t.palette.size(); ++i) {
                 if (const auto c = colour_of(&(*list)[i])) {

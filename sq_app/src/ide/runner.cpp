@@ -72,7 +72,7 @@ void Runner::start(sq::messaging::Telegraph& t, std::string_view request) {
         return;  // one at a time: the UI offers Stop meanwhile
     }
     const auto parsed = sq::data::parse_json(request);
-    const sq::data::JsonValue* list = parsed ? parsed.value.find("argv") : nullptr;
+    const sq::data::JsonValue* list = parsed.has_value() ? parsed->find("argv") : nullptr;
     std::vector<std::string> argv;
     if (list != nullptr && list->array_if() != nullptr) {
         for (const auto& a : *list->array_if()) {
@@ -80,8 +80,8 @@ void Runner::start(sq::messaging::Telegraph& t, std::string_view request) {
         }
     }
     ++id_;
-    title_ = parsed ? text_of(parsed.value.find("title")) : std::string();
-    cwd_ = parsed ? text_of(parsed.value.find("cwd")) : std::string();
+    title_ = parsed.has_value() ? text_of(parsed->find("title")) : std::string();
+    cwd_ = parsed.has_value() ? text_of(parsed->find("cwd")) : std::string();
     command_.clear();
     for (const std::string& a : argv) {
         command_ += (command_.empty() ? "" : " ") + a;

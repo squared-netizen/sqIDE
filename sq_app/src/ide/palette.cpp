@@ -75,10 +75,10 @@ std::optional<PaletteEntry> read_descriptor(std::string_view text, const std::st
         return std::nullopt;
     };
     const auto parsed = sq::data::parse_json(text);
-    if (!parsed) {
+    if (!parsed.has_value()) {
         return problem("not JSON");
     }
-    const sq::data::JsonValue& root = parsed.value;
+    const sq::data::JsonValue& root = *parsed;
     if (root.object_if() == nullptr) {
         return problem("a descriptor is an object: {\"name\": \"swatch\", ...}");
     }
