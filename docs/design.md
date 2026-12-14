@@ -172,6 +172,10 @@ Code → "Vim in the terminal-grid view", off).
     files given again; then it is left stopped and says so. Restart language
     server (Edit) starts it again by hand, as after compile_commands.json
     changes.
+- **Problems** (Run) lists the last build's problems (when it ran in this
+  workspace) and then clangd's for every file it has looked at, both read
+  by squared's `sq::code` (`build_problems`, `LspClient::diagnosed`); a tap
+  opens the file at the line. Home's output reads its lines the same way.
 - **The look:** Settings → Look, squared's section (1.69.0): Motif light
   (industrial greys with bevels, the default), Motif dark or Dark. A look
   kept before as "Motif" is Motif light, "Dark" the dark look.

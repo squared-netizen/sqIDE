@@ -38,29 +38,6 @@ std::unique_ptr<sq::gui::Label> muted(std::string text) {
     return label;
 }
 
-/// "src/main.cpp:12:5: error: ..." (clang's, lld's): the file and line.
-std::optional<std::pair<std::string, std::int64_t>> problem_in(std::string_view l) {
-    std::size_t at = std::string_view::npos;
-    for (const std::string_view kind : {": error:", ": warning:", ": fatal error:"}) {
-        at = std::min(at, l.find(kind));
-    }
-    if (at == std::string_view::npos) {
-        return std::nullopt;
-    }
-    const std::string_view where = l.substr(0, at);  // FILE:LINE[:COL]
-    const std::size_t first = where.find(':');
-    if (first == std::string_view::npos || first == 0) {
-        return std::nullopt;
-    }
-    std::int64_t line = 0;
-    const std::string_view number = where.substr(first + 1);
-    const auto [end, problem] = std::from_chars(number.data(), number.data() + number.size(), line);
-    if (problem != std::errc() || end == number.data() || line < 1) {
-        return std::nullopt;
-    }
-    return std::pair{std::string(where.substr(0, first)), line};
-}
-
 }  // namespace
 
 // ---- the output ---------------------------------------------------------------------------------
@@ -69,6 +46,7 @@ void OutputLines::set(std::string_view text) {
     lines_.clear();
     line_problem_.clear();
     problems_.clear();
+    counted_ = 0;
     ++version_;
     std::size_t start = 0;
     while (start <= text.size()) {
@@ -81,9 +59,12 @@ void OutputLines::set(std::string_view text) {
             l.remove_suffix(1);
         }
         int problem = -1;
-        if (auto found = problem_in(l)) {
+        // Only one with a place to open; a tool's own (lld's) is text.
+        if (auto found = sq::code::build_problem(l);
+            found && !found->path.empty() && found->line > 0) {
             problem = static_cast<int>(problems_.size());
-            problems_.push_back({std::move(found->first), found->second});
+            counted_ += found->severity <= 2 ? 1 : 0;
+            problems_.push_back(std::move(*found));
         }
         lines_.emplace_back(l);
         line_problem_.push_back(problem);
@@ -530,7 +511,7 @@ void HomeView::line_tapped(void* context, std::size_t line) noexcept {
     if (const Problem* p = self->output_.problem(line)) {
         const Problem at = *p;  // open_code may not keep it
         try {
-            self->open_code(at.file, at.line);
+            self->open_code(at.path, at.line);
         } catch (...) {
         }
     }
