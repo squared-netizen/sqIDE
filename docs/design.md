@@ -187,6 +187,23 @@ Code → "Vim in the terminal-grid view", off).
   commits. The model's `Git` part runs git (the prefix's) with
   `sq::term::run_to_end` on a thread made for each ask, and squared's
   `read_git_status` and `read_git_log` read its output; no git library.
+- **Debug** (its own section), with lldb-dap (the lldb package; Start
+  debugging says to `pkg install lldb` when it is missing), through
+  squared's `DapClient`:
+  - a tap on a line's number sets a breakpoint there (its number drawn on
+    red) or takes it away; on a line with a problem the tap opens its
+    problems, with Add or Remove breakpoint. Breakpoints move with the
+    edits made above them, are kept per workspace while the app runs, and
+    go to the debugger as they change;
+  - Start debugging asks which program the first time (the build folder's
+    programs, newest first; Choose program asks again), then runs it under
+    lldb-dap in the workspace with the terminal's environment;
+  - while it runs, a row over the tabs: Continue, Pause, Step over, in, out,
+    Variables, Stop. A stop opens its file at its line, the line in a band,
+    and says why over the tabs;
+  - Variables lists the frame's locals (one with members opens them) and the
+    stack (a tap chooses a frame, and its locals follow); Debug output shows
+    what the program wrote.
 - **The look:** Settings → Look, squared's section (1.69.0): Motif light
   (industrial greys with bevels, the default), Motif dark or Dark. A look
   kept before as "Motif" is Motif light, "Dark" the dark look.

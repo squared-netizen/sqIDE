@@ -22,11 +22,55 @@ constexpr double complete_after = 0.3;
 /// While git answers, looked at this often.
 constexpr double git_poll = 0.1;
 
-/// What a file's edits are sent to: its workspace's language server, its path.
+/// What a file's edits are followed by: its workspace's language server
+/// (none: a file it does not take), and its breakpoints, which move with them.
 struct Sync {
     sq::code::LspClient* lsp = nullptr;
+    std::string workspace;
     std::string path;
 };
+
+/// A workspace's debugging, the process's (a rotation keeps it).
+struct Debugging {
+    /// Each file's breakpoints: 0-based lines, sorted, once each.
+    std::map<std::string, std::vector<std::uint32_t>, std::less<>> breakpoints;
+    /// Moves on when any of them is set, taken away or moved by an edit.
+    std::uint64_t generation = 1;
+    /// The program last debugged (absolute; empty: none chosen yet).
+    std::string program;
+    /// The debugger, while a session is on (ended too: its output kept).
+    std::unique_ptr<sq::code::DapClient> dap;
+};
+
+std::map<std::string, Debugging> debugging;
+
+/// `lines` (sorted) kept on the code they mark as an edit puts `text` in
+/// place of `from`..`to`: those after it move by the lines it adds or
+/// takes, those in what it took go to its first line. True when any moved.
+bool follow_edit(std::vector<std::uint32_t>& lines, sq::gui::TextPosition from,
+                 sq::gui::TextPosition to, std::string_view text) {
+    const auto added = static_cast<std::int64_t>(std::ranges::count(text, '\n'));
+    const auto taken = static_cast<std::int64_t>(to.line - from.line);
+    // A line break put in at a line's start moves that line's code down with it.
+    const std::size_t moving_from = from.column == 0 && taken == 0 ? from.line : to.line + 1;
+    bool moved = false;
+    for (std::uint32_t& line : lines) {
+        if (line >= moving_from) {
+            if (added != taken) {
+                line = static_cast<std::uint32_t>(static_cast<std::int64_t>(line) + added - taken);
+                moved = true;
+            }
+        } else if (line > from.line && line <= to.line) {
+            line = static_cast<std::uint32_t>(from.line);
+            moved = true;
+        }
+    }
+    if (moved) {
+        const auto repeats = std::ranges::unique(lines);
+        lines.erase(repeats.begin(), repeats.end());
+    }
+    return moved;
+}
 
 /// How often the open files are looked at on the disk, for a change made
 /// outside Code (git, a formatter, another editor).
@@ -313,31 +357,48 @@ void sync_file(sq::Stage& stage, const std::string& workspace, OpenFiles& open, 
         return;
     }
     file.sync_tried = true;
-    if (sq::code::language_for(file.path) != sq::code::Language::cpp ||
-        file.text->file().size() > most_lsp_bytes || file.text->modified()) {
-        return;
+    sq::code::LspClient* lsp = nullptr;
+    if (sq::code::language_for(file.path) == sq::code::Language::cpp &&
+        file.text->file().size() <= most_lsp_bytes && !file.text->modified()) {
+        lsp = language_server(stage, workspace, open);
     }
-    sq::code::LspClient* lsp = language_server(stage, workspace, open);
-    if (lsp == nullptr) {
-        return;
+    if (lsp != nullptr) {
+        const std::string ext = std::filesystem::path(file.path).extension().string();
+        lsp->open(file.path, ext == ".c" ? "c" : "cpp", file.text->file().raw());
     }
-    const std::string ext = std::filesystem::path(file.path).extension().string();
-    lsp->open(file.path, ext == ".c" ? "c" : "cpp", file.text->file().raw());
-    file.sync = std::make_unique<Sync>(Sync{.lsp = lsp, .path = file.path});
+    file.sync = std::make_unique<Sync>(Sync{.lsp = lsp, .workspace = workspace, .path = file.path});
     file.text->set_on_edit(
         [](void* context, sq::gui::TextPosition from, sq::gui::TextPosition to,
            std::string_view text) noexcept {
             const auto& sync = *static_cast<Sync*>(context);
-            sync.lsp->change(sync.path, from, to, text);
+            if (sync.lsp != nullptr) {
+                sync.lsp->change(sync.path, from, to, text);
+            }
+            const auto debug = debugging.find(sync.workspace);
+            if (debug == debugging.end()) {
+                return;
+            }
+            const auto marks = debug->second.breakpoints.find(sync.path);
+            if (marks != debug->second.breakpoints.end() &&
+                follow_edit(marks->second, from, to, text)) {
+                ++debug->second.generation;
+            }
         },
         file.sync.get());
+}
+
+/// `file` has a language server following its edits.
+[[nodiscard]] bool served(const OpenFile& file) noexcept {
+    return file.sync != nullptr && file.sync->lsp != nullptr;
 }
 
 /// `file` no longer the language server's (closed, renamed, deleted).
 void unsync_file(OpenFile& file) {
     if (file.sync != nullptr) {
         file.text->set_on_edit(nullptr, nullptr);
-        file.sync->lsp->close(file.sync->path);
+        if (file.sync->lsp != nullptr) {
+            file.sync->lsp->close(file.sync->path);
+        }
         file.sync.reset();
     }
     file.sync_tried = false;
@@ -498,7 +559,7 @@ void close_where(const std::function<bool(std::size_t)>& keep) {
     }
     file.disk = stamp_of(file.path);
     file.disk_changed = false;
-    if (file.sync != nullptr) {
+    if (served(file)) {
         file.sync->lsp->saved(file.path);
     }
     return true;
@@ -678,6 +739,12 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
             static_cast<NativeCode*>(context)->save();
         },
         this);
+    // A tap on a line's number: a breakpoint there, or not.
+    view->set_on_gutter(
+        [](void* context, sq::code::CodeView& /*view*/, std::size_t line) noexcept {
+            static_cast<NativeCode*>(context)->toggle_breakpoint(line);
+        },
+        this);
     view->set_clipboard(stage_.clipboard());
     view_ = &static_cast<sq::code::CodeView&>(add_actor(std::move(view)));
     auto strip = std::make_unique<Scroller>(Scroller::Axis::x);
@@ -690,6 +757,7 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     status_ = &static_cast<sq::gui::Label&>(add_actor(std::move(status)));
     make_symbols();
     make_key_row();
+    make_debug_row();
     make_commands();
     // The right drawer: the pinned commands, then Commands….
     drawers_.set(screen_items(stage_), std::make_unique<PinnedPanel>(
@@ -939,7 +1007,7 @@ void NativeCode::follow_server(double delta_seconds) {
             typed_ = -1.0;
             fill_completions();
             if (completions_->visible() || !completion_word_.empty()) {
-                if (shown != nullptr && shown->sync != nullptr) {
+                if (shown != nullptr && served(*shown)) {
                     completion_asked_ = lsp->complete(shown->path, view_->caret());
                 }
             }
@@ -1012,7 +1080,7 @@ void NativeCode::follow_server(double delta_seconds) {
 bool NativeCode::server_ready() {
     const OpenFiles* files = current();
     const OpenFile* shown = shown_file();
-    if (files != nullptr && files->lsp != nullptr && shown != nullptr && shown->sync != nullptr) {
+    if (files != nullptr && files->lsp != nullptr && shown != nullptr && served(*shown)) {
         return true;
     }
     show_note("No language server",
@@ -1070,7 +1138,7 @@ void NativeCode::ask_rename() {
                 OpenFiles* files = current();
                 const OpenFile* shown = shown_file();
                 if (name.empty() || files == nullptr || files->lsp == nullptr || shown == nullptr ||
-                    shown->sync == nullptr) {
+                    !served(*shown)) {
                     return;
                 }
                 self->asked_text_ = shown->text.get();
@@ -2221,7 +2289,7 @@ void NativeCode::fill_completions() {
 void NativeCode::go_to_definition() {
     OpenFiles* files = current();
     const OpenFile* shown = shown_file();
-    if (files == nullptr || files->lsp == nullptr || shown == nullptr || shown->sync == nullptr) {
+    if (files == nullptr || files->lsp == nullptr || shown == nullptr || !served(*shown)) {
         return;
     }
     definition_asked_ = files->lsp->define(shown->path, view_->caret());
@@ -2253,6 +2321,21 @@ void NativeCode::show_problems(std::size_t line) {
         body->row();
     }
     sq::gui::Widget** sheet = &sheet_;
+    // A tap on this line's number came here, not to a breakpoint: one is offered.
+    const std::span<const std::uint32_t> marks = view_->breakpoints();
+    const bool marked = std::ranges::binary_search(marks, static_cast<std::uint32_t>(line));
+    body->add(std::make_unique<sq::gui::Button>(marked ? "Remove breakpoint" : "Add breakpoint",
+                                                [this, popups, sheet, line] {
+                                                    NativeCode* self = this;
+                                                    if (*sheet != nullptr) {
+                                                        popups->close(**sheet);
+                                                    }
+                                                    self->toggle_breakpoint(line);
+                                                }))
+        .fill_x()
+        .grow_x()
+        .pad(sq::gui::Insets{.top = sheet_margin});
+    body->row();
     body->add(std::make_unique<sq::gui::Button>("Close",
                                                 [popups, sheet] {
                                                     if (*sheet != nullptr) {
@@ -2270,6 +2353,376 @@ void NativeCode::show_problems(std::size_t line) {
         sq::gui::PopupPlace::sheet,
         [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
         &sheet_);
+}
+
+void NativeCode::toggle_breakpoint(std::size_t line) {
+    const OpenFile* shown = shown_file();
+    if (shown == nullptr || shown_workspace.empty()) {
+        return;
+    }
+    Debugging& debug = debugging[shown_workspace];
+    std::vector<std::uint32_t>& lines = debug.breakpoints[shown->path];
+    const auto at = static_cast<std::uint32_t>(line);
+    const auto found = std::ranges::lower_bound(lines, at);
+    if (found != lines.end() && *found == at) {
+        lines.erase(found);
+    } else {
+        lines.insert(found, at);
+    }
+    ++debug.generation;
+}
+
+void NativeCode::follow_debugger() {
+    using State = sq::code::DapClient::State;
+    const OpenFile* shown = shown_file();
+    const auto found = debugging.find(shown_workspace);
+    Debugging* debug = found == debugging.end() ? nullptr : &found->second;
+    const std::string path = shown != nullptr ? shown->path : std::string();
+    const std::uint64_t generation = debug != nullptr ? debug->generation : 0;
+    // The shown file's breakpoints into the view, every file's into the debugger.
+    if (generation != breakpoints_shown_ || path != breakpoints_path_) {
+        breakpoints_shown_ = generation;
+        breakpoints_path_ = path;
+        std::span<const std::uint32_t> lines;
+        if (debug != nullptr && shown != nullptr) {
+            if (const auto at = debug->breakpoints.find(path); at != debug->breakpoints.end()) {
+                lines = at->second;
+            }
+        }
+        view_->set_breakpoints(lines);
+    }
+    sq::code::DapClient* dap = debug != nullptr ? debug->dap.get() : nullptr;
+    const bool on = dap != nullptr && dap->state() != State::idle && dap->state() != State::ended;
+    if (on != debug_row_->visible()) {
+        debug_row_->set_visible(on);
+        invalidate_layout();
+    }
+    if (dap == nullptr) {
+        view_->set_execution_line(sq::code::CodeView::no_line);
+        return;
+    }
+    if (generation != breakpoints_sent_) {
+        breakpoints_sent_ = generation;
+        for (const auto& [file, lines] : debug->breakpoints) {
+            dap->set_breakpoints(file, lines);
+        }
+    }
+    dap->poll();
+    if (dap->version() != debug_seen_) {
+        debug_seen_ = dap->version();
+        const std::vector<sq::code::DapFrame>& frames = dap->frames();
+        // Where it stopped (or the frame chosen in Variables): an adapter
+        // may give a frame the same id at each stop, so its place says it.
+        const auto place = [](const sq::code::DapFrame& f) {
+            return f.path + ":" + std::to_string(f.line) + ":" + std::to_string(f.id);
+        };
+        if (dap->state() == State::stopped && dap->frame() < frames.size() &&
+            place(frames[dap->frame()]) != debug_opened_) {
+            // A new place: its file opened at its line, what it is said over the tabs.
+            const sq::code::DapFrame& at = frames[dap->frame()];
+            debug_opened_ = place(at);
+            std::string said = "Stopped (" + dap->stop_reason() + ") in " + at.name;
+            if (at.path.empty()) {
+                said += ", no source";
+            } else {
+                static_cast<void>(open_native_file(stage_, shown_workspace, at.path,
+                                                   static_cast<std::int64_t>(at.line) + 1));
+            }
+            show_status(said);
+        } else if (dap->state() == State::running) {
+            show_status("Running " + base_name(debug->program));
+        } else if (dap->state() == State::ended) {
+            const std::optional<std::int64_t> code = dap->exit_code();
+            show_status(code.has_value() ? "Ended, exit code " + std::to_string(*code)
+                                         : "The debugger stopped");
+        }
+        if (!dap->refused().empty()) {
+            show_status("Debugger: " + dap->refused());
+        }
+        // The Variables sheet, while open, made again with what came.
+        if (sheet_ != nullptr && sheet_ == variables_sheet_ && dap->state() == State::stopped) {
+            show_variables();
+        }
+    }
+    // The stopped line's band, while the file it is in is shown.
+    std::size_t line = sq::code::CodeView::no_line;
+    if (dap->state() == State::stopped && shown != nullptr && dap->frame() < dap->frames().size() &&
+        dap->frames()[dap->frame()].path == shown->path) {
+        line = dap->frames()[dap->frame()].line;
+    }
+    view_->set_execution_line(line);
+}
+
+void NativeCode::start_debugging() {
+    using State = sq::code::DapClient::State;
+    if (shown_workspace.empty()) {
+        return;
+    }
+    Debugging& debug = debugging[shown_workspace];
+    if (debug.dap != nullptr && debug.dap->state() == State::stopped) {
+        debug.dap->resume();
+        return;
+    }
+    if (debug.dap != nullptr &&
+        (debug.dap->state() == State::running || debug.dap->state() == State::starting)) {
+        return;  // already on: Stop first
+    }
+    std::error_code error;
+    if (debug.program.empty() || !std::filesystem::is_regular_file(debug.program, error)) {
+        choose_program();
+        return;
+    }
+    sq::files::FileSystem* files = stage_.files();
+    if (files == nullptr) {
+        return;
+    }
+    using sq::files::FileType;
+    sqterm::Places places;
+    places.home = files->resolve_platform_path(FileType::Local, "home");
+    places.tmp = files->resolve_platform_path(FileType::Local, "usr/tmp");
+    places.prefix = files->resolve_platform_path(FileType::Local, "usr");
+    const std::string adapter = places.prefix + "/bin/lldb-dap";
+    if (!std::filesystem::exists(adapter, error)) {
+        show_note("Debugging needs lldb",
+                  "lldb-dap is in the lldb package, which is not installed. In the Terminal: "
+                  "pkg install lldb");
+        return;
+    }
+    if (debug.dap != nullptr) {
+        sq::code::DapClient::stop_later(std::move(debug.dap));
+    }
+    auto dap = std::make_unique<sq::code::DapClient>();
+    for (const auto& [file, lines] : debug.breakpoints) {
+        dap->set_breakpoints(file, lines);
+    }
+    sq::code::DapClient::Options options;
+    options.adapter = adapter;
+    options.program = debug.program;
+    options.directory = shown_workspace;
+    options.environment = environment(places);
+    options.adapter_environment = options.environment;
+    if (const auto started = dap->start(options); !started.has_value()) {
+        show_note("Debugging did not start",
+                  std::string("lldb-dap could not be started: ") + started.error().what());
+        return;
+    }
+    debug.dap = std::move(dap);
+    breakpoints_sent_ = debug.generation;
+    debug_seen_ = 0;
+    debug_opened_.clear();
+    show_status("Starting " + base_name(debug.program));
+}
+
+void NativeCode::choose_program() {
+    if (shown_workspace.empty()) {
+        return;
+    }
+    // The build folder's programs: regular files that start as ELF does and
+    // may be run, newest first (the one just built at the top).
+    std::vector<std::pair<std::filesystem::file_time_type, std::string>> found;
+    std::error_code error;
+    const std::filesystem::path build = std::filesystem::path(shown_workspace) / "build";
+    constexpr std::size_t most_looked_at = 5000;
+    std::size_t looked_at = 0;
+    for (auto it = std::filesystem::recursive_directory_iterator(
+             build, std::filesystem::directory_options::skip_permission_denied, error);
+         !error && it != std::filesystem::recursive_directory_iterator() &&
+         looked_at < most_looked_at;
+         it.increment(error), ++looked_at) {
+        const std::filesystem::path& at = it->path();
+        if (it->is_directory(error)) {
+            if (at.filename().string().starts_with(".")) {
+                it.disable_recursion_pending();  // build/.cache and the like
+            }
+            continue;
+        }
+        const std::string name = at.filename().string();
+        if (!it->is_regular_file(error) || name.ends_with(".so") || name.ends_with(".o") ||
+            name.ends_with(".a") ||
+            (it->status(error).permissions() & std::filesystem::perms::owner_exec) ==
+                std::filesystem::perms::none) {
+            continue;
+        }
+        std::ifstream in(at, std::ios::binary);
+        std::array<char, 4> magic{};
+        if (!in.read(magic.data(), magic.size()) || std::string_view(magic.data(), magic.size()) !=
+                                                        "\x7f"
+                                                        "ELF") {
+            continue;
+        }
+        found.emplace_back(it->last_write_time(error), at.string());
+    }
+    std::ranges::sort(found, std::greater<>{});
+    if (found.empty()) {
+        show_note("Nothing to debug yet",
+                  "No programs are in this workspace's build folder. Build or Test it first, "
+                  "then Start debugging.");
+        return;
+    }
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    if (popups == nullptr) {
+        return;
+    }
+    auto body = std::make_unique<sq::gui::Table>();
+    body->add(std::make_unique<sq::gui::Label>("Debug which program?"))
+        .fill_x()
+        .grow_x()
+        .align(sq::gui::Alignment::start);
+    body->row();
+    sq::gui::Widget** sheet = &sheet_;
+    auto rows = std::make_unique<sq::gui::Table>();
+    for (std::size_t i = 0; i < found.size() && i < most_places; ++i) {
+        auto button = std::make_unique<sq::gui::Button>(
+            workspace_name(found[i].second), [this, popups, sheet, program = found[i].second] {
+                // Closing the sheet frees this button and what it holds: kept first.
+                NativeCode* self = this;
+                std::string chosen = program;
+                if (*sheet != nullptr) {
+                    popups->close(**sheet);
+                }
+                debugging[shown_workspace].program = std::move(chosen);
+                self->start_debugging();
+            });
+        rows->add(std::move(button)).fill_x().grow_x().pad(2.0F);
+        rows->row();
+    }
+    auto scroll = std::make_unique<sq::gui::ScrollPane>();
+    static_cast<void>(scroll->set_content(std::move(rows)));
+    body->add(std::move(scroll)).fill().grow();
+    body->row();
+    open_sheet(std::move(body));
+}
+
+void NativeCode::stop_debugging() {
+    const auto found = debugging.find(shown_workspace);
+    if (found == debugging.end() || found->second.dap == nullptr) {
+        return;
+    }
+    sq::code::DapClient::stop_later(std::move(found->second.dap));
+    view_->set_execution_line(sq::code::CodeView::no_line);
+    show_status("Debugging stopped");
+}
+
+void NativeCode::show_variables() {
+    using State = sq::code::DapClient::State;
+    const auto found = debugging.find(shown_workspace);
+    const sq::code::DapClient* dap = found == debugging.end() ? nullptr : found->second.dap.get();
+    if (dap == nullptr || dap->state() != State::stopped) {
+        show_note("Variables",
+                  "The program is not stopped. Set a breakpoint (tap a line's "
+                  "number), then Start debugging.");
+        return;
+    }
+    auto body = std::make_unique<sq::gui::Table>();
+    auto rows = std::make_unique<sq::gui::Table>();
+    const auto heading = [&](std::string text) {
+        rows->add(std::make_unique<sq::gui::Label>(std::move(text)))
+            .fill_x()
+            .grow_x()
+            .align(sq::gui::Alignment::start)
+            .pad(sq::gui::Insets{.top = 6.0F});
+        rows->row();
+    };
+    const auto variable = [&](const sq::code::DapVariable& v, std::string_view indent) {
+        std::string text = std::string(indent) + v.name + " = " + v.value;
+        if (!v.type.empty()) {
+            text += "  (" + v.type + ")";
+        }
+        if (v.children == 0) {
+            auto label = std::make_unique<sq::gui::Label>(std::move(text));
+            label->set_overflow(sq::gui::TextOverflow::wrap);
+            rows->add(std::move(label)).fill_x().grow_x().pad(2.0F);
+        } else {
+            rows->add(std::make_unique<sq::gui::Button>(
+                          "+ " + text,
+                          [this, reference = v.children] {
+                              const auto at = debugging.find(shown_workspace);
+                              if (at != debugging.end() && at->second.dap != nullptr) {
+                                  at->second.dap->expand(reference);
+                              }
+                          }))
+                .fill_x()
+                .grow_x()
+                .pad(2.0F);
+        }
+        rows->row();
+    };
+    heading("Locals");
+    for (const sq::code::DapVariable& v : dap->locals()) {
+        variable(v, "");
+        if (v.children != 0) {
+            for (const sq::code::DapVariable& child : dap->children(v.children)) {
+                variable(child, "    ");
+            }
+        }
+    }
+    heading("Stack");
+    const std::vector<sq::code::DapFrame>& frames = dap->frames();
+    for (std::size_t i = 0; i < frames.size() && i < most_places; ++i) {
+        const sq::code::DapFrame& f = frames[i];
+        std::string text = (i == dap->frame() ? "> " : "  ") + f.name;
+        if (!f.path.empty()) {
+            text += "  " + base_name(f.path) + ":" + std::to_string(f.line + 1);
+        }
+        rows->add(std::make_unique<sq::gui::Button>(
+                      std::move(text),
+                      [this, i] {
+                          const auto at = debugging.find(shown_workspace);
+                          if (at != debugging.end() && at->second.dap != nullptr) {
+                              at->second.dap->select_frame(i);
+                          }
+                      }))
+            .fill_x()
+            .grow_x()
+            .pad(2.0F);
+        rows->row();
+    }
+    auto scroll = std::make_unique<sq::gui::ScrollPane>();
+    static_cast<void>(scroll->set_content(std::move(rows)));
+    body->add(std::move(scroll)).fill().grow();
+    body->row();
+    open_sheet(std::move(body));
+    variables_sheet_ = sheet_;
+}
+
+void NativeCode::show_debug_output() {
+    const auto found = debugging.find(shown_workspace);
+    const sq::code::DapClient* dap = found == debugging.end() ? nullptr : found->second.dap.get();
+    if (dap == nullptr) {
+        show_note("Debug output", "Nothing has been debugged yet.");
+        return;
+    }
+    show_note("Debug output", dap->output().empty() ? std::string("(none)") : dap->output());
+}
+
+void NativeCode::make_debug_row() {
+    auto row = std::make_unique<sq::gui::Table>();
+    const sq::gui::Insets gap{.left = 2.0F, .top = 4.0F, .right = 2.0F, .bottom = 4.0F};
+    const auto add = [&](std::string label, std::string_view icon, std::function<void()> does) {
+        auto button = std::make_unique<sq::gui::Button>(std::move(label), std::move(does));
+        if (sq::gui::DrawablePtr drawn = icon_for(&stage_, icon)) {
+            button->set_text({});
+            button->set_icon(std::move(drawn));
+        }
+        row->add(std::move(button)).fill().grow_x().pad(gap);
+    };
+    const auto with_dap = [this](void (sq::code::DapClient::*does)()) {
+        return [this, does] {
+            const auto at = debugging.find(shown_workspace);
+            if (at != debugging.end() && at->second.dap != nullptr) {
+                (at->second.dap.get()->*does)();
+            }
+        };
+    };
+    add("Continue", "fa-play", [this] { start_debugging(); });
+    add("Pause", "fa-pause", with_dap(&sq::code::DapClient::pause));
+    add("Step over", "fa-forward_step", with_dap(&sq::code::DapClient::step_over));
+    add("Step in", "fa-arrow_turn_down", with_dap(&sq::code::DapClient::step_in));
+    add("Step out", "fa-arrow_turn_up", with_dap(&sq::code::DapClient::step_out));
+    add("Variables", "fa-list", [this] { show_variables(); });
+    add("Stop", "fa-stop", [this] { stop_debugging(); });
+    row->set_visible(false);
+    debug_row_ = &static_cast<sq::gui::Table&>(add_actor(std::move(row)));
 }
 
 void NativeCode::save_all() {
@@ -2347,6 +2800,22 @@ void NativeCode::make_commands() {
         {"test", "Test", "Run", "", build("test")},
         {"install", "Install", "Run", "", build("install")},
         {"problems", "Problems", "Run", "", [this] { show_all_problems(); }},
+        {"debug_start", "Start debugging", "Debug", "", [this] { start_debugging(); }},
+        {"debug_program", "Choose program", "Debug", "", [this] { choose_program(); }},
+        {"debug_breakpoint", "Toggle breakpoint", "Debug", "",
+         [this] { toggle_breakpoint(view_->caret().line); }},
+        {"debug_clear", "Remove all breakpoints", "Debug", "",
+         [] {
+             if (const auto at = debugging.find(shown_workspace); at != debugging.end()) {
+                 for (auto& [file, lines] : at->second.breakpoints) {
+                     lines.clear();
+                 }
+                 ++at->second.generation;
+             }
+         }},
+        {"debug_variables", "Variables", "Debug", "", [this] { show_variables(); }},
+        {"debug_output", "Debug output", "Debug", "", [this] { show_debug_output(); }},
+        {"debug_stop", "Stop debugging", "Debug", "", [this] { stop_debugging(); }},
         {"git_changes", "Changes", "Git", "", [this] { ask_git("status"); }},
         {"git_commit", "Commit all", "Git", "", [this] { ask_commit(); }},
         {"git_history", "History", "Git", "", [this] { ask_git("log"); }},
@@ -3212,10 +3681,13 @@ void NativeCode::act(double delta_seconds) {
     follow_vim_edits();
     follow_vim_popup();
     follow_git();
+    follow_debugger();
     if (OpenFiles* files = current()) {
         const OpenFile* file = shown_file();
+        const auto debug = debugging.find(shown_workspace);
         const bool waiting = files->lsp != nullptr || files->vim != nullptr ||
-                             (file != nullptr && !file->text->ready());
+                             (file != nullptr && !file->text->ready()) ||
+                             (debug != debugging.end() && debug->second.dap != nullptr);
         pipe_frames_.act(*this, delta_seconds, waiting);
     }
     const bool symbols = setting(code_symbols_key, false);
@@ -3258,11 +3730,13 @@ void NativeCode::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
         view_->set_glyphs(&glyphs_, scale);
     }
     // From the foot up, where the thumbs are: the key row (over the
-    // keyboard), the symbol row, the tabs, then the code above them.
+    // keyboard), the symbol row, the tabs, the debug row while debugging,
+    // then the code above them.
     float foot = height();
     for (sq::gui::Widget* strip :
          {static_cast<sq::gui::Widget*>(key_row_), static_cast<sq::gui::Widget*>(symbols_),
-          static_cast<sq::gui::Widget*>(tabs_), static_cast<sq::gui::Widget*>(status_)}) {
+          static_cast<sq::gui::Widget*>(tabs_), static_cast<sq::gui::Widget*>(debug_row_),
+          static_cast<sq::gui::Widget*>(status_)}) {
         if (!strip->visible()) {
             continue;
         }
@@ -3296,6 +3770,7 @@ void NativeCode::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     for (const sq::gui::Widget* strip :
          {static_cast<const sq::gui::Widget*>(key_row_),
           static_cast<const sq::gui::Widget*>(symbols_), static_cast<const sq::gui::Widget*>(tabs_),
+          static_cast<const sq::gui::Widget*>(debug_row_),
           static_cast<const sq::gui::Widget*>(status_)}) {
         if (strip->visible()) {
             paint_background(painter, skin,

@@ -213,8 +213,30 @@ private:
     /// The language server started again (Restart language server): after
     /// compile_commands.json changes, or once it was left stopped.
     void restart_server();
-    /// A gutter mark tapped: that line's problems, in a sheet.
+    /// A gutter mark tapped: that line's problems, in a sheet (and a
+    /// breakpoint to set or take away there).
     void show_problems(std::size_t line);
+    /// A breakpoint set on the shown file's `line` (0-based), or taken away.
+    void toggle_breakpoint(std::size_t line);
+    /// The breakpoints into the view and the debugger; the debugger's news
+    /// (a stop opens its file at its line; the debug row while it runs).
+    void follow_debugger();
+    /// Start debugging: the workspace's program under lldb-dap, its
+    /// breakpoints set (asked which program first, when none is chosen).
+    /// While stopped: on from there.
+    void start_debugging();
+    /// The programs the workspace has built (its build folder's), in a
+    /// sheet: a tap chooses one and starts it.
+    void choose_program();
+    /// The debugging ended (the program with it).
+    void stop_debugging();
+    /// The stopped frame's locals in a sheet, the stack's frames over them
+    /// (a tap chooses one); a variable with members opens them.
+    void show_variables();
+    /// The debugged program's output, in a sheet.
+    void show_debug_output();
+    /// The debug row's buttons (Continue, the steps, Variables, Stop), made once.
+    void make_debug_row();
     /// The completion list made again for the word being typed (empty: away).
     void fill_completions();
     /// Where the definition of what is at the caret is: asked of the server.
@@ -317,6 +339,17 @@ private:
     Scroller* tabs_ = nullptr;
     Scroller* symbols_ = nullptr;
     sq::gui::Table* key_row_ = nullptr;
+    /// Over the tabs while debugging: Continue, Step over, in, out, Variables, Stop.
+    sq::gui::Table* debug_row_ = nullptr;
+    /// The breakpoints' generation (and file) the view and the debugger have.
+    std::uint64_t breakpoints_shown_ = 0;
+    std::string breakpoints_path_;
+    std::uint64_t breakpoints_sent_ = 0;
+    /// The debugger's version last looked at, and the place last opened (file, line, frame).
+    std::uint64_t debug_seen_ = 0;
+    std::string debug_opened_;
+    /// The Variables sheet, while it is the one open: made again as the debugger answers.
+    const sq::gui::Widget* variables_sheet_ = nullptr;
     sq::gui::Widget* sheet_ = nullptr;
     sq::gui::ContextMenu* tab_menu_ = nullptr;  ///< a tab's context menu, while open
     std::string tab_held_;                      ///< the file whose tab was held
