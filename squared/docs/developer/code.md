@@ -168,7 +168,8 @@ A language server (clangd) driven over its stdin and stdout: JSON-RPC in
   `close` tell the rest.
 - **Answers:**
   - **Diagnostics** (`publishDiagnostics`) are kept by file, and
-    `diagnostics_version` moves.
+    `diagnostics_version` moves. `diagnosed` lists the files that have
+    some, for a list of every file's problems.
   - **Completions** (a list, or `{ items }`) keep each item's label (without
     clangd's leading space or bullet), what it inserts (a `textEdit`'s
     `newText` before `insertText`) and its detail, under `completed_id`.
@@ -274,6 +275,23 @@ interface isn't zoomed under it.
   fingers, and `set_on_zoom` tells the app the size, for it to keep (sqIDE
   keeps one for each workspace).
 
+## Build problems
+
+`build_problem(line)` reads one line of a build's output as a `BuildProblem`
+(path, line, column, severity, message), and `build_problems(output)` reads
+every line of it. sqIDE's Problems list and sqterm can share it.
+
+- **What it reads:** clang's `path:line:col: error: text`, with
+  `fatal error`, `warning` and `note` (severity 1, 1, 2 and 3, as LSP counts
+  them). The column, or both numbers, may be missing.
+- **Colours** (`ESC[...m`) are dropped first, so coloured output reads the
+  same.
+- **Paths with a colon** read right: the numbers are taken from the end.
+- **A tool's own problem**, like `ld.lld: error: undefined symbol`, has an
+  empty path, so the app shows it without a place to open.
+- **Anything else** (a compile command, a progress line, a blank) is
+  `nullopt`, and `\r` line ends are stripped.
+
 ## Tests
 
 `code/test/nvim_mode_test.cpp`, against a real `nvim --embed --clean`
@@ -287,6 +305,8 @@ interface isn't zoomed under it.
 
 `code/test/code_test.cpp`:
 
+- **Build output:** clang's lines, coloured, fatal and note; a path with
+  colons; ld.lld; lines that are not problems.
 - **EditText:** each edit told (an insert, its undo), lines put in and taken
   out across the file's lines, undo
   back to unmodified, redo, typing that keeps one segment, a save that keeps
