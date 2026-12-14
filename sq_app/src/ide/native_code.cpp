@@ -556,7 +556,7 @@ void stop_native_helpers(const std::string& workspace) {
     }
     open.files.push_back({.path = path,
                           .text = std::make_unique<sq::code::EditText>(
-                              std::make_unique<sq::code::MappedText>(std::move(mapped.file))),
+                              std::make_unique<sq::code::MappedText>(std::move(*mapped))),
                           .disk = disk,
                           .sync = nullptr});
     ++generation;
@@ -594,7 +594,7 @@ bool open_native_file(sq::Stage& stage, const std::string& workspace, const std:
     }
     open.files.push_back({.path = path,
                           .text = std::make_unique<sq::code::EditText>(
-                              std::make_unique<sq::code::MappedText>(std::move(mapped.file))),
+                              std::make_unique<sq::code::MappedText>(std::move(*mapped))),
                           .disk = disk,
                           .sync = nullptr});
     open.shown = open.files.size() - 1;
@@ -2278,7 +2278,7 @@ void NativeCode::check_disk(double delta_seconds) {
             sq::files::MapResult mapped = disk->map(sq::files::FileType::Absolute, file.path);
             if (mapped) {
                 file.reloading = std::make_unique<sq::code::EditText>(
-                    std::make_unique<sq::code::MappedText>(std::move(mapped.file)));
+                    std::make_unique<sq::code::MappedText>(std::move(*mapped)));
             }
         }
     }
@@ -2339,7 +2339,7 @@ void NativeCode::disk_chosen(void* context, std::uint32_t id) {
             file.scroll_y = self.view_->scroll_y();
         }
         file.text = std::make_unique<sq::code::EditText>(
-            std::make_unique<sq::code::MappedText>(std::move(mapped.file)));
+            std::make_unique<sq::code::MappedText>(std::move(*mapped)));
         if (files->vim != nullptr && files->vim_path == file.path) {
             files->vim->follow(file.path, *file.text);  // never the old text, gone
         }
