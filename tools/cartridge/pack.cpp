@@ -37,6 +37,15 @@ int fail(std::string_view what) {
     return 1;
 }
 
+/// A cartridge error as text: what went wrong, the number it concerns, and
+/// the system's reason.
+std::string cart_text(const sq::cart::Error& e) {
+    std::string t = e.what();
+    if (e.at != 0) t += std::format(" (at {})", e.at);
+    if (e.system != 0 && kind(e.code) == sq::cart::Kind::io) t += std::format(": {}", std::strerror(e.system));
+    return t;
+}
+
 std::optional<std::string> slurp(const std::filesystem::path& p) {
     std::ifstream in(p, std::ios::binary);
     if (!in) return std::nullopt;
@@ -56,8 +65,8 @@ int main(int argc, char** argv) {
     const auto text = slurp(install / "SQ-INF" / "manifest.json");
     if (!text) return fail(std::format("no SQ-INF/manifest.json in {}", install.string()));
     auto parsed = sq::data::parse_json(*text, {.ijson = true});
-    if (!parsed) return fail("SQ-INF/manifest.json: " + parsed.error.message);
-    sq::data::JsonValue manifest = std::move(parsed.value);
+    if (!parsed.has_value()) return fail("SQ-INF/manifest.json: " + std::string(parsed.error().what()));
+    sq::data::JsonValue manifest = std::move(*parsed);
     auto* sqterm = manifest.find("consumers") ? manifest.find("consumers")->find("sqterm") : nullptr;
     const auto* files = sqterm ? sqterm->find("files") : nullptr;
     if (!sqterm || !sqterm->object_if() || !files || !files->array_if()) return fail("the manifest has no consumers.sqterm.files");
@@ -69,7 +78,7 @@ int main(int argc, char** argv) {
     sq::cart::WriteOptions options;
     options.commit_time = 0;
     auto w = sq::cart::Writer::create(temporary, options);
-    if (!w) return fail(w.error().message);
+    if (!w.has_value()) return fail(temporary.string() + ": " + cart_text(w.error()));
 
     // Small files, for a dictionary.
     constexpr std::uint64_t small = 1024 * 1024, sample_budget = std::uint64_t{32} << 20;
@@ -91,7 +100,7 @@ int main(int argc, char** argv) {
     if (samples.size() >= 8) {
         std::vector<std::span<const std::byte>> spans(samples.begin(), samples.end());
         auto id = w->train_dictionary(spans, 112 * 1024);
-        if (id) dictionary = *id;  // else none: each file compressed alone
+        if (id.has_value()) dictionary = *id;  // else none: each file compressed alone
     }
     samples.clear();
 
@@ -116,7 +125,7 @@ int main(int argc, char** argv) {
         const std::uint16_t flags = flag::r | ((st.st_mode & 0111) ? flag::x : 0);
         sq::cart::PutOptions put{.flags = flags};
         if (dictionary != 0 && static_cast<std::uint64_t>(st.st_size) <= small) put.dictionary = dictionary;
-        if (auto r = w->put_file(*path, full, put); !r) return fail(std::format("{}: {}", *path, r.error().message));
+        if (auto r = w->put_file(*path, full, put); !r.has_value()) return fail(std::format("{}: {}", *path, cart_text(r.error())));
         ++entries;
     }
 
@@ -127,11 +136,12 @@ int main(int argc, char** argv) {
     }
     sqterm->object_if()->insert_or_assign("links", sq::data::JsonValue(std::move(links)));
     auto written = sq::data::write_json(manifest, {.canonical = true});
-    if (!written) return fail("the manifest: " + written.error.message);
-    const auto bytes = std::as_bytes(std::span(written.text));
-    if (auto r = w->put("SQ-INF/manifest.json", bytes, {.media_type = "application/json"}); !r) return fail(r.error().message);
+    if (!written.has_value()) return fail("the manifest: " + std::string(written.error().what()));
+    const auto bytes = std::as_bytes(std::span(*written));
+    if (auto r = w->put("SQ-INF/manifest.json", bytes, {.media_type = "application/json"}); !r.has_value())
+        return fail("SQ-INF/manifest.json: " + cart_text(r.error()));
     auto c = w->commit();
-    if (!c) return fail(c.error().message);
+    if (!c.has_value()) return fail(temporary.string() + ": " + cart_text(c.error()));
     w = std::unexpected(sq::cart::Error{});  // the lock goes before the rename
     fs::rename(temporary, out, ec);
     if (ec) return fail(std::format("cannot rename {} to {}: {}", temporary.string(), out.string(), ec.message()));
