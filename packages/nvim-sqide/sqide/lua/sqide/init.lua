@@ -8,6 +8,7 @@
 ---
 ---   :SqActions            the list, to pick from (groups, then actions)
 ---   :SqAction Build/run   one, by its path (completed as typed)
+---   :SqBuildRun           the same, a command of its own (M.command_name)
 ---
 --- The actions are sqide's (actions.lua here: Build, Git, Files), then
 --- yours: ~/.config/sqide/actions.lua returns groups in the same shape, and
@@ -98,6 +99,33 @@ function M.actions()
     end
   end
   return groups
+end
+
+--- The command that runs the action at "Group/name": :Sq, then the group
+--- and the action's name, each word capitalised and anything not a letter
+--- or a digit dropped (Build/run: :SqBuildRun, Files/save all:
+--- :SqFilesSaveAll); a name the same as its group's once (Build/build:
+--- :SqBuild). nil when nothing is left of the name.
+function M.command_name(path)
+  local group_name, action_name = path:match("^([^/]+)/(.+)$")
+  if not group_name then
+    return nil
+  end
+  local function words(text)
+    local out = ""
+    for word in text:gmatch("[%w]+") do
+      out = out .. word:sub(1, 1):upper() .. word:sub(2)
+    end
+    return out
+  end
+  local group, action = words(group_name), words(action_name)
+  if action == "" then
+    return nil
+  end
+  if action:lower() == group:lower() then
+    return "Sq" .. group
+  end
+  return "Sq" .. group .. action
 end
 
 --- The action at "Group/name", or nil.
@@ -620,6 +648,19 @@ function M.setup(options)
       end, M.paths())
     end,
   })
+  -- A command for each action (:SqBuildRun), for a key map or a macro: the
+  -- same entry the drawer's button and :SqAction run.
+  for _, path in ipairs(M.paths()) do
+    local name = M.command_name(path)
+    if name then
+      vim.api.nvim_create_user_command(name, function()
+        local action = M.find(path)
+        if action then
+          M.run(action)
+        end
+      end, { desc = "sqide: " .. path })
+    end
+  end
 end
 
 return M
