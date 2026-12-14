@@ -1323,6 +1323,151 @@ void NativeCode::show_references() {
         &sheet_);
 }
 
+namespace {
+
+[[nodiscard]] std::string_view severity_name(std::uint8_t severity) {
+    return severity == 1 ? "error" : severity == 2 ? "warning" : "note";
+}
+
+/// The last run's problems with a place (made absolute), when it ran in
+/// `workspace`.
+[[nodiscard]] std::vector<sq::code::BuildProblem> build_problems_in(std::string_view run,
+                                                                    const std::string& workspace) {
+    std::vector<sq::code::BuildProblem> found;
+    const auto parsed = sq::data::parse_json(run);  // the runner's snapshot
+    if (!parsed.has_value()) {
+        return found;
+    }
+    const std::string cwd = text_of(parsed->find("cwd"));
+    if (cwd != workspace && !cwd.starts_with(workspace + "/")) {
+        return found;  // another workspace's
+    }
+    for (sq::code::BuildProblem& p : sq::code::build_problems(text_of(parsed->find("output")))) {
+        if (p.path.empty() || p.line == 0) {
+            continue;  // a linker's own: nowhere to open
+        }
+        if (p.path.front() != '/') {
+            p.path = cwd + "/" + p.path;
+        }
+        found.push_back(std::move(p));
+    }
+    return found;
+}
+
+}  // namespace
+
+void NativeCode::show_all_problems() {
+    sq::gui::Popups* popups = sq::gui::popups_of(*this);
+    if (popups == nullptr || shown_workspace.empty()) {
+        return;
+    }
+    // clangd's in the same shape as the build's: one list, no surprises.
+    std::vector<sq::code::BuildProblem> built;
+    auto& t = stage_.telegraph();
+    if (const auto shot = t.snapshot(addresses::output)) {
+        built = build_problems_in(
+            {reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()},
+            shown_workspace);
+    }
+    std::vector<sq::code::BuildProblem> served;
+    if (const OpenFiles* files = current(); files != nullptr && files->lsp != nullptr) {
+        for (const std::string_view path : files->lsp->diagnosed()) {
+            for (const sq::code::LspDiagnostic& d : files->lsp->diagnostics(path)) {
+                served.push_back({.path = std::string(path),
+                                  .line = static_cast<std::uint32_t>(d.from.line + 1),
+                                  .column = static_cast<std::uint32_t>(d.from.column + 1),
+                                  .severity = d.severity,
+                                  .message = d.message});
+            }
+        }
+    }
+    if (built.empty() && served.empty()) {
+        show_note("Problems", "None: the last build and clangd found nothing.");
+        return;
+    }
+    // A sheet shows a few of each: the rest counted.
+    constexpr std::size_t most = 20;
+    constexpr std::size_t longest = 90;  // characters of a message on its button
+    auto body = std::make_unique<sq::gui::Table>();
+    sq::gui::Widget** sheet = &sheet_;
+    const std::string inside = shown_workspace + "/";
+    const auto list = [&](const std::vector<sq::code::BuildProblem>& problems,
+                          std::string_view from) {
+        if (problems.empty()) {
+            return;
+        }
+        std::size_t errors = 0;
+        for (const sq::code::BuildProblem& p : problems) {
+            errors += p.severity == 1 ? 1 : 0;
+        }
+        body
+            ->add(std::make_unique<sq::gui::Label>(
+                std::string(from) + ": " + std::to_string(problems.size()) +
+                (problems.size() == 1 ? " problem" : " problems") +
+                (errors > 0 ? ", " + std::to_string(errors) + (errors == 1 ? " error" : " errors")
+                            : std::string())))
+            .fill_x()
+            .grow_x()
+            .align(sq::gui::Alignment::start);
+        body->row();
+        for (std::size_t i = 0; i < problems.size() && i < most; ++i) {
+            const sq::code::BuildProblem& p = problems[i];
+            const std::string name =
+                p.path.starts_with(inside) ? p.path.substr(inside.size()) : p.path;
+            std::string text = name + ":" + std::to_string(p.line) + "  " +
+                               std::string(severity_name(p.severity)) + ": " + p.message;
+            if (text.size() > longest) {
+                text.resize(longest);
+                text += "...";
+            }
+            body->add(std::make_unique<sq::gui::Button>(
+                          std::move(text),
+                          [this, popups, sheet, path = p.path, line = p.line] {
+                              // Closing the sheet frees this button and what it holds: kept first.
+                              NativeCode* self = this;
+                              const std::string file = path;
+                              const auto go = static_cast<std::int64_t>(line);
+                              if (*sheet != nullptr) {
+                                  popups->close(**sheet);
+                              }
+                              static_cast<void>(
+                                  open_native_file(self->stage_, shown_workspace, file, go));
+                          }))
+                .fill_x()
+                .grow_x()
+                .pad(2.0F);
+            body->row();
+        }
+        if (problems.size() > most) {
+            body->add(std::make_unique<sq::gui::Label>(
+                          "and " + std::to_string(problems.size() - most) + " more"))
+                .fill_x()
+                .grow_x()
+                .align(sq::gui::Alignment::start);
+            body->row();
+        }
+    };
+    list(built, "Last build");
+    list(served, "clangd");
+    body->add(std::make_unique<sq::gui::Button>("Close",
+                                                [popups, sheet] {
+                                                    if (*sheet != nullptr) {
+                                                        popups->close(**sheet);
+                                                    }
+                                                }))
+        .fill_x()
+        .grow_x()
+        .pad(sq::gui::Insets{.top = sheet_margin});
+    if (sheet_ != nullptr) {
+        popups->close(*sheet_);
+    }
+    sheet_ = popups->open(
+        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
+        sq::gui::PopupPlace::sheet,
+        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
+        &sheet_);
+}
+
 void NativeCode::follow_vim_edits() {
     const sq::code::EditText* text = view_->text();
     if (text == nullptr || !vim_has(current(), *view_)) {
@@ -1743,6 +1888,7 @@ void NativeCode::make_commands() {
         {"run", "Run", "Run", "", build("run")},
         {"test", "Test", "Run", "", build("test")},
         {"install", "Install", "Run", "", build("install")},
+        {"problems", "Problems", "Run", "", [this] { show_all_problems(); }},
         {"line", "Go to line", "Edit", "", [this] { go_to_line(); }},
         {"find", "Find and replace", "Edit", "", [this] { open_find(); }},
         {"definition", "Go to definition", "Navigate", "", [this] { go_to_definition(); }},

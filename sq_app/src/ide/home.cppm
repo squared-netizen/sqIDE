@@ -20,6 +20,7 @@
 export module sqide:home;
 
 import sqterm;
+import sq.code;
 import :ui;
 
 export namespace sqide {
@@ -28,11 +29,9 @@ export namespace sqide {
 /// once it has them: what Code's Run and Build do.
 void run_on_home(sq::Stage& stage, std::string verb);
 
-/// A compiler's or linker's problem in a run's output: its file and line.
-struct Problem {
-    std::string file;
-    std::int64_t line = 0;
-};
+/// A compiler's problem in a run's output (squared's reading of it): its
+/// file, line, column, severity and message.
+using Problem = sq::code::BuildProblem;
 
 /// A run's output as the lines a TextArea shows, each with its problem, if
 /// it is one ("src/main.cpp:12:5: error: ..."). UI thread only.
@@ -49,12 +48,16 @@ public:
     [[nodiscard]] std::uint64_t version() const noexcept override { return version_; }
     /// Line `index`'s problem; nullptr when it is none.
     [[nodiscard]] const Problem* problem(std::size_t index) const noexcept;
-    [[nodiscard]] std::size_t problem_count() const noexcept { return problems_.size(); }
+    /// Its errors and warnings (notes are tappable, not counted).
+    [[nodiscard]] std::size_t problem_count() const noexcept { return counted_; }
+    /// Every problem with a place, in the order they came.
+    [[nodiscard]] const std::vector<Problem>& problems() const noexcept { return problems_; }
 
 private:
     std::vector<std::string> lines_;
     std::vector<int> line_problem_;  ///< an index into problems_, or -1
     std::vector<Problem> problems_;
+    std::size_t counted_ = 0;
     std::uint64_t version_ = 0;
 };
 

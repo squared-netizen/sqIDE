@@ -240,6 +240,9 @@ private:
     void show_note(const std::string& title, const std::string& text);
     /// The last references found, in a sheet.
     void show_references();
+    /// Every problem: the last build's (its output, read again) and clangd's
+    /// for each file it has looked at. A tap opens one at its line.
+    void show_all_problems();
     /// True when the shown file has a language server; else said in a sheet.
     [[nodiscard]] bool server_ready();
     /// Vim keys: the workspace's nvim following the file shown, its news
