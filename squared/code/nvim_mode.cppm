@@ -41,9 +41,10 @@ export namespace sq::code
  * The UI is attached with ext_cmdline, ext_messages and ext_popupmenu, so
  * `grid()` has the command line, the messages and completion for the app
  * to draw; its cells are not drawn, so none are kept. nvim's screen is the
- * view's rows and columns, its current window taking all of it (the others
- * shrink to their status lines): a command that opens a window (:help,
- * :split, :copen) has room, and the page keys (Ctrl-D, Ctrl-F, H, M, L)
+ * view's rows and columns, one window having all of it: no splits, as each
+ * buffer is a tab of the app's (a command that opens a window, :help,
+ * :split, :copen, has it alone, and :q shows the buffer before, telling the
+ * one left gone), and the page keys (Ctrl-D, Ctrl-F, H, M, L)
  * move as far as the view shows. The view follows nvim's top line as it
  * scrolls (zt, Ctrl-E), and a touch scroll of the view, once let go,
  * scrolls nvim's window too, its cursor brought inside as a wheel would.
@@ -58,6 +59,27 @@ export namespace sq::code
  * what follows the last space, '=', '&', ':', ',', '|' or '!'.
  */
 [[nodiscard]] std::string completed_line( std::string_view line, std::string_view match );
+
+/**
+ * @brief One of the app's commands as nvim's (`define_commands`): its name,
+ * and whether it takes arguments, the first completing from `first`, the
+ * rest as file names (`:SqRefactor module old new`).
+ */
+struct NvimCommand
+{
+        std::string name;
+        bool takes_args = false;
+        std::vector<std::string> first{};
+};
+
+/** @brief One of the app's commands, run in nvim: its name and its arguments as typed. */
+struct NvimCommandRun
+{
+        std::string name;
+        std::string args{};
+
+        friend bool operator==( const NvimCommandRun &, const NvimCommandRun & ) = default;
+};
 
 class NvimMode final : public KeySink
 {
@@ -122,7 +144,7 @@ class NvimMode final : public KeySink
          * messages.
          */
         void show( std::string_view path );
-        /** @brief Buffers with no file wiped since the last call: their tabs close. */
+        /** @brief Buffers wiped (with no file) or left with :q since the last call: their tabs close. */
         [[nodiscard]] std::vector<std::string> take_gone() noexcept
         {
             return std::exchange( gone_, {} );
@@ -175,14 +197,15 @@ class NvimMode final : public KeySink
          */
         void run( std::string_view line );
         /**
-         * @brief The app's own commands as Ex commands, by `names` (each
-         * starting with a capital, as nvim's user commands must): run in nvim
-         * (`:SqBuild`), each is told back for `take_commands`. Kept, and given
-         * again to an nvim started anew; a later call replaces them.
+         * @brief The app's own commands as Ex commands (each name starting
+         * with a capital, as nvim's user commands must): run in nvim
+         * (`:SqBuild`, `:SqRefactor module a b`), each is told back for
+         * `take_commands`, with its arguments. Kept, and given again to an
+         * nvim started anew; a later call replaces them.
          */
-        void define_commands( std::vector<std::string> names );
+        void define_commands( std::vector<NvimCommand> commands );
         /** @brief The app's commands run in nvim since the last call, oldest first. */
-        [[nodiscard]] std::vector<std::string> take_commands() noexcept
+        [[nodiscard]] std::vector<NvimCommandRun> take_commands() noexcept
         {
             return std::exchange( commanded_, {} );
         }
@@ -227,6 +250,10 @@ class NvimMode final : public KeySink
         bool key( app::Key key, app::KeyModifiers modifiers ) override;
         bool text( std::string_view text, app::KeyModifiers modifiers ) override;
         void tapped( gui::TextPosition at ) override;
+        /** @brief Whether nvim's buffer is typed into: not help, a quickfix
+         * list or another 'nomodifiable' one (a link or an entry tapped
+         * there brings no keyboard). */
+        [[nodiscard]] bool keyboard_on_tap() const noexcept override { return typed_; }
         /** @brief nvim's own delete of the visual selection (`gvd`, from normal
          * mode): into its registers, one undo step. */
         bool cut() override;
@@ -250,16 +277,16 @@ class NvimMode final : public KeySink
         std::uint32_t output_version_ = 0;
         /** @brief A print of more than a line kept as `output`; a press-Enter prompt answered. */
         void take_output();
-        /// Buffers with no file wiped since `take_gone`.
+        /// Buffers with no file wiped, or left with :q, since `take_gone`.
         std::vector<std::string> gone_;
         /// Asked for our channel's id; the Lua sent once it came.
         std::uint32_t channel_asked_ = 0;
         bool attached_ = false;
         /// Our channel's id, as nvim gave it (null until it came).
         data::JsonValue channel_;
-        /// `define_commands`' names, and the app's commands run since taken.
-        std::vector<std::string> command_names_;
-        std::vector<std::string> commanded_;
+        /// `define_commands`' commands, and the app's commands run since taken.
+        std::vector<NvimCommand> commands_;
+        std::vector<NvimCommandRun> commanded_;
         /// The files nvim wrote since `take_written`.
         std::vector<std::string> written_;
         /// nvim's screen as last sized (`fit`), and its window's top line as
@@ -267,9 +294,11 @@ class NvimMode final : public KeySink
         std::uint16_t columns_ = 0;
         std::uint16_t rows_ = 0;
         std::optional<std::size_t> top_;
+        /// The current buffer is typed into (sq_cursor's last).
+        bool typed_ = true;
         /** @brief nvim's screen the view's size; a touch scroll of the view sent as nvim's. */
         void fit( CodeView &view );
-        /** @brief `command_names_` given to nvim (once attached). */
+        /** @brief `commands_` given to nvim (once attached). */
         void send_commands();
         /// `evaluate`'s ids not answered yet; answers come, kept until taken.
         std::vector<std::uint32_t> evaluating_;

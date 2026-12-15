@@ -10,6 +10,7 @@ import sq.data;
 import sq.files;
 import sq.nvim;
 import sq.text;
+import sq.tool;
 import std;
 
 namespace sqide {
@@ -378,6 +379,8 @@ public:
         return true;
     }
     void tapped(sq::gui::TextPosition at) override { vim_.tapped(at); }
+    /// No keyboard from a tap on help or a list (a link, an entry): nvim says.
+    [[nodiscard]] bool keyboard_on_tap() const noexcept override { return vim_.keyboard_on_tap(); }
     bool cut() override { return vim_.cut(); }
 
 private:
@@ -639,7 +642,7 @@ void close_where(const std::function<bool(std::size_t)>& keep) {
     if (open->vim != nullptr && !closed.empty()) {
         static_cast<void>(open->vim->close_buffers(closed, false));
         if (listed(closed, open->vim_path)) {
-            open->vim_path.clear();  // nvim shows an empty buffer now
+            open->vim_path.clear();  // nvim shows the tab before (its sq_buffer follows)
         }
     }
     open->files = std::move(kept);
@@ -658,6 +661,52 @@ void close_no_file() {
     }
     close_where(
         [open](std::size_t i) { return !sq::code::NvimMode::no_file(open->files[i].path); });
+}
+
+/// A file renamed or deleted (`to` empty), or a folder it was in, by the
+/// file tree or a refactor: its tab follows, or goes when it is gone, the
+/// tab shown kept (close_where). nvim's buffers follow as well. `edited`:
+/// moved with its text changed (a refactor's), so it is read again as any
+/// file changed on the disk is (check_disk), not taken as the same.
+void follow_move(const std::string& from, const std::string& to, bool edited) {
+    OpenFiles* open = current();
+    if (open == nullptr) {
+        return;
+    }
+    const auto under = [&from](const std::string& path) {
+        return path == from || path.starts_with(from + "/");
+    };
+    if (to.empty()) {
+        std::vector<std::string> gone;
+        for (const OpenFile& file : open->files) {
+            if (under(file.path)) {
+                gone.push_back(file.path);
+            }
+        }
+        close_where([open, &gone](std::size_t i) { return !listed(gone, open->files[i].path); });
+        return;
+    }
+    for (OpenFile& file : open->files) {
+        if (under(file.path)) {
+            unsync_file(file);  // opened again under its new name, in act
+            file.path = to + file.path.substr(from.size());
+            if (!edited) {
+                file.disk = stamp_of(file.path);  // moved, not changed
+            }
+        }
+    }
+    if (open->vim != nullptr) {
+        open->vim->rename_buffers(from, to);
+        if (under(open->vim_path)) {
+            open->vim_path = to + open->vim_path.substr(from.size());
+            for (OpenFile& file : open->files) {
+                if (file.path == open->vim_path) {
+                    open->vim->follow(file.path, *file.text);
+                }
+            }
+        }
+    }
+    ++generation;
 }
 
 /// One of nvim's buffers with no file (`path`, nvim://<number>) shown in
@@ -918,49 +967,7 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
                 made->close();
                 static_cast<void>(open_native_file(stage_, shown_workspace, path, 0));
             },
-            [](const std::string& from, const std::string& to) {
-                // A file renamed or deleted (or a folder it was in): its
-                // tab follows, or goes when it is gone, the tab shown kept
-                // (close_where). nvim's buffers follow as well.
-                OpenFiles* open = current();
-                if (open == nullptr) {
-                    return;
-                }
-                const auto under = [&from](const std::string& path) {
-                    return path == from || path.starts_with(from + "/");
-                };
-                if (to.empty()) {
-                    std::vector<std::string> gone;
-                    for (const OpenFile& file : open->files) {
-                        if (under(file.path)) {
-                            gone.push_back(file.path);
-                        }
-                    }
-                    close_where([open, &gone](std::size_t i) {
-                        return !listed(gone, open->files[i].path);
-                    });
-                    return;
-                }
-                for (OpenFile& file : open->files) {
-                    if (under(file.path)) {
-                        unsync_file(file);  // opened again under its new name, in act
-                        file.path = to + file.path.substr(from.size());
-                        file.disk = stamp_of(file.path);  // moved, not changed
-                    }
-                }
-                if (open->vim != nullptr) {
-                    open->vim->rename_buffers(from, to);
-                    if (under(open->vim_path)) {
-                        open->vim_path = to + open->vim_path.substr(from.size());
-                        for (OpenFile& file : open->files) {
-                            if (file.path == open->vim_path) {
-                                open->vim->follow(file.path, *file.text);
-                            }
-                        }
-                    }
-                }
-                ++generation;
-            });
+            [](const std::string& from, const std::string& to) { follow_move(from, to, false); });
     });
     drawers_.attach(*this);
 }
@@ -1740,6 +1747,11 @@ void NativeCode::sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t i
         case apply_replace_action:
             self.apply_replace();
             return;
+        case preview_refactor_action:
+            if (typed.find_first_not_of(" \t") != std::string::npos) {
+                self.refactor(typed);
+            }
+            return;
         case rename_action: {
             OpenFiles* files = current();
             const OpenFile* shown = shown_file();
@@ -2121,12 +2133,13 @@ void NativeCode::follow_vim() {
     if (!files->commands_given) {
         // sqIDE's own commands as nvim's (`:SqBuild`): after ':' in the
         // code, in the Commands sheet and in a pin alike.
-        std::vector<std::string> names;
-        names.reserve(commands_.size());
+        std::vector<sq::code::NvimCommand> given;
+        given.reserve(commands_.size());
         for (const Command& c : commands_) {
-            names.push_back(c.name);
+            given.push_back(
+                {.name = c.name, .takes_args = static_cast<bool>(c.with_args), .first = c.first});
         }
-        vim->define_commands(std::move(names));
+        vim->define_commands(std::move(given));
         files->commands_given = true;
     }
     vim->poll(*view_);
@@ -2140,8 +2153,8 @@ void NativeCode::follow_vim() {
             show_note("Output", std::string(vim->output()));
         }
     }
-    for (const std::string& name : vim->take_commands()) {
-        static_cast<void>(run_command(name));
+    for (const sq::code::NvimCommandRun& ran : vim->take_commands()) {
+        static_cast<void>(run_command(ran.name, ran.args));
     }
     // A file nvim wrote (:w, :wall, a close that saves) is as the disk has
     // it, not changed outside.
@@ -2196,7 +2209,8 @@ void NativeCode::follow_vim() {
         }
     }
     // Buffers with no file wiped in nvim (:bwipeout, :cclose of a location
-    // list): their tabs close.
+    // list), and any buffer left with :q (no splits: :q shows the buffer
+    // before): their tabs close.
     if (std::vector<std::string> gone = vim->take_gone(); !gone.empty()) {
         close_where([files, &gone](std::size_t i) { return !listed(gone, files->files[i].path); });
         if (listed(gone, files->vim_path)) {
@@ -2884,6 +2898,9 @@ void NativeCode::make_commands() {
         {"SqLine", [this] { go_to_line(); }},
         {"SqFind", [this] { open_find(); }},
         {"SqReplace", [this] { ask_replace(); }},
+        {.name = "SqRefactor",
+         .run = {},
+         .with_args = [this](std::string_view line) { refactor(line); }},
         {"SqDefinition", [this] { go_to_definition(); }},
         {"SqReferences", [this] { find_references(); }},
         {"SqSymbols", [this] { find_outline(); }},
@@ -2899,12 +2916,21 @@ void NativeCode::make_commands() {
     };
 }
 
-bool NativeCode::run_command(std::string_view name) {
+bool NativeCode::run_command(std::string_view name, std::string_view args) {
     const auto at = std::ranges::find(commands_, name, &Command::name);
-    if (at == commands_.end() || !at->run) {
+    if (at == commands_.end()) {
         return false;
     }
-    const std::function<void()> run = at->run;  // a command may change commands_
+    // Copied first: a command may change commands_.
+    if (at->with_args) {
+        const std::function<void(std::string_view)> run = at->with_args;
+        run(args);
+        return true;
+    }
+    if (!at->run || !args.empty()) {
+        return false;  // as nvim: a command that takes none, given some
+    }
+    const std::function<void()> run = at->run;
     run();
     return true;
 }
@@ -3153,6 +3179,334 @@ std::string change_line(std::string_view name, std::size_t line, std::string_vie
 
 }  // namespace
 
+namespace {
+
+/// How long sqedit may take: listing its recipes, and planning or making one.
+constexpr std::chrono::milliseconds recipes_most_time{10'000};
+constexpr std::chrono::milliseconds refactor_most_time{60'000};
+
+/// What sqedit said when it could not, or why it could not be asked; one
+/// too old for recipes (before 0.4) said so, as that is what to do about it.
+std::string sqedit_said(const sq::tool::ToolResult<sq::tool::ToolResponse>& got) {
+    if (!got.has_value()) {
+        if (got.error().code == sq::tool::ToolErrorCode::NotFound) {
+            return "sqedit is not installed (Packages has it).";
+        }
+        return std::string("sqedit: ") + got.error().what();
+    }
+    if (got->code == "command") {
+        return "This sqedit has no recipes: refactors need sqedit 0.4 or later.";
+    }
+    return got->message.empty() ? "sqedit: " + got->code : got->message;
+}
+
+const std::string* text_of(const sq::data::JsonValue& in, std::string_view key) {
+    const sq::data::JsonValue* at = in.find(key);
+    return at != nullptr ? at->string_if() : nullptr;
+}
+
+std::optional<std::uint64_t> whole_of(const sq::data::JsonValue& in, std::string_view key) {
+    const sq::data::JsonValue* at = in.find(key);
+    if (at == nullptr) {
+        return std::nullopt;
+    }
+    if (const std::uint64_t* n = at->unsigned_integer_if()) {
+        return *n;
+    }
+    if (const std::int64_t* n = at->signed_integer_if(); n != nullptr && *n >= 0) {
+        return static_cast<std::uint64_t>(*n);
+    }
+    return std::nullopt;
+}
+
+/// A line's words, split at spaces and tabs.
+std::vector<std::string> words_of(std::string_view line) {
+    std::vector<std::string> out;
+    while (!line.empty()) {
+        const std::size_t start = line.find_first_not_of(" \t");
+        if (start == std::string_view::npos) {
+            break;
+        }
+        line.remove_prefix(start);
+        const std::size_t end = std::min(line.find_first_of(" \t"), line.size());
+        out.emplace_back(line.substr(0, end));
+        line.remove_prefix(end);
+    }
+    return out;
+}
+
+}  // namespace
+
+void NativeCode::ask_recipes() {
+    recipes_root_ = shown_workspace;
+    if (shown_workspace.empty()) {
+        return;
+    }
+    if (recipe_worker_.joinable()) {
+        recipe_worker_.join();
+    }
+    auto list = std::make_shared<RecipeList>();
+    recipe_list_ = list;
+    recipe_worker_ = std::jthread([list, root = shown_workspace] {
+        const auto got = sq::tool::call({.program = "sqedit",
+                                         .command = "recipe.list",
+                                         .args = sq::data::JsonValue(sq::data::JsonValue::Object{
+                                             {"root", sq::data::JsonValue(root)}}),
+                                         .most_time = recipes_most_time});
+        if (!got.has_value() || !got->ok) {
+            list->failed = sqedit_said(got);
+            list->done = true;
+            return;
+        }
+        const sq::data::JsonValue* recipes = got->result.find("recipes");
+        if (const sq::data::JsonValue::Array* each =
+                recipes != nullptr ? recipes->array_if() : nullptr) {
+            for (const sq::data::JsonValue& r : *each) {
+                const std::string* name = text_of(r, "name");
+                if (name == nullptr) {
+                    continue;
+                }
+                Recipe recipe{.name = *name};
+                if (const std::string* summary = text_of(r, "summary")) {
+                    recipe.summary = *summary;
+                }
+                if (const sq::data::JsonValue* args = r.find("args")) {
+                    if (const sq::data::JsonValue::Array* names = args->array_if()) {
+                        for (const sq::data::JsonValue& a : *names) {
+                            if (const std::string* arg = a.string_if()) {
+                                recipe.args.push_back(*arg);
+                            }
+                        }
+                    }
+                }
+                list->recipes.push_back(std::move(recipe));
+            }
+        }
+        list->done = true;
+    });
+    request_frame_in(0.1);
+}
+
+void NativeCode::follow_recipes() {
+    if (recipes_root_ != shown_workspace) {
+        ask_recipes();
+    }
+    if (recipe_list_ == nullptr) {
+        return;
+    }
+    if (!recipe_list_->done) {
+        request_frame_in(0.1);
+        return;
+    }
+    recipe_worker_.join();
+    const std::shared_ptr<RecipeList> list = std::exchange(recipe_list_, nullptr);
+    recipes_ = std::move(list->recipes);
+    recipes_failed_ = std::move(list->failed);
+    const auto at = std::ranges::find(commands_, std::string_view("SqRefactor"), &Command::name);
+    if (at != commands_.end()) {
+        at->first.clear();
+        for (const Recipe& r : recipes_) {
+            at->first.push_back(r.name);
+        }
+    }
+    if (OpenFiles* files = current()) {
+        files->commands_given = false;  // nvim given the names to complete from
+    }
+}
+
+void NativeCode::refactor(std::string_view line) {
+    if (shown_workspace.empty()) {
+        return;
+    }
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->close();
+    }
+    std::vector<std::string> words = words_of(line);
+    if (words.empty()) {
+        // Which recipe: each listed, a tap putting its name in the line.
+        auto sheet = new_sheet("Refactor");
+        sq::gui::Table* body = &sheet->body();
+        auto field = std::make_unique<sq::gui::TextField>();
+        sq::gui::TextField* typed = field.get();
+        body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
+        body->row();
+        auto rows = std::make_unique<sq::gui::Table>();
+        if (recipes_.empty()) {
+            auto said = std::make_unique<sq::gui::Label>(
+                recipes_failed_.empty() ? std::string("No recipes yet: sqedit is being asked.")
+                                        : recipes_failed_);
+            said->set_muted(true);
+            said->set_overflow(sq::gui::TextOverflow::wrap);
+            rows->add(std::move(said)).fill_x().grow_x().align(sq::gui::Alignment::start);
+            rows->row();
+        }
+        for (const Recipe& r : recipes_) {
+            std::string usage = r.name;
+            for (const std::string& a : r.args) {
+                usage += " <" + a + ">";
+            }
+            rows->add(std::make_unique<sq::gui::Button>(
+                          usage, [typed, name = r.name] { typed->set_text(name + " "); }))
+                .fill_x()
+                .grow_x()
+                .align(sq::gui::Alignment::start)
+                .pad(2.0F);
+            rows->row();
+            if (!r.summary.empty()) {
+                auto summary = std::make_unique<sq::gui::Label>(r.summary);
+                summary->set_muted(true);
+                summary->set_overflow(sq::gui::TextOverflow::wrap);
+                rows->add(std::move(summary))
+                    .fill_x()
+                    .grow_x()
+                    .align(sq::gui::Alignment::start)
+                    .pad(2.0F);
+                rows->row();
+            }
+        }
+        auto scroll = std::make_unique<sq::gui::ScrollPane>();
+        static_cast<void>(scroll->set_content(std::move(rows)));
+        body->add(std::move(scroll)).fill().grow();
+        sheet->add_action(preview_refactor_action, "Preview");
+        sheet->add_close("Cancel");
+        show_sheet(std::move(sheet));
+        return;
+    }
+    save_all();  // what is planned over is what is shown
+    if (replace_worker_.joinable()) {
+        replace_worker_.request_stop();
+        replace_worker_.join();
+    }
+    auto plan = std::make_shared<ReplacePlan>();
+    replace_plan_ = plan;
+    show_status("Planning " + words.front() + "...");
+    sq::data::JsonValue::Array args;
+    for (std::size_t i = 1; i < words.size(); ++i) {
+        args.emplace_back(words[i]);
+    }
+    sq::data::JsonValue request(sq::data::JsonValue::Object{
+        {"root", sq::data::JsonValue(shown_workspace)},
+        {"name", sq::data::JsonValue(words.front())},
+        {"args", sq::data::JsonValue(std::move(args))},
+    });
+    replace_worker_ = std::jthread([plan, root = shown_workspace, request = std::move(request),
+                                    name = words.front()](const std::stop_token& stop) {
+        auto got = sq::tool::call({.program = "sqedit",
+                                   .command = "recipe.plan",
+                                   .args = request,
+                                   .most_time = refactor_most_time});
+        if (!got.has_value() || !got->ok) {
+            plan->failed = sqedit_said(got);
+            plan->done = true;
+            return;
+        }
+        plan->nothing = "The " + name + " recipe changes nothing here.";
+        const std::string inside = root + "/";
+        const auto shown_name = [&inside](const std::string& path) {
+            return std::string_view(path).substr(path.starts_with(inside) ? inside.size() : 0);
+        };
+        if (const sq::data::JsonValue* moves = got->result.find("moves")) {
+            if (const sq::data::JsonValue::Array* each = moves->array_if()) {
+                for (const sq::data::JsonValue& m : *each) {
+                    const std::string* from = text_of(m, "from");
+                    const std::string* to = text_of(m, "to");
+                    if (from != nullptr && to != nullptr) {
+                        plan->moves.emplace_back(*from, *to);
+                        plan->shown.push_back("move " + std::string(shown_name(*from)) + " -> " +
+                                              std::string(shown_name(*to)));
+                    }
+                }
+            }
+        }
+        const sq::data::JsonValue* files = got->result.find("files");
+        const sq::data::JsonValue::Array* listed = files != nullptr ? files->array_if() : nullptr;
+        for (std::size_t f = 0; listed != nullptr && f < listed->size() && !stop.stop_requested();
+             ++f) {
+            const sq::data::JsonValue& file = (*listed)[f];
+            const std::string* path = text_of(file, "path");
+            const std::string* hash = text_of(file, "hash");
+            const std::optional<std::uint64_t> size = whole_of(file, "size");
+            const sq::data::JsonValue* changed = file.find("changes");
+            const sq::data::JsonValue::Array* changes =
+                changed != nullptr ? changed->array_if() : nullptr;
+            if (path == nullptr || hash == nullptr || !size || changes == nullptr) {
+                plan->failed = "sqedit's plan could not be read.";
+                break;
+            }
+            ++plan->looked_at;
+            std::ifstream in(*path, std::ios::binary);
+            const std::string text(std::istreambuf_iterator<char>(in), {});
+            sq::text::TextStamp stamp{.size = *size};
+            const auto [end, error] =
+                std::from_chars(hash->data(), hash->data() + hash->size(), stamp.hash, 16);
+            if (error != std::errc{} || sq::text::stamp_of(text) != stamp) {
+                plan->failed = std::string(shown_name(*path)) + " changed while it was planned.";
+                break;
+            }
+            std::vector<sq::text::TextChange> made;
+            made.reserve(changes->size());
+            for (const sq::data::JsonValue& c : *changes) {
+                const std::optional<std::uint64_t> begin = whole_of(c, "begin");
+                const std::optional<std::uint64_t> stop_at = whole_of(c, "end");
+                const std::string* put = text_of(c, "new");
+                if (!begin || !stop_at || put == nullptr || *begin > *stop_at ||
+                    *stop_at > text.size()) {
+                    plan->failed = "sqedit's plan could not be read.";
+                    break;
+                }
+                made.push_back({.begin = *begin, .end = *stop_at, .text = *put});
+            }
+            if (!plan->failed.empty()) {
+                break;
+            }
+            PlannedFile planned{.path = *path, .stamp = stamp, .edits = as_edits(text, made)};
+            for (std::size_t i = 0; i < made.size() && plan->shown.size() < replace_lines_shown;
+                 ++i) {
+                const sq::text::TextChange& c = made[i];
+                plan->shown.push_back(
+                    change_line(shown_name(*path), planned.edits[i].from.line,
+                                std::string_view(text).substr(c.begin, c.end - c.begin), c.text));
+            }
+            plan->count += made.size();
+            plan->files.push_back(std::move(planned));
+        }
+        if (!plan->failed.empty()) {
+            plan->files.clear();
+            plan->moves.clear();
+        } else if (!plan->moves.empty()) {
+            plan->sqedit_plan = std::move(got->result);  // made by sqedit, moves and all
+        }
+        plan->done = true;
+    });
+    request_frame_in(0.05);
+}
+
+void NativeCode::follow_refactor() {
+    if (refactor_made_ == nullptr) {
+        return;
+    }
+    if (!refactor_made_->done) {
+        request_frame_in(0.05);
+        return;
+    }
+    refactor_worker_.join();
+    const std::shared_ptr<RefactorMade> made = std::exchange(refactor_made_, nullptr);
+    show_status({});
+    if (!made->failed.empty()) {
+        show_note("Nothing changed", made->failed);
+        return;
+    }
+    for (const auto& [from, to] : made->moves) {
+        follow_move(from, to, true);  // read again where open (check_disk)
+    }
+    disk_check_ = disk_every;  // the edited files read again now, not in a second
+    said_ = std::to_string(made->count) + (made->count == 1 ? " change, " : " changes, ") +
+            std::to_string(made->moves.size()) +
+            (made->moves.size() == 1 ? " file moved" : " files moved");
+    show_status(said_);
+    request_frame_in(0.05);
+}
+
 void NativeCode::ask_replace() {
     if (shown_workspace.empty()) {
         return;
@@ -3311,7 +3665,12 @@ void NativeCode::follow_replace() {
         replace_plan_.reset();
         return;
     }
-    if (plan.count == 0) {
+    if (plan.count == 0 && plan.moves.empty() && !plan.nothing.empty()) {
+        show_note("Nothing to change", plan.nothing);
+        replace_plan_.reset();
+        return;
+    }
+    if (plan.count == 0 && plan.moves.empty()) {
         show_note("Nothing to replace",
                   "No file of the " + std::to_string(plan.looked_at) + " looked through has it." +
                       (plan.cut ? " (Only the first " + std::to_string(replace_most_files) +
@@ -3320,9 +3679,13 @@ void NativeCode::follow_replace() {
         replace_plan_.reset();
         return;
     }
-    auto sheet = new_sheet(
+    std::string title =
         std::to_string(plan.count) + (plan.count == 1 ? " change in " : " changes in ") +
-        std::to_string(plan.files.size()) + (plan.files.size() == 1 ? " file" : " files"));
+        std::to_string(plan.files.size()) + (plan.files.size() == 1 ? " file" : " files");
+    if (!plan.moves.empty()) {
+        title += ", " + std::to_string(plan.moves.size()) + " moved";
+    }
+    auto sheet = new_sheet(title);
     auto rows = std::make_unique<sq::gui::Table>();
     for (const std::string& line : plan.shown) {
         auto label = std::make_unique<sq::gui::Label>(line);
@@ -3347,7 +3710,7 @@ void NativeCode::follow_replace() {
     auto scroll = std::make_unique<sq::gui::ScrollPane>();
     static_cast<void>(scroll->set_content(std::move(rows)));
     sheet->body().add(std::move(scroll)).fill().grow();
-    sheet->add_action(apply_replace_action, "Replace");
+    sheet->add_action(apply_replace_action, plan.nothing.empty() ? "Replace" : "Change");
     sheet->add_close("Cancel");
     show_sheet(std::move(sheet));
 }
@@ -3380,8 +3743,33 @@ void NativeCode::apply_replace() {
         for (const std::string& name : moved) {
             names += names.empty() ? name : ", " + name;
         }
-        show_note("Nothing replaced", "These files changed since the preview: " + names +
-                                          ". Preview again (:SqReplace).");
+        show_note("Nothing replaced",
+                  "These files changed since the preview: " + names + ". Preview again (" +
+                      (plan->nothing.empty() ? ":SqReplace" : ":SqRefactor") + ").");
+        return;
+    }
+    if (!plan->moves.empty()) {
+        // Files moved as well: sqedit makes it all on the disk, every file or
+        // none, then the moves; the open files follow (follow_refactor).
+        if (refactor_worker_.joinable()) {
+            refactor_worker_.join();
+        }
+        auto made = std::make_shared<RefactorMade>();
+        made->moves = plan->moves;
+        made->count = plan->count;
+        refactor_made_ = made;
+        show_status("Changing the files...");
+        refactor_worker_ = std::jthread([made, plan] {
+            const auto got = sq::tool::call({.program = "sqedit",
+                                             .command = "replace.apply",
+                                             .args = plan->sqedit_plan,
+                                             .most_time = refactor_most_time});
+            if (!got.has_value() || !got->ok) {
+                made->failed = sqedit_said(got);
+            }
+            made->done = true;
+        });
+        request_frame_in(0.05);
         return;
     }
     std::vector<sq::code::LspEdit> edits;
@@ -3577,12 +3965,34 @@ void NativeCode::Line::ask(std::string_view line) {
     const auto lower = [](char c) noexcept {
         return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     };
-    if (line.find_first_of(" \t") == std::string_view::npos) {
+    const auto starts = [&lower](std::string_view whole, std::string_view start) {
+        return whole.size() >= start.size() &&
+               std::ranges::equal(start, whole.substr(0, start.size()), {}, lower, lower);
+    };
+    std::string_view rest = line;
+    while (!rest.empty() && (rest.front() == ' ' || rest.front() == ':')) {
+        rest.remove_prefix(1);
+    }
+    const std::size_t gap = rest.find_first_of(" \t");
+    if (gap == std::string_view::npos) {
         for (const Command& c : code_.commands_) {
-            if (c.name.size() >= line.size() &&
-                std::ranges::equal(line, std::string_view(c.name).substr(0, line.size()), {}, lower,
-                                   lower)) {
+            if (starts(c.name, rest)) {
                 found.push_back(c.name);
+            }
+        }
+    } else {
+        // The first argument of a command that takes them: from its list.
+        const std::string_view name = rest.substr(0, gap);
+        std::string_view arg = rest.substr(gap);
+        while (!arg.empty() && (arg.front() == ' ' || arg.front() == '\t')) {
+            arg.remove_prefix(1);
+        }
+        const auto at = std::ranges::find(code_.commands_, name, &Command::name);
+        if (at != code_.commands_.end() && arg.find_first_of(" \t") == std::string_view::npos) {
+            for (const std::string& each : at->first) {
+                if (starts(each, arg)) {
+                    found.push_back(each);
+                }
             }
         }
     }
@@ -3626,7 +4036,15 @@ void NativeCode::Line::run(std::string_view line) {
     while (!name.empty() && name.back() == ' ') {
         name.remove_suffix(1);
     }
-    if (!code_.run_command(name)) {
+    std::string_view args;
+    if (const std::size_t gap = name.find_first_of(" \t"); gap != std::string_view::npos) {
+        args = name.substr(gap + 1);
+        name = name.substr(0, gap);
+        while (!args.empty() && (args.front() == ' ' || args.front() == '\t')) {
+            args.remove_prefix(1);
+        }
+    }
+    if (!code_.run_command(name, args)) {
         code_.said_ = "With Vim keys off, only sqIDE's :Sq commands run: " + std::string(line);
         code_.show_status(code_.said_);
     }
@@ -3651,15 +4069,20 @@ void NativeCode::open_commands() {
         return files != nullptr && files->vim != nullptr;
     }();
     auto hint = std::make_unique<sq::gui::Label>(
-        vim ? "Neovim's commands, and sqIDE's as :Sq…. A match fills the line."
-            : "Vim keys are off: sqIDE's :Sq… commands only. A match fills the line.");
+        vim ? "Search by name or group. A command tapped fills the line; hold a pin to move it."
+            : "Vim keys are off: sqIDE's :Sq… commands only. A command tapped fills the line.");
     hint->set_muted(true);
     hint->set_overflow(sq::gui::TextOverflow::wrap);
     body.add(std::move(hint)).fill_x().grow_x().pad(4.0F);
     body.row();
-    body.add(std::make_unique<CommandList>(line_, field, [this] { close_sheet(); }))
+    std::vector<std::string> own;
+    own.reserve(commands_.size());
+    for (const Command& command : commands_) {
+        own.push_back(command.name);
+    }
+    body.add(std::make_unique<CommandTree>(line_, field, std::move(own)))
         .fill()
-        .grow();  // what the sheet has left, when the keyboard is up
+        .grow();  // the pane: what the sheet has left, when the keyboard is up too
     sheet->add_action(run_line_action, "Run");
     sheet->add_action(pin_line_action, "Pin", {.stays = true});
     sheet->add_close();
@@ -4183,6 +4606,8 @@ void NativeCode::act(double delta_seconds) {
     follow_git();
     follow_debugger();
     follow_replace();
+    follow_recipes();
+    follow_refactor();
     if (OpenFiles* files = current()) {
         const OpenFile* file = shown_file();
         const auto debug = debugging.find(shown_workspace);
