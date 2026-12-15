@@ -176,7 +176,11 @@ struct Stamp {
 
 /// A file open in Code, and where it was left.
 struct OpenFile {
+    /// Its file, or nvim://<number> for one of nvim's buffers with no file
+    /// (a quickfix list, :new, a terminal, a folder): those only with Vim keys.
     std::string path;
+    /// What its tab is called when it has no file ("Quickfix list").
+    std::string title;
     std::unique_ptr<sq::code::EditText> text;
     /// The file as it was when opened or last saved here.
     Stamp disk;
@@ -408,16 +412,9 @@ void unsync_file(OpenFile& file) {
     return path.substr(path.find_last_of('/') + 1);
 }
 
-/// `path` as an Ex command's argument: spaces and the specials escaped.
-[[nodiscard]] std::string ex_escaped(std::string_view path) {
-    std::string out;
-    for (const char c : path) {
-        if (c == ' ' || c == '\\' || c == '%' || c == '#' || c == '|' || c == '"') {
-            out += '\\';
-        }
-        out += c;
-    }
-    return out;
+/// What `file`'s tab is called: its file's name, else nvim's title for it.
+[[nodiscard]] std::string tab_name(const OpenFile& file) {
+    return sq::code::NvimMode::no_file(file.path) ? file.title : base_name(file.path);
 }
 
 /// The workspace's nvim, started on `file` (Vim keys): as the terminal-grid
@@ -517,10 +514,47 @@ void close_where(const std::function<bool(std::size_t)>& keep) {
     ++generation;
 }
 
+/// nvim's buffers with no file: their tabs closed (Vim keys off, or the
+/// nvim that had them gone), when there are any.
+void close_no_file() {
+    OpenFiles* open = current();
+    if (open == nullptr || std::ranges::none_of(open->files, [](const OpenFile& f) {
+            return sq::code::NvimMode::no_file(f.path);
+        })) {
+        return;
+    }
+    close_where(
+        [open](std::size_t i) { return !sq::code::NvimMode::no_file(open->files[i].path); });
+}
+
+/// One of nvim's buffers with no file (`path`, nvim://<number>) shown in
+/// its own tab, opened empty if it had none: nvim sends its lines once it
+/// is followed.
+void open_no_file(OpenFiles& open, const std::string& path, std::string title) {
+    ++generation;
+    for (std::size_t i = 0; i < open.files.size(); ++i) {
+        if (open.files[i].path == path) {
+            open.files[i].title = std::move(title);
+            open.shown = i;
+            return;
+        }
+    }
+    open.files.push_back({.path = path,
+                          .title = std::move(title),
+                          .text = std::make_unique<sq::code::EditText>(),
+                          .disk = {},
+                          .sync = nullptr});
+    open.shown = open.files.size() - 1;
+    open.line = 0;
+}
+
 /// `file`'s edits written (the view's own, without Vim keys). False, and
 /// why in `said` for the status line, when they cannot be, or when the file
 /// changed on the disk since and `overwrite` does not say to write over that.
 [[nodiscard]] bool save_file(OpenFile& file, std::string& said, bool overwrite = false) {
+    if (sq::code::NvimMode::no_file(file.path)) {
+        return true;  // one of nvim's buffers with no file: nothing to write
+    }
     if (file.disk_changed && !overwrite) {
         said = "Not saved: " + base_name(file.path) + " changed on the disk since you opened it";
         return false;
@@ -1900,6 +1934,10 @@ void NativeCode::undo(bool redo) {
 void NativeCode::follow_vim() {
     OpenFiles* files = current();
     OpenFile* file = shown_file();
+    if (files != nullptr && !vim_on_) {
+        close_no_file();  // nvim's own: they go with Vim keys
+        file = shown_file();
+    }
     if (files == nullptr || file == nullptr || !vim_on_) {
         if (view_->key_sink() != nullptr) {
             view_->set_key_sink(nullptr);
@@ -1914,6 +1952,11 @@ void NativeCode::follow_vim() {
         show_status(said_);  // a save that failed, else nothing
         return;
     }
+    if (sq::code::NvimMode::no_file(file->path) &&
+        (files->vim == nullptr || !files->vim->running())) {
+        close_no_file();  // the nvim whose buffers they were is gone
+        return;
+    }
     sq::code::NvimMode* vim = vim_for(stage_, shown_workspace, *files, *file);
     if (vim == nullptr) {
         show_status(said_);
@@ -1922,7 +1965,7 @@ void NativeCode::follow_vim() {
     if (VimSink* sink = files->vim_sink.get(); view_->key_sink() != sink) {
         // nvim shows the file the tab shows, and its edits are mirrored there.
         if (files->vim_path != file->path) {
-            vim->command("edit " + ex_escaped(file->path));
+            vim->show(file->path);  // a file edited, or a buffer with no file shown
             files->vim_path = file->path;
         }
         vim->follow(file->path, *file->text);
@@ -1940,6 +1983,16 @@ void NativeCode::follow_vim() {
         files->commands_given = true;
     }
     vim->poll(*view_);
+    // What a command printed in more than a line (:ls, :registers, :!make):
+    // whole in a sheet, as the status line cannot show it.
+    if (output_vim_ != vim || output_seen_ != vim->output_version()) {
+        const bool same = output_vim_ == vim;
+        output_vim_ = vim;
+        output_seen_ = vim->output_version();
+        if (same && !vim->output().empty()) {
+            show_note("Output", std::string(vim->output()));
+        }
+    }
     for (const std::string& name : vim->take_commands()) {
         static_cast<void>(run_command(name));
     }
@@ -1985,10 +2038,23 @@ void NativeCode::follow_vim() {
             }
         }
     }
-    if (const std::optional<std::string> other = vim->switched()) {
-        // `:e`, a tag jump: that file's tab (opened if it was not).
-        files->vim_path = *other;
-        static_cast<void>(open_native_file(stage_, shown_workspace, *other, 0));
+    if (std::optional<sq::code::NvimMode::Shown> other = vim->switched()) {
+        // `:e`, a tag jump: that file's tab (opened if it was not). A buffer
+        // with no file (:copen, :new, :terminal, a folder) gets one of its own.
+        files->vim_path = other->path;
+        if (sq::code::NvimMode::no_file(other->path)) {
+            open_no_file(*files, other->path, std::move(other->title));
+        } else {
+            static_cast<void>(open_native_file(stage_, shown_workspace, other->path, 0));
+        }
+    }
+    // Buffers with no file wiped in nvim (:bwipeout, :cclose of a location
+    // list): their tabs close.
+    if (std::vector<std::string> gone = vim->take_gone(); !gone.empty()) {
+        close_where([files, &gone](std::size_t i) { return !listed(gone, files->files[i].path); });
+        if (listed(gone, files->vim_path)) {
+            files->vim_path.clear();
+        }
     }
     // The status line: what is typed after `:`, else the last message, else
     // the mode's. Built only when one of them moved (or another line took
@@ -3022,7 +3088,7 @@ void NativeCode::ask_close(std::size_t index, float root_x, float root_y) {
     }
     const bool modified = file.text->modified();
     auto menu = std::make_unique<sq::gui::ContextMenu>();
-    menu->set_title(base_name(file.path) + (modified ? " · unsaved changes" : ""));
+    menu->set_title(tab_name(file) + (modified ? " · unsaved changes" : ""));
     menu->add(close_this, "Close", {}, {.danger = modified}, 'c');
     menu->add(close_others, "Close others", {},
               {.disabled = files->files.size() < 2, .danger = others_modified}, 'o');
@@ -3109,7 +3175,7 @@ void NativeCode::ask_unsaved() {
     std::vector<std::string> names;
     for (const OpenFile& file : files->files) {
         if (listed(closing_, file.path) && file.text->modified()) {
-            names.push_back(base_name(file.path));
+            names.push_back(tab_name(file));
         }
     }
     if (names.empty()) {
@@ -3399,7 +3465,7 @@ void NativeCode::fill_tabs() {
     for (std::size_t i = 0; i < files->files.size(); ++i) {
         const OpenFile& file = files->files[i];
         // Its name, a dot while it has unsaved changes.
-        std::string label = base_name(file.path) + (file.text->modified() ? " ●" : "");
+        std::string label = tab_name(file) + (file.text->modified() ? " ●" : "");
         auto tab = std::make_unique<Held<sq::gui::ToggleButton>>(
             [this, i](float x, float y) { ask_close(i, x, y); }, std::move(label),
             i == files->shown);
