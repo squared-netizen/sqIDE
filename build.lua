@@ -29,8 +29,9 @@ app = {
   -- The Settings screen (sq_app/src/settings.cpp, sqterm's).
   -- And sq.icons (the GUI editor's icons and its icon picker), and sq.nvim
   -- (Code: nvim embedded, sq_app/src/ide/code_editor.cpp), and sq.code
-  -- (Code without Vim keys: sq_app/src/ide/native_code.cpp).
-  libraries = {"settings", "icons", "nvim", "code"},
+  -- (Code without Vim keys: sq_app/src/ide/native_code.cpp), and sq.text
+  -- (its Find with a pattern).
+  libraries = {"settings", "icons", "nvim", "code", "text"},
 }
 local built = include("sq/build/template.lua")
 

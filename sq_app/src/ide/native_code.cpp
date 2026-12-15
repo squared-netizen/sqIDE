@@ -9,6 +9,7 @@ import sq.code;
 import sq.data;
 import sq.files;
 import sq.nvim;
+import sq.text;
 import std;
 
 namespace sqide {
@@ -159,6 +160,142 @@ struct Stamp {
         }
     }
     return {all, before};
+}
+
+/// A match of a Find's pattern: where it starts and how many bytes it takes
+/// (within one line, as a Find with text is).
+struct Found {
+    sq::gui::TextPosition at;
+    std::size_t size = 0;
+    sq::text::PatternMatch match;
+};
+
+/// Each non-empty match of `pattern` in line `line` of `model`, in order,
+/// given to `each` until it says false. A match that runs past the
+/// pattern's limits is the error.
+template <class Each>
+sq::text::PatternResult<void> each_match(const sq::gui::TextModel& model,
+                                         const sq::text::Pattern& pattern, std::size_t line,
+                                         Each&& each) {
+    const std::string_view text = model.line(line);
+    for (std::size_t at = 0; at <= text.size();) {
+        auto m = pattern.find(text, at);
+        if (!m.has_value()) {
+            return std::unexpected(m.error());
+        }
+        if (!m->has_value()) {
+            break;
+        }
+        sq::text::PatternMatch& found = **m;
+        if (found.end > found.begin) {
+            const Found f{.at = {.line = line, .column = found.begin},
+                          .size = found.end - found.begin,
+                          .match = std::move(found)};
+            if (!each(f)) {
+                break;
+            }
+            at = f.at.column + f.size;
+        } else {
+            // An empty match: nothing to select; on a character.
+            at = found.end + (found.end < text.size() ? sq::text::decode_utf8(text, found.end).second : 1);
+        }
+    }
+    return {};
+}
+
+/// The first match at or after `from`, going on past the end from the top.
+sq::text::PatternResult<std::optional<Found>> pattern_after(const sq::gui::TextModel& model,
+                                                           const sq::text::Pattern& pattern,
+                                                           sq::gui::TextPosition from) {
+    const std::size_t lines = model.line_count();
+    for (std::size_t k = 0; k <= lines && lines > 0; ++k) {
+        const std::size_t line = (from.line + k) % lines;
+        std::optional<Found> first;
+        auto done = each_match(model, pattern, line, [&](const Found& f) {
+            if (k == 0 && f.at.column < from.column) {
+                return true;  // before where it starts
+            }
+            first = f;
+            return false;
+        });
+        if (!done.has_value()) {
+            return std::unexpected(done.error());
+        }
+        if (first) {
+            return first;
+        }
+    }
+    return std::optional<Found>{};
+}
+
+/// The last match starting before `before`, going on back past the top from the end.
+sq::text::PatternResult<std::optional<Found>> pattern_before(const sq::gui::TextModel& model,
+                                                            const sq::text::Pattern& pattern,
+                                                            sq::gui::TextPosition before) {
+    const std::size_t lines = model.line_count();
+    if (lines == 0) {
+        return std::optional<Found>{};
+    }
+    const std::size_t first = std::min(before.line, lines - 1);
+    for (std::size_t k = 0; k <= lines; ++k) {
+        const std::size_t line = (first + lines - (k % lines)) % lines;
+        std::optional<Found> last;
+        auto done = each_match(model, pattern, line, [&](const Found& f) {
+            if (k == 0 && f.at.column >= before.column) {
+                return false;
+            }
+            last = f;
+            return true;
+        });
+        if (!done.has_value()) {
+            return std::unexpected(done.error());
+        }
+        if (last) {
+            return last;
+        }
+    }
+    return std::optional<Found>{};
+}
+
+/// Each match of `pattern` in `model`, with what `with` makes of it, the
+/// last first (so the earlier ones' places still hold when made in turn).
+struct PatternEdit {
+    sq::gui::TextPosition from;
+    sq::gui::TextPosition to;
+    std::string text;
+};
+sq::text::PatternResult<std::vector<PatternEdit>> pattern_edits(const sq::gui::TextModel& model,
+                                                               const sq::text::Pattern& pattern,
+                                                               const sq::text::Replacement& with) {
+    std::vector<PatternEdit> edits;
+    for (std::size_t line = 0; line < model.line_count(); ++line) {
+        sq::text::PatternResult<void> failed{};
+        auto done = each_match(model, pattern, line, [&](const Found& f) {
+            PatternEdit e{.from = f.at, .to = {f.at.line, f.at.column + f.size}, .text = {}};
+            if (auto made = with.expand(model.line(line), f.match, e.text); !made.has_value()) {
+                failed = std::unexpected(made.error());
+                return false;
+            }
+            edits.push_back(std::move(e));
+            return true;
+        });
+        if (!done.has_value()) {
+            return std::unexpected(done.error());
+        }
+        if (!failed.has_value()) {
+            return std::unexpected(failed.error());
+        }
+    }
+    std::ranges::reverse(edits);
+    return edits;
+}
+
+/// A pattern's or a replacement's error as Find says it: where, then what.
+[[nodiscard]] std::string pattern_said(const sq::text::PatternError& error, std::string_view source,
+                                       std::string_view kind) {
+    const sq::text::TextPlace place = sq::text::text_place(source, error.at);
+    return std::string(kind) + " " + std::to_string(place.line) + ":" + std::to_string(place.column) +
+           ": " + error.what();
 }
 
 /// `text` as Vim's pattern for itself (very nomagic: only a backslash is special),
@@ -2785,6 +2922,10 @@ void NativeCode::find_next(std::string_view what, bool back, sq::gui::Label& sai
     if (what.empty() || model == nullptr) {
         return;
     }
+    if (find_pattern_) {
+        find_pattern_next(what, back, said);
+        return;
+    }
     if (vim_keys(sq::nvim::text_keys(std::string(back ? "?" : "/") +
                                      vim_pattern(what, back ? '?' : '/')) +
                  "<CR>")) {
@@ -2802,6 +2943,171 @@ void NativeCode::find_next(std::string_view what, bool back, sq::gui::Label& sai
     view_->select(*found, {found->line, found->column + what.size()});
     const auto [all, before] = count_found(*model, what, *found);
     said.set_text(std::to_string(before + 1) + " of " + std::to_string(all));
+}
+
+void NativeCode::find_pattern_next(std::string_view what, bool back, sq::gui::Label& said) {
+    const sq::gui::TextModel* model = view_->model();
+    auto pattern = sq::text::Pattern::compile(what);
+    if (!pattern.has_value()) {
+        said.set_text(pattern_said(pattern.error(), what, "Pattern"));
+        return;
+    }
+    const sq::gui::TextPosition start = std::min(view_->anchor(), view_->caret());
+    const sq::gui::TextPosition end = std::max(view_->anchor(), view_->caret());
+    OpenFiles* files = current();
+    const bool vim = vim_has(files, *view_);
+    // With Vim keys nvim's cursor is a character, not a selection: on from
+    // the one after it.
+    const sq::gui::TextPosition after =
+        vim ? sq::gui::TextPosition{start.line, start.column + 1} : end;
+    auto found = back ? pattern_before(*model, *pattern, start) : pattern_after(*model, *pattern, after);
+    if (!found.has_value()) {
+        said.set_text(std::string("Pattern: ") + found.error().what());
+        return;
+    }
+    if (!*found) {
+        said.set_text("Not found");
+        return;
+    }
+    const Found& f = **found;
+    if (vim) {
+        using sq::data::JsonValue;
+        files->vim->client().notify(
+            "nvim_win_set_cursor",
+            {JsonValue(std::int64_t{0}),
+             JsonValue(JsonValue::Array{JsonValue(static_cast<std::int64_t>(f.at.line + 1)),
+                                        JsonValue(static_cast<std::int64_t>(f.at.column))})});
+    } else {
+        view_->select(f.at, {f.at.line, f.at.column + f.size});
+    }
+    std::size_t all = 0;
+    std::size_t before = 0;
+    for (std::size_t line = 0; line < model->line_count(); ++line) {
+        auto counted = each_match(*model, *pattern, line, [&](const Found& each) {
+            ++all;
+            before += each.at < f.at ? 1 : 0;
+            return true;
+        });
+        if (!counted.has_value()) {
+            said.set_text(std::string("Pattern: ") + counted.error().what());
+            return;
+        }
+    }
+    said.set_text(std::to_string(before + 1) + " of " + std::to_string(all));
+}
+
+void NativeCode::replace_pattern(std::string_view what, std::string_view with, bool all,
+                                 sq::gui::Label& said) {
+    const sq::gui::TextModel* model = view_->model();
+    if (what.empty() || model == nullptr) {
+        return;
+    }
+    auto pattern = sq::text::Pattern::compile(what);
+    if (!pattern.has_value()) {
+        said.set_text(pattern_said(pattern.error(), what, "Pattern"));
+        return;
+    }
+    auto replacement = sq::text::Replacement::compile(with);
+    if (!replacement.has_value()) {
+        said.set_text(pattern_said(replacement.error(), with, "Replacement"));
+        return;
+    }
+    OpenFiles* files = current();
+    const bool vim = vim_has(files, *view_);
+    sq::code::EditText* text = view_->text();
+    if (!vim && (text == nullptr || !view_->editable())) {
+        return;
+    }
+    std::vector<PatternEdit> edits;
+    if (all) {
+        auto made = pattern_edits(*model, *pattern, *replacement);
+        if (!made.has_value()) {
+            said.set_text(made.error().code == sq::text::PatternErrorCode::NoSuchCaptureNumber ||
+                                  made.error().code == sq::text::PatternErrorCode::NoSuchCaptureName
+                              ? pattern_said(made.error(), with, "Replacement")
+                              : std::string("Pattern: ") + made.error().what());
+            return;
+        }
+        edits = std::move(*made);
+    } else {
+        // The match at the selection (or nvim's cursor), else the next one.
+        const sq::gui::TextPosition start = std::min(view_->anchor(), view_->caret());
+        auto found = pattern_after(*model, *pattern, start);
+        if (!found.has_value()) {
+            said.set_text(std::string("Pattern: ") + found.error().what());
+            return;
+        }
+        if (*found) {
+            const Found& f = **found;
+            PatternEdit e{.from = f.at, .to = {f.at.line, f.at.column + f.size}, .text = {}};
+            if (auto made = replacement->expand(model->line(f.at.line), f.match, e.text);
+                !made.has_value()) {
+                said.set_text(pattern_said(made.error(), with, "Replacement"));
+                return;
+            }
+            edits.push_back(std::move(e));
+        }
+    }
+    if (edits.empty()) {
+        said.set_text("Not found");
+        return;
+    }
+    idle_ = 0.0;  // Autosave's pause, as after typing
+    typed_ = 0.0;
+    if (vim) {
+        // nvim's buffer is the text: every edit in one Lua call, one undo step.
+        using sq::data::JsonValue;
+        JsonValue::Array list;
+        for (const PatternEdit& e : edits) {
+            list.emplace_back(JsonValue::Array{JsonValue(static_cast<std::int64_t>(e.from.line)),
+                                               JsonValue(static_cast<std::int64_t>(e.from.column)),
+                                               JsonValue(static_cast<std::int64_t>(e.to.line)),
+                                               JsonValue(static_cast<std::int64_t>(e.to.column)),
+                                               JsonValue(e.text)});
+        }
+        static constexpr std::string_view lua = R"(
+for _, e in ipairs(...) do
+  vim.api.nvim_buf_set_text(0, e[1], e[2], e[3], e[4], vim.split(e[5], "\n", { plain = true }))
+end)";
+        files->vim->client().notify("nvim_exec_lua",
+                                    {JsonValue(lua), JsonValue(JsonValue::Array{JsonValue(std::move(list))})});
+    } else if (edits.size() == 1) {
+        const sq::gui::TextPosition at = text->replace_range(edits[0].from, edits[0].to, edits[0].text);
+        view_->set_caret(at);
+    } else {
+        // The whole text made again and put in at once: one undo step. The
+        // edits are last first; the text is made first to last.
+        std::string made;
+        sq::gui::TextPosition done{0, 0};
+        const auto copy_to = [&](sq::gui::TextPosition to) {
+            for (std::size_t line = done.line; line <= to.line; ++line) {
+                const std::string_view from = model->line(line);
+                const std::size_t a = line == done.line ? done.column : 0;
+                const std::size_t b = line == to.line ? to.column : from.size();
+                made.append(from.substr(a, b - a));
+                if (line < to.line) {
+                    made += '\n';
+                }
+            }
+        };
+        for (const PatternEdit& e : std::views::reverse(edits)) {
+            copy_to(e.from);
+            made += e.text;
+            done = e.to;
+        }
+        const std::size_t last = model->line_count() - 1;
+        copy_to({last, model->line(last).size()});
+        const sq::gui::TextPosition caret = view_->caret();
+        static_cast<void>(text->replace_range({0, 0}, {last, model->line(last).size()}, made));
+        view_->set_caret(text->clamp(caret));
+    }
+    if (all) {
+        said.set_text(std::to_string(edits.size()) + " replaced");
+    } else if (!vim) {
+        find_pattern_next(what, false, said);
+    } else {
+        said.set_text({});
+    }
 }
 
 void NativeCode::open_find() {
@@ -2834,6 +3140,12 @@ void NativeCode::open_find() {
     sq::gui::TextField* replace = replace_field.get();
     body->add(std::move(replace_field)).fill_x().grow_x().pad(4.0F);
     body->row();
+    // What to find read as a pattern ({:name: %w+ :} '=' ...), and the
+    // replacement's {1} and {name} filled in: sqedit's, from sq.text.
+    auto pattern_box = std::make_unique<sq::gui::CheckBox>("Pattern", find_pattern_);
+    pattern_box->set_on_change([this](bool on) { find_pattern_ = on; });
+    body->add(std::move(pattern_box)).align(sq::gui::Alignment::start).pad(4.0F);
+    body->row();
     auto said_label = std::make_unique<sq::gui::Label>();
     said_label->set_muted(true);
     sq::gui::Label* said = said_label.get();
@@ -2861,6 +3173,10 @@ void NativeCode::open_find() {
             const std::string what = find->text();
             const std::string with = replace->text();
             if (what.empty()) {
+                return;
+            }
+            if (find_pattern_) {
+                replace_pattern(what, with, false, *said);
                 return;
             }
             if (OpenFiles* files = current(); vim_has(files, *view_)) {
@@ -2903,6 +3219,10 @@ vim.cmd('normal! cgn' .. with)
             const std::string with = replace->text();
             const sq::gui::TextModel* model = view_->model();
             if (what.empty() || model == nullptr) {
+                return;
+            }
+            if (find_pattern_) {
+                replace_pattern(what, with, true, *said);
                 return;
             }
             if (OpenFiles* files = current(); vim_has(files, *view_)) {
