@@ -25,6 +25,12 @@ export namespace sqide {
 struct Command {
     std::string name;
     std::function<void()> run;
+    /// A command that takes arguments (`:SqRefactor module a.b a.c`): what it
+    /// does with them, everything after its name (in place of run, which
+    /// such a command has none of); `first`, what its first argument
+    /// completes from.
+    std::function<void(std::string_view)> with_args{};
+    std::vector<std::string> first{};
 };
 
 /// The pins, Ex lines, in their order.

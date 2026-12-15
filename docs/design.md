@@ -158,6 +158,14 @@ Code → "Vim in the terminal-grid view", off).
   as a button in the drawer (`code.pins`); empty, the sheet lists the pins
   to reorder and unpin. With Vim keys off, the line knows only the `:Sq`
   commands.
+- **Refactors:** `:SqReplace` changes a pattern in every file of the
+  workspace; `:SqRefactor NAME ARGS` runs one of sqedit's recipes, refactors
+  written in Lua (`module`, `file`, `import`, and the workspace's own), its
+  name completing from what `sqedit call recipe.list` gives. Both plan first,
+  on a thread, and show every change before anything is written. A refactor
+  that moves files is made by sqedit (`replace.apply`, every file or none),
+  and the open tabs follow the moves. Without arguments, `:SqRefactor` lists
+  the recipes. It needs sqedit 0.4 or later.
 - **Vim keys** (on by default): nvim edits the text over its RPC channel
   (`NvimMode`). The view shows; nvim owns the buffer, its modes, undo and
   writes, and still listens on `build/.nvim.sock` for Home's problems. Off,

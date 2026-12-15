@@ -37,6 +37,7 @@ import :scroller;
 import :file_tree;
 import :commands;
 import sq.code;
+import sq.data;
 import sq.nvim;
 import sq.text;
 
@@ -150,8 +151,10 @@ private:
     void save_all();
     /// sqIDE's own commands, by their Ex names (`:SqBuild`).
     void make_commands();
-    /// One of sqIDE's own commands run, by its Ex name; false when there is none.
-    bool run_command(std::string_view name);
+    /// One of sqIDE's own commands run, by its Ex name, with what followed
+    /// it (`args`); false when there is none, or it takes no arguments and
+    /// was given some.
+    bool run_command(std::string_view name, std::string_view args = {});
     /// The Commands sheet: a ':' line, its completions (or the pins while
     /// it is empty), Run (Enter), Pin and Close.
     void open_commands();
@@ -186,8 +189,22 @@ private:
     void plan_replace(std::string what, std::string with, bool pattern);
     void follow_replace();
     /// The planned changes made, as a rename's are (an undo step a file),
-    /// when every file is still as it was planned: else none, and said.
+    /// when every file is still as it was planned: else none, and said. A
+    /// refactor that moves files is made by sqedit (replace.apply: every
+    /// file or none, then the moves), its tabs following (follow_refactor).
     void apply_replace();
+    /// :SqRefactor: one of sqedit's recipes (`sqedit recipe`, refactors in
+    /// Lua) run over the workspace, `line` its name and arguments (`module
+    /// app.net app.network`), planned on a thread and shown as :SqReplace's
+    /// changes are, made only then. Empty: a sheet lists the recipes.
+    void refactor(std::string_view line);
+    /// The workspace's recipes asked of sqedit (recipe.list, on a thread):
+    /// :SqRefactor's first argument completes from their names.
+    void ask_recipes();
+    void follow_recipes();
+    /// sqedit's replace.apply, done: the moved files' tabs follow, and what
+    /// was made is said.
+    void follow_refactor();
     /// The tabs made again (in act: never from inside one of their own taps).
     void fill_tabs();
     /// Tab `index` held at (`root_x`, `root_y`): what to close, in a context menu there.
@@ -328,6 +345,7 @@ private:
         pin_line_action,
         preview_replace_action,
         apply_replace_action,
+        preview_refactor_action,
     };
     /// A sheet titled `title` (none when empty), its actions told to `sheet_ran`.
     [[nodiscard]] std::unique_ptr<sq::gui::Sheet> new_sheet(std::string_view title);
@@ -441,9 +459,39 @@ private:
         std::size_t looked_at = 0;
         bool cut = false;  ///< more files than are looked through
         std::string failed;
+        /// A refactor's: the files it moves (from, to), and its plan as sqedit
+        /// gave it, sent back to make it; what to say when it changes nothing.
+        std::vector<std::pair<std::string, std::string>> moves;
+        sq::data::JsonValue sqedit_plan{};
+        std::string nothing;
         std::atomic<bool> done = false;
     };
     std::shared_ptr<ReplacePlan> replace_plan_;
+    /// sqedit's recipes, as recipe.list gives them.
+    struct Recipe {
+        std::string name;
+        std::string summary{};
+        std::vector<std::string> args{};
+    };
+    struct RecipeList {
+        std::vector<Recipe> recipes;
+        std::string failed;  ///< why there are none (no sqedit, one too old)
+        std::atomic<bool> done = false;
+    };
+    std::shared_ptr<RecipeList> recipe_list_;  ///< being asked
+    std::vector<Recipe> recipes_;              ///< the last asked
+    std::string recipes_failed_;
+    std::string recipes_root_;  ///< the workspace they were asked for
+    std::jthread recipe_worker_;
+    /// A refactor being made (replace.apply): the moves to follow once done.
+    struct RefactorMade {
+        std::vector<std::pair<std::string, std::string>> moves;
+        std::size_t count = 0;
+        std::string failed;
+        std::atomic<bool> done = false;
+    };
+    std::shared_ptr<RefactorMade> refactor_made_;
+    std::jthread refactor_worker_;
     std::jthread replace_worker_;               ///< planning (joined, stopped, when Code goes)
     sq::gui::ContextMenu* tab_menu_ = nullptr;  ///< a tab's context menu, while open
     std::string tab_held_;                      ///< the file whose tab was held
