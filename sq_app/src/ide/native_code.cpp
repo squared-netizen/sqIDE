@@ -1108,74 +1108,26 @@ void NativeCode::format_file() {
 }
 
 void NativeCode::ask_rename() {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
     const sq::gui::TextModel* model = view_->model();
-    if (popups == nullptr || model == nullptr || !server_ready()) {
+    if (model == nullptr || !server_ready()) {
         return;
     }
+    // The name at the caret, as the field's start.
+    rename_at_ = view_->caret();
+    const std::string_view line = model->line(rename_at_.line);
+    const auto [from, to] = word_at_caret();
     if (sq::gui::Drawer* right = drawers_.right()) {
         right->close();
     }
-    // The name at the caret, as the field's start.
-    const sq::gui::TextPosition at = view_->caret();
-    const std::string_view line = model->line(at.line);
-    const auto [from, to] = word_at_caret();
-    auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>("Rename to"))
-        .fill_x()
-        .grow_x()
-        .align(sq::gui::Alignment::start);
-    body->row();
-    auto field = std::make_unique<sq::gui::TextField>(std::string(line.substr(from, to - from)));
-    sq::gui::TextField* typed = field.get();
-    body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
-    body->row();
-    sq::gui::Widget** sheet = &sheet_;
-    auto buttons = std::make_unique<sq::gui::Table>();
-    buttons
-        ->add(std::make_unique<sq::gui::Button>(
-            "Rename",
-            [this, popups, sheet, typed, at] {
-                // Closing the sheet frees this button and what it holds: kept first.
-                NativeCode* self = this;
-                const std::string name = typed->text();
-                const sq::gui::TextPosition place = at;
-                if (*sheet != nullptr) {
-                    popups->close(**sheet);
-                }
-                OpenFiles* files = current();
-                const OpenFile* shown = shown_file();
-                if (name.empty() || files == nullptr || files->lsp == nullptr || shown == nullptr ||
-                    !served(*shown)) {
-                    return;
-                }
-                self->asked_text_ = shown->text.get();
-                self->asked_version_ = shown->text->version();
-                self->rename_asked_ = files->lsp->rename(shown->path, place, name);
-            }))
+    auto sheet = new_sheet("Rename to");
+    sheet->body()
+        .add(std::make_unique<sq::gui::TextField>(std::string(line.substr(from, to - from))))
         .fill_x()
         .grow_x()
         .pad(4.0F);
-    buttons
-        ->add(std::make_unique<sq::gui::Button>("Cancel",
-                                                [popups, sheet] {
-                                                    if (*sheet != nullptr) {
-                                                        popups->close(**sheet);
-                                                    }
-                                                }))
-        .fill_x()
-        .grow_x()
-        .pad(4.0F);
-    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
-    }
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
-    static_cast<void>(stage_.focus(*typed));
+    sheet->add_action(rename_action, "Rename");
+    sheet->add_close("Cancel");
+    show_sheet(std::move(sheet));
 }
 
 void NativeCode::show_hover() {
@@ -1221,66 +1173,24 @@ std::pair<std::size_t, std::size_t> NativeCode::word_at_caret() const {
 }
 
 void NativeCode::ask_symbol() {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
     const sq::gui::TextModel* model = view_->model();
-    if (popups == nullptr || model == nullptr || !server_ready()) {
+    if (model == nullptr || !server_ready()) {
         return;
-    }
-    if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
     }
     const std::string_view line = model->line(view_->caret().line);
     const auto [from, to] = word_at_caret();
-    auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>("Find symbol"))
-        .fill_x()
-        .grow_x()
-        .align(sq::gui::Alignment::start);
-    body->row();
-    auto field = std::make_unique<sq::gui::TextField>(std::string(line.substr(from, to - from)));
-    sq::gui::TextField* typed = field.get();
-    body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
-    body->row();
-    sq::gui::Widget** sheet = &sheet_;
-    auto buttons = std::make_unique<sq::gui::Table>();
-    buttons
-        ->add(std::make_unique<sq::gui::Button>(
-            "Find",
-            [this, popups, sheet, typed] {
-                // Closing the sheet frees this button and what it holds: kept first.
-                NativeCode* self = this;
-                const std::string query = typed->text();
-                if (*sheet != nullptr) {
-                    popups->close(**sheet);
-                }
-                OpenFiles* files = current();
-                if (query.empty() || files == nullptr || files->lsp == nullptr) {
-                    return;
-                }
-                self->symbols_asked_ = files->lsp->find_symbols(query);
-            }))
-        .fill_x()
-        .grow_x()
-        .pad(4.0F);
-    buttons
-        ->add(std::make_unique<sq::gui::Button>("Cancel",
-                                                [popups, sheet] {
-                                                    if (*sheet != nullptr) {
-                                                        popups->close(**sheet);
-                                                    }
-                                                }))
-        .fill_x()
-        .grow_x()
-        .pad(4.0F);
-    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->close();
     }
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
+    auto sheet = new_sheet("Find symbol");
+    sheet->body()
+        .add(std::make_unique<sq::gui::TextField>(std::string(line.substr(from, to - from))))
+        .fill_x()
+        .grow_x()
+        .pad(4.0F);
+    sheet->add_action(symbol_action, "Find");
+    sheet->add_close("Cancel");
+    show_sheet(std::move(sheet));
 }
 
 void NativeCode::apply_edits(std::vector<sq::code::LspEdit> edits) {
@@ -1393,38 +1303,11 @@ void NativeCode::apply_pending() {
 }
 
 void NativeCode::show_note(const std::string& title, const std::string& text) {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    if (popups == nullptr) {
-        return;
-    }
-    auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>(title))
-        .fill_x()
-        .grow_x()
-        .align(sq::gui::Alignment::start);
-    body->row();
+    auto sheet = new_sheet(title);
     auto label = std::make_unique<sq::gui::Label>(text);
     label->set_overflow(sq::gui::TextOverflow::wrap);
-    body->add(std::move(label)).fill_x().grow_x().pad(4.0F);
-    body->row();
-    sq::gui::Widget** sheet = &sheet_;
-    body->add(std::make_unique<sq::gui::Button>("Close",
-                                                [popups, sheet] {
-                                                    if (*sheet != nullptr) {
-                                                        popups->close(**sheet);
-                                                    }
-                                                }))
-        .fill_x()
-        .grow_x()
-        .pad(sq::gui::Insets{.top = sheet_margin});
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
-    }
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
+    sheet->body().add(std::move(label)).fill_x().grow_x().pad(4.0F);
+    show_closable(std::move(sheet));
 }
 
 std::string NativeCode::workspace_name(const std::string& path) const {
@@ -1434,29 +1317,15 @@ std::string NativeCode::workspace_name(const std::string& path) const {
 
 void NativeCode::show_places(const std::string& title, const std::vector<Place>& places,
                              std::size_t total) {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    if (popups == nullptr) {
-        return;
-    }
-    auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>(title))
-        .fill_x()
-        .grow_x()
-        .align(sq::gui::Alignment::start);
-    body->row();
-    sq::gui::Widget** sheet = &sheet_;
+    auto sheet = new_sheet(title);
     auto rows = std::make_unique<sq::gui::Table>();
     for (const Place& place : places) {
         auto button = std::make_unique<sq::gui::Button>(
-            place.label, [this, popups, sheet, path = place.path, line = place.line] {
-                // Closing the sheet frees this button and what it holds: kept first.
-                NativeCode* self = this;
-                const std::string file = path;
-                const auto go = static_cast<std::int64_t>(line) + 1;
-                if (*sheet != nullptr) {
-                    popups->close(**sheet);
-                }
-                static_cast<void>(open_native_file(self->stage_, shown_workspace, file, go));
+            place.label, [this, path = place.path, line = place.line] {
+                // The sheet goes once this tap is done: what it holds is read until then.
+                close_sheet();
+                static_cast<void>(open_native_file(stage_, shown_workspace, path,
+                                                   static_cast<std::int64_t>(line) + 1));
             });
         rows->add(std::move(button)).fill_x().grow_x().pad(2.0F);
         rows->row();
@@ -1472,25 +1341,8 @@ void NativeCode::show_places(const std::string& title, const std::vector<Place>&
     // A long list scrolls inside the sheet (at most most of the screen).
     auto scroll = std::make_unique<sq::gui::ScrollPane>();
     static_cast<void>(scroll->set_content(std::move(rows)));
-    body->add(std::move(scroll)).fill().grow();
-    body->row();
-    body->add(std::make_unique<sq::gui::Button>("Close",
-                                                [popups, sheet] {
-                                                    if (*sheet != nullptr) {
-                                                        popups->close(**sheet);
-                                                    }
-                                                }))
-        .fill_x()
-        .grow_x()
-        .pad(sq::gui::Insets{.top = sheet_margin});
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
-    }
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
+    sheet->body().add(std::move(scroll)).fill().grow();
+    show_closable(std::move(sheet));
 }
 
 void NativeCode::show_references() {
@@ -1609,8 +1461,7 @@ namespace {
 }  // namespace
 
 void NativeCode::show_all_problems() {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    if (popups == nullptr || shown_workspace.empty()) {
+    if (shown_workspace.empty()) {
         return;
     }
     // clangd's in the same shape as the build's: one list, no surprises.
@@ -1640,8 +1491,8 @@ void NativeCode::show_all_problems() {
     // A sheet shows a few of each: the rest counted.
     constexpr std::size_t most = 20;
     constexpr std::size_t longest = 90;  // characters of a message on its button
-    auto body = std::make_unique<sq::gui::Table>();
-    sq::gui::Widget** sheet = &sheet_;
+    auto sheet = new_sheet({});
+    sq::gui::Table* body = &sheet->body();
     const std::string inside = shown_workspace + "/";
     const auto list = [&](const std::vector<sq::code::BuildProblem>& problems,
                           std::string_view from) {
@@ -1674,16 +1525,10 @@ void NativeCode::show_all_problems() {
             }
             body->add(std::make_unique<sq::gui::Button>(
                           std::move(text),
-                          [this, popups, sheet, path = p.path, line = p.line] {
-                              // Closing the sheet frees this button and what it holds: kept first.
-                              NativeCode* self = this;
-                              const std::string file = path;
-                              const auto go = static_cast<std::int64_t>(line);
-                              if (*sheet != nullptr) {
-                                  popups->close(**sheet);
-                              }
-                              static_cast<void>(
-                                  open_native_file(self->stage_, shown_workspace, file, go));
+                          [this, path = p.path, line = p.line] {
+                              close_sheet();  // gone once this tap is done
+                              static_cast<void>(open_native_file(stage_, shown_workspace, path,
+                                                                 static_cast<std::int64_t>(line)));
                           }))
                 .fill_x()
                 .grow_x()
@@ -1701,54 +1546,136 @@ void NativeCode::show_all_problems() {
     };
     list(built, "Last build");
     list(served, "clangd");
-    body->add(std::make_unique<sq::gui::Button>("Close",
-                                                [popups, sheet] {
-                                                    if (*sheet != nullptr) {
-                                                        popups->close(**sheet);
-                                                    }
-                                                }))
-        .fill_x()
-        .grow_x()
-        .pad(sq::gui::Insets{.top = sheet_margin});
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
-    }
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
+    show_closable(std::move(sheet));
 }
 
-void NativeCode::open_sheet(std::unique_ptr<sq::gui::Table> body) {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    if (popups == nullptr) {
-        return;
-    }
-    sq::gui::Widget** sheet = &sheet_;
-    body->add(std::make_unique<sq::gui::Button>("Close",
-                                                [popups, sheet] {
-                                                    if (*sheet != nullptr) {
-                                                        popups->close(**sheet);
-                                                    }
-                                                }))
-        .fill_x()
-        .grow_x()
-        .pad(sq::gui::Insets{.top = sheet_margin});
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
-    }
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
+std::unique_ptr<sq::gui::Sheet> NativeCode::new_sheet(std::string_view title) {
+    auto sheet = std::make_unique<sq::gui::Sheet>();
+    sheet->set_title(title);
+    sheet->set_on_run(&NativeCode::sheet_ran, this);
+    return sheet;
+}
+
+void NativeCode::show_sheet(std::unique_ptr<sq::gui::Sheet> sheet) {
+    close_sheet();
+    find_said_ = nullptr;
+    sheet_ = sq::gui::Sheet::open(
+        std::move(sheet), *this,
+        [](void* context) noexcept {
+            // The one asked to close in a tap goes after the tap, when the
+            // next may be open already: forgotten only when it is this one.
+            auto* self = static_cast<NativeCode*>(context);
+            sq::gui::Popups* popups = sq::gui::popups_of(*self);
+            if (self->sheet_ != nullptr && (popups == nullptr || !popups->is_open(*self->sheet_))) {
+                self->sheet_ = nullptr;
+                self->find_said_ = nullptr;
+            }
+        },
+        this);
+}
+
+void NativeCode::show_closable(std::unique_ptr<sq::gui::Sheet> sheet) {
+    sheet->add_close();
+    show_sheet(std::move(sheet));
 }
 
 void NativeCode::close_sheet() {
     if (sq::gui::Popups* popups = sq::gui::popups_of(*this);
         popups != nullptr && sheet_ != nullptr) {
         popups->close(*sheet_);
+    }
+}
+
+void NativeCode::sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id) {
+    auto& self = *static_cast<NativeCode*>(context);
+    // The sheet is there until this returns (then gone, unless the action
+    // stays): its field is read here; a sheet opened here stays.
+    sq::gui::TextField* field = sheet.field();
+    const std::string typed = field != nullptr ? field->text() : std::string();
+    switch (static_cast<SheetAction>(id)) {
+        case rename_action: {
+            OpenFiles* files = current();
+            const OpenFile* shown = shown_file();
+            if (typed.empty() || files == nullptr || files->lsp == nullptr || shown == nullptr ||
+                !served(*shown)) {
+                return;
+            }
+            self.asked_text_ = shown->text.get();
+            self.asked_version_ = shown->text->version();
+            self.rename_asked_ = files->lsp->rename(shown->path, self.rename_at_, typed);
+            return;
+        }
+        case symbol_action:
+            if (OpenFiles* files = current();
+                !typed.empty() && files != nullptr && files->lsp != nullptr) {
+                self.symbols_asked_ = files->lsp->find_symbols(typed);
+            }
+            return;
+        case line_action: {
+            const sq::gui::TextModel* model = self.view_->model();
+            if (model == nullptr) {
+                return;
+            }
+            // Digits only (spaces around them let be); past the end is the last line.
+            const std::size_t from = typed.find_first_not_of(' ');
+            const std::size_t to = typed.find_last_not_of(' ');
+            std::size_t line = 0;
+            if (from != std::string::npos) {
+                const char* first = typed.data() + from;
+                const char* end = typed.data() + to + 1;
+                const auto [stop, error] = std::from_chars(first, end, line);
+                if (error != std::errc{} || stop != end) {
+                    line = 0;
+                }
+            }
+            line = std::min(line, model->line_count());
+            if (line != 0 && !self.vim_keys(std::to_string(line) + "G")) {
+                self.view_->set_caret({line - 1, 0});
+            }
+            return;
+        }
+        case commit_action:
+            if (typed.empty()) {
+                self.show_note("Not committed", "A commit needs a message.");
+                return;
+            }
+            self.save_all();  // what is shown is committed
+            self.ask_git("commit", {}, false, typed);
+            return;
+        case commit_all_action:
+            self.ask_commit();
+            return;
+        case history_action:
+            self.ask_git("log");
+            return;
+        case breakpoint_action:
+            self.toggle_breakpoint(self.problems_line_);
+            return;
+        case next_action:
+        case previous_action:
+            if (self.find_said_ != nullptr) {
+                self.find_next(typed, id == previous_action, *self.find_said_);
+            }
+            return;
+        case run_line_action:
+            if (!typed.empty()) {
+                self.line_.run(typed);
+            }
+            return;
+        case pin_line_action: {
+            const std::size_t from = typed.find_first_not_of(' ');
+            if (from == std::string::npos || field == nullptr) {
+                return;
+            }
+            const std::string line = typed.substr(from, typed.find_last_not_of(' ') + 1 - from);
+            std::vector<std::string> pins = pinned_lines();
+            if (std::ranges::find(pins, line) == pins.end()) {
+                pins.push_back(line);
+                pin_lines(pins);
+            }
+            field->set_text("");  // the pins show again, the new one last
+            return;
+        }
     }
 }
 
@@ -1847,18 +1774,14 @@ namespace {
 void NativeCode::show_changes(const sq::code::GitStatus& status) {
     // A sheet shows a few: the rest counted.
     constexpr std::size_t most = 30;
-    auto body = std::make_unique<sq::gui::Table>();
     std::string head =
         status.branch.empty() ? std::string("No branch (detached)") : "On " + status.branch;
     if (status.ahead > 0 || status.behind > 0) {
         head += ", " + std::to_string(status.ahead) + " ahead and " +
                 std::to_string(status.behind) + " behind " + status.upstream;
     }
-    body->add(std::make_unique<sq::gui::Label>(head))
-        .fill_x()
-        .grow_x()
-        .align(sq::gui::Alignment::start);
-    body->row();
+    auto sheet = new_sheet(head);
+    sq::gui::Table* body = &sheet->body();
     if (status.changes.empty()) {
         body->add(std::make_unique<sq::gui::Label>("Nothing to commit."))
             .fill_x()
@@ -1876,12 +1799,8 @@ void NativeCode::show_changes(const sq::code::GitStatus& status) {
             ->add(std::make_unique<sq::gui::Button>(
                 c.path + "  " + change_name(c),
                 [this, path = c.path, untracked = c.kind == sq::code::GitChangeKind::untracked] {
-                    // Closing the sheet frees this button and what it holds: kept first.
-                    NativeCode* self = this;
-                    const std::string file = path;
-                    const bool is_new = untracked;
-                    self->close_sheet();
-                    self->ask_git("diff", file, is_new);
+                    close_sheet();  // gone once this tap is done
+                    ask_git("diff", path, untracked);
                 }))
             .fill_x()
             .grow_x()
@@ -1896,32 +1815,11 @@ void NativeCode::show_changes(const sq::code::GitStatus& status) {
             .align(sq::gui::Alignment::start);
         body->row();
     }
-    auto buttons = std::make_unique<sq::gui::Table>();
     if (!status.changes.empty()) {
-        buttons
-            ->add(std::make_unique<sq::gui::Button>("Commit all",
-                                                    [this] {
-                                                        NativeCode* self = this;
-                                                        self->close_sheet();
-                                                        self->ask_commit();
-                                                    }))
-            .fill_x()
-            .grow_x()
-            .pad(4.0F);
+        sheet->add_action(commit_all_action, "Commit all");
     }
-    buttons
-        ->add(std::make_unique<sq::gui::Button>("History",
-                                                [this] {
-                                                    NativeCode* self = this;
-                                                    self->close_sheet();
-                                                    self->ask_git("log");
-                                                }))
-        .fill_x()
-        .grow_x()
-        .pad(4.0F);
-    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
-    body->row();
-    open_sheet(std::move(body));
+    sheet->add_action(history_action, "History");
+    show_closable(std::move(sheet));
 }
 
 void NativeCode::show_history(const std::vector<sq::code::GitCommit>& commits) {
@@ -1930,13 +1828,9 @@ void NativeCode::show_history(const std::vector<sq::code::GitCommit>& commits) {
         return;
     }
     constexpr std::size_t longest = 72;  // characters of a subject
-    auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>("The last " + std::to_string(commits.size()) +
-                                               (commits.size() == 1 ? " commit" : " commits")))
-        .fill_x()
-        .grow_x()
-        .align(sq::gui::Alignment::start);
-    body->row();
+    auto sheet = new_sheet("The last " + std::to_string(commits.size()) +
+                           (commits.size() == 1 ? " commit" : " commits"));
+    sq::gui::Table* body = &sheet->body();
     for (const sq::code::GitCommit& c : commits) {
         const std::chrono::sys_days day = std::chrono::floor<std::chrono::days>(
             std::chrono::sys_seconds{std::chrono::seconds{c.time}});
@@ -1954,7 +1848,7 @@ void NativeCode::show_history(const std::vector<sq::code::GitCommit>& commits) {
         body->add(std::move(label)).fill_x().grow_x().pad(4.0F);
         body->row();
     }
-    open_sheet(std::move(body));
+    show_closable(std::move(sheet));
 }
 
 void NativeCode::ask_commit() {
@@ -1964,40 +1858,11 @@ void NativeCode::ask_commit() {
     if (sq::gui::Drawer* right = drawers_.right()) {
         right->close();
     }
-    auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>("Commit all changes, with the message"))
-        .fill_x()
-        .grow_x()
-        .align(sq::gui::Alignment::start);
-    body->row();
-    auto field = std::make_unique<sq::gui::TextField>(std::string());
-    sq::gui::TextField* typed = field.get();
-    body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
-    body->row();
-    auto buttons = std::make_unique<sq::gui::Table>();
-    buttons
-        ->add(std::make_unique<sq::gui::Button>(
-            "Commit",
-            [this, typed] {
-                // Closing the sheet frees this button and
-                // the field: the message kept first.
-                NativeCode* self = this;
-                const std::string message = typed->text();
-                self->close_sheet();
-                if (message.empty()) {
-                    self->show_note("Not committed", "A commit needs a message.");
-                    return;
-                }
-                self->save_all();  // what is shown is committed
-                self->ask_git("commit", {}, false, message);
-            }))
-        .fill_x()
-        .grow_x()
-        .pad(4.0F);
-    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
-    body->row();
-    open_sheet(std::move(body));
-    static_cast<void>(stage_.focus(*typed));
+    auto sheet = new_sheet("Commit all changes, with the message");
+    sheet->body().add(std::make_unique<sq::gui::TextField>()).fill_x().grow_x().pad(4.0F);
+    sheet->add_action(commit_action, "Commit");
+    sheet->add_close("Cancel");
+    show_sheet(std::move(sheet));
 }
 
 void NativeCode::follow_vim_edits() {
@@ -2301,18 +2166,12 @@ void NativeCode::go_to_definition() {
 }
 
 void NativeCode::show_problems(std::size_t line) {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
     const OpenFiles* files = current();
     const OpenFile* shown = shown_file();
-    if (popups == nullptr || files == nullptr || files->lsp == nullptr || shown == nullptr) {
+    if (files == nullptr || files->lsp == nullptr || shown == nullptr) {
         return;
     }
-    auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>("Line " + std::to_string(line + 1)))
-        .fill_x()
-        .grow_x()
-        .align(sq::gui::Alignment::start);
-    body->row();
+    auto sheet = new_sheet("Line " + std::to_string(line + 1));
     for (const sq::code::LspDiagnostic& d : files->lsp->diagnostics(shown->path)) {
         if (d.from.line != line) {
             continue;
@@ -2322,42 +2181,15 @@ void NativeCode::show_problems(std::size_t line) {
                                                         : "note";
         auto label = std::make_unique<sq::gui::Label>(std::string(kind) + ": " + d.message);
         label->set_overflow(sq::gui::TextOverflow::wrap);
-        body->add(std::move(label)).fill_x().grow_x().pad(4.0F);
-        body->row();
+        sheet->body().add(std::move(label)).fill_x().grow_x().pad(4.0F);
+        sheet->body().row();
     }
-    sq::gui::Widget** sheet = &sheet_;
     // A tap on this line's number came here, not to a breakpoint: one is offered.
     const std::span<const std::uint32_t> marks = view_->breakpoints();
     const bool marked = std::ranges::binary_search(marks, static_cast<std::uint32_t>(line));
-    body->add(std::make_unique<sq::gui::Button>(marked ? "Remove breakpoint" : "Add breakpoint",
-                                                [this, popups, sheet, line] {
-                                                    NativeCode* self = this;
-                                                    if (*sheet != nullptr) {
-                                                        popups->close(**sheet);
-                                                    }
-                                                    self->toggle_breakpoint(line);
-                                                }))
-        .fill_x()
-        .grow_x()
-        .pad(sq::gui::Insets{.top = sheet_margin});
-    body->row();
-    body->add(std::make_unique<sq::gui::Button>("Close",
-                                                [popups, sheet] {
-                                                    if (*sheet != nullptr) {
-                                                        popups->close(**sheet);
-                                                    }
-                                                }))
-        .fill_x()
-        .grow_x()
-        .pad(sq::gui::Insets{.top = sheet_margin});
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
-    }
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
+    problems_line_ = line;
+    sheet->add_action(breakpoint_action, marked ? "Remove breakpoint" : "Add breakpoint");
+    show_closable(std::move(sheet));
 }
 
 void NativeCode::toggle_breakpoint(std::size_t line) {
@@ -2564,38 +2396,22 @@ void NativeCode::choose_program() {
                   "then Start debugging.");
         return;
     }
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    if (popups == nullptr) {
-        return;
-    }
-    auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>("Debug which program?"))
-        .fill_x()
-        .grow_x()
-        .align(sq::gui::Alignment::start);
-    body->row();
-    sq::gui::Widget** sheet = &sheet_;
+    auto sheet = new_sheet("Debug which program?");
     auto rows = std::make_unique<sq::gui::Table>();
     for (std::size_t i = 0; i < found.size() && i < most_places; ++i) {
         auto button = std::make_unique<sq::gui::Button>(
-            workspace_name(found[i].second), [this, popups, sheet, program = found[i].second] {
-                // Closing the sheet frees this button and what it holds: kept first.
-                NativeCode* self = this;
-                std::string chosen = program;
-                if (*sheet != nullptr) {
-                    popups->close(**sheet);
-                }
-                debugging[shown_workspace].program = std::move(chosen);
-                self->start_debugging();
+            workspace_name(found[i].second), [this, program = found[i].second] {
+                close_sheet();  // gone once this tap is done
+                debugging[shown_workspace].program = program;
+                start_debugging();
             });
         rows->add(std::move(button)).fill_x().grow_x().pad(2.0F);
         rows->row();
     }
     auto scroll = std::make_unique<sq::gui::ScrollPane>();
     static_cast<void>(scroll->set_content(std::move(rows)));
-    body->add(std::move(scroll)).fill().grow();
-    body->row();
-    open_sheet(std::move(body));
+    sheet->body().add(std::move(scroll)).fill().grow();
+    show_closable(std::move(sheet));
 }
 
 void NativeCode::stop_debugging() {
@@ -2618,7 +2434,7 @@ void NativeCode::show_variables() {
                   "number), then Start debugging.");
         return;
     }
-    auto body = std::make_unique<sq::gui::Table>();
+    auto sheet = new_sheet({});
     auto rows = std::make_unique<sq::gui::Table>();
     const auto heading = [&](std::string text) {
         rows->add(std::make_unique<sq::gui::Label>(std::move(text)))
@@ -2684,9 +2500,8 @@ void NativeCode::show_variables() {
     }
     auto scroll = std::make_unique<sq::gui::ScrollPane>();
     static_cast<void>(scroll->set_content(std::move(rows)));
-    body->add(std::move(scroll)).fill().grow();
-    body->row();
-    open_sheet(std::move(body));
+    sheet->body().add(std::move(scroll)).fill().grow();
+    show_closable(std::move(sheet));
     variables_sheet_ = sheet_;
 }
 
@@ -2853,77 +2668,22 @@ bool NativeCode::run_command(std::string_view name) {
 }
 
 void NativeCode::go_to_line() {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
     const sq::gui::TextModel* model = view_->model();
-    if (popups == nullptr || model == nullptr) {
+    if (model == nullptr) {
         return;
     }
     if (sq::gui::Drawer* right = drawers_.right()) {
         right->close();
     }
-    const std::size_t last = model->line_count();
-    auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>("Go to line (1 to " + std::to_string(last) + ")"))
-        .fill_x()
-        .grow_x()
-        .align(sq::gui::Alignment::start);
-    body->row();
-    auto field = std::make_unique<sq::gui::TextField>(std::to_string(view_->caret().line + 1));
-    sq::gui::TextField* typed = field.get();
-    body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
-    body->row();
-    sq::gui::Widget** sheet = &sheet_;
-    auto buttons = std::make_unique<sq::gui::Table>();
-    buttons
-        ->add(std::make_unique<sq::gui::Button>(
-            "Go",
-            [this, popups, sheet, typed, last] {
-                // Digits only (spaces around them let be); past the end is the last line.
-                const std::string text = typed->text();
-                const std::size_t from = text.find_first_not_of(' ');
-                const std::size_t to = text.find_last_not_of(' ');
-                std::size_t line = 0;
-                if (from != std::string::npos) {
-                    const char* first = text.data() + from;
-                    const char* end = text.data() + to + 1;
-                    const auto [stop, error] = std::from_chars(first, end, line);
-                    if (error != std::errc{} || stop != end) {
-                        line = 0;
-                    }
-                }
-                // Closing the sheet frees this button and what it holds: kept first.
-                NativeCode* self = this;
-                line = std::min(line, last);
-                if (*sheet != nullptr) {
-                    popups->close(**sheet);
-                }
-                if (line != 0 && !self->vim_keys(std::to_string(line) + "G")) {
-                    self->view_->set_caret({line - 1, 0});
-                }
-            }))
+    auto sheet = new_sheet("Go to line (1 to " + std::to_string(model->line_count()) + ")");
+    sheet->body()
+        .add(std::make_unique<sq::gui::TextField>(std::to_string(view_->caret().line + 1)))
         .fill_x()
         .grow_x()
         .pad(4.0F);
-    buttons
-        ->add(std::make_unique<sq::gui::Button>("Cancel",
-                                                [popups, sheet] {
-                                                    if (*sheet != nullptr) {
-                                                        popups->close(**sheet);
-                                                    }
-                                                }))
-        .fill_x()
-        .grow_x()
-        .pad(4.0F);
-    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
-    }
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
-    static_cast<void>(stage_.focus(*typed));
+    sheet->add_action(line_action, "Go");
+    sheet->add_close("Cancel");
+    show_sheet(std::move(sheet));
 }
 
 void NativeCode::find_next(std::string_view what, bool back, sq::gui::Label& said) {
@@ -2950,8 +2710,7 @@ void NativeCode::find_next(std::string_view what, bool back, sq::gui::Label& sai
 }
 
 void NativeCode::open_find() {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    if (popups == nullptr || view_->model() == nullptr) {
+    if (view_->model() == nullptr) {
         return;
     }
     if (sq::gui::Drawer* right = drawers_.right()) {
@@ -2962,15 +2721,15 @@ void NativeCode::open_find() {
     if (selected.find('\n') != std::string::npos) {
         selected.clear();
     }
-    auto body = std::make_unique<sq::gui::Table>();
-    const auto heading = [&body](std::string text) {
+    auto sheet = new_sheet("Find");
+    sq::gui::Table* body = &sheet->body();
+    const auto heading = [body](std::string text) {
         body->add(std::make_unique<sq::gui::Label>(std::move(text)))
             .fill_x()
             .grow_x()
             .align(sq::gui::Alignment::start);
         body->row();
     };
-    heading("Find");
     auto find_field = std::make_unique<sq::gui::TextField>(std::move(selected));
     sq::gui::TextField* find = find_field.get();
     body->add(std::move(find_field)).fill_x().grow_x().pad(4.0F);
@@ -2985,8 +2744,10 @@ void NativeCode::open_find() {
     sq::gui::Label* said = said_label.get();
     body->add(std::move(said_label)).fill_x().grow_x().pad(4.0F);
     body->row();
-    const auto buttons = [&body](std::string left, sq::gui::Button::Callback left_tap,
-                                 std::string right, sq::gui::Button::Callback right_tap) {
+    // Replace and Replace all keep the sheet open: a row of their own, over
+    // the actions (Next, the main one, Previous and Close).
+    const auto buttons = [body](std::string left, sq::gui::Button::Callback left_tap,
+                                std::string right, sq::gui::Button::Callback right_tap) {
         auto row = std::make_unique<sq::gui::Table>();
         row->add(std::make_unique<sq::gui::Button>(std::move(left), std::move(left_tap)))
             .fill_x()
@@ -2999,9 +2760,6 @@ void NativeCode::open_find() {
         body->add(std::move(row)).fill_x().grow_x();
         body->row();
     };
-    buttons(
-        "Previous", [this, find, said] { find_next(find->text(), true, *said); }, "Next",
-        [this, find, said] { find_next(find->text(), false, *said); });
     buttons(
         "Replace",
         [this, find, replace, said] {
@@ -3099,25 +2857,11 @@ vim.cmd('normal! cgn' .. with)
             typed_ = 0.0;
             said->set_text(std::to_string(replaced) + " replaced");
         });
-    sq::gui::Widget** sheet = &sheet_;
-    body->add(std::make_unique<sq::gui::Button>("Close",
-                                                [popups, sheet] {
-                                                    if (*sheet != nullptr) {
-                                                        popups->close(**sheet);
-                                                    }
-                                                }))
-        .fill_x()
-        .grow_x()
-        .pad(sq::gui::Insets{.top = sheet_margin});
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
-    }
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
-    static_cast<void>(stage_.focus(*find));
+    sheet->add_action(next_action, "Next", {.stays = true});
+    sheet->add_action(previous_action, "Previous", {.stays = true});
+    sheet->add_close();
+    show_sheet(std::move(sheet));
+    find_said_ = said;
 }
 
 void NativeCode::Line::ask(std::string_view line) {
@@ -3188,36 +2932,20 @@ void NativeCode::Line::run(std::string_view line) {
     }
 }
 
-void NativeCode::line_entered(void* context, sq::gui::TextField& field) noexcept {
-    // Enter runs the line; leaving the field (a match or Pin tapped) does not.
-    if (field.focused()) {
-        static_cast<NativeCode*>(context)->run_soon_ = true;
-    }
-}
-
 void NativeCode::open_commands() {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    if (popups == nullptr) {
-        return;
-    }
     if (sq::gui::Drawer* right = drawers_.right()) {
         right->close();
     }
-    auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>("Commands"))
-        .fill_x()
-        .grow_x()
-        .align(sq::gui::Alignment::start);
-    body->row();
+    auto sheet = new_sheet("Commands");
+    sq::gui::Table& body = sheet->body();
     // The line, after a ':' of its own.
     auto line_row = std::make_unique<sq::gui::Table>();
     line_row->add(std::make_unique<sq::gui::Label>(":")).pad(4.0F);
     auto line = std::make_unique<sq::gui::TextField>();
-    line->set_on_commit(&NativeCode::line_entered, this);
     sq::gui::TextField& field = *line;
     line_row->add(std::move(line)).fill_x().grow_x().pad(4.0F);
-    body->add(std::move(line_row)).fill_x().grow_x();
-    body->row();
+    body.add(std::move(line_row)).fill_x().grow_x();
+    body.row();
     const bool vim = [] {
         const OpenFiles* files = current();
         return files != nullptr && files->vim != nullptr;
@@ -3227,93 +2955,15 @@ void NativeCode::open_commands() {
             : "Vim keys are off: sqIDE's :Sq… commands only. A match fills the line.");
     hint->set_muted(true);
     hint->set_overflow(sq::gui::TextOverflow::wrap);
-    body->add(std::move(hint)).fill_x().grow_x().pad(4.0F);
-    body->row();
-    sq::gui::Widget** sheet = &sheet_;
-    body->add(std::make_unique<CommandList>(line_, field,
-                                            [popups, sheet] {
-                                                if (*sheet != nullptr) {
-                                                    popups->close(**sheet);
-                                                }
-                                            }))
+    body.add(std::move(hint)).fill_x().grow_x().pad(4.0F);
+    body.row();
+    body.add(std::make_unique<CommandList>(line_, field, [this] { close_sheet(); }))
         .fill()
         .grow();  // what the sheet has left, when the keyboard is up
-    body->row();
-    auto buttons = std::make_unique<sq::gui::Table>();
-    const sq::gui::Insets gap{.left = 4.0F, .right = 4.0F};
-    buttons->add(std::make_unique<sq::gui::Button>("Run", [this] { run_soon_ = true; }))
-        .fill_x()
-        .grow_x()
-        .pad(gap);
-    buttons->add(std::make_unique<sq::gui::Button>("Pin", [this] { pin_soon_ = true; }))
-        .fill_x()
-        .grow_x()
-        .pad(gap);
-    buttons
-        ->add(std::make_unique<sq::gui::Button>("Close",
-                                                [popups, sheet] {
-                                                    if (*sheet != nullptr) {
-                                                        popups->close(**sheet);
-                                                    }
-                                                }))
-        .fill_x()
-        .grow_x()
-        .pad(gap);
-    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
-    }
-    run_soon_ = false;
-    pin_soon_ = false;
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
-    commands_sheet_ = sheet_;
-    line_field_ = &field;
-    static_cast<void>(stage_.focus(field));
-}
-
-void NativeCode::follow_commands_sheet() {
-    const bool up = sheet_ != nullptr && sheet_ == commands_sheet_;
-    if (!up) {
-        commands_sheet_ = nullptr;
-        line_field_ = nullptr;
-        run_soon_ = false;
-        pin_soon_ = false;
-        return;
-    }
-    if (pin_soon_) {
-        pin_soon_ = false;
-        std::string line = line_field_->text();
-        while (!line.empty() && line.front() == ' ') {
-            line.erase(0, 1);
-        }
-        while (!line.empty() && line.back() == ' ') {
-            line.pop_back();
-        }
-        if (!line.empty()) {
-            std::vector<std::string> pins = pinned_lines();
-            if (std::ranges::find(pins, line) == pins.end()) {
-                pins.push_back(line);
-                pin_lines(pins);
-            }
-            line_field_->set_text("");  // the pins show again, the new one last
-        }
-    }
-    if (run_soon_) {
-        run_soon_ = false;
-        const std::string line = line_field_->text();
-        if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
-            popups->close(*sheet_);
-        }
-        commands_sheet_ = nullptr;
-        line_field_ = nullptr;
-        if (!line.empty()) {
-            line_.run(line);
-        }
-    }
+    sheet->add_action(run_line_action, "Run");
+    sheet->add_action(pin_line_action, "Pin", {.stays = true});
+    sheet->add_close();
+    show_sheet(std::move(sheet));
 }
 
 namespace {
@@ -3822,7 +3472,6 @@ void NativeCode::act(double delta_seconds) {
         ask_disk_ = false;
         ask_disk();
     }
-    follow_commands_sheet();
     check_disk(delta_seconds);
     follow_font(delta_seconds);
     follow_editing();

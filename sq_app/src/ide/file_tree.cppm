@@ -135,15 +135,17 @@ private:
     /// A name for something new in, or for, `path`: `then` with it.
     void ask_name(std::string title, std::string start,
                   std::function<void(const std::string& name)> then);
-    void show_sheet(std::unique_ptr<sq::gui::Table> body);
-    [[nodiscard]] std::function<void()> closing(std::function<void()> then);
+    /// The name sheet's OK (or Enter): `name_then_` with a name that is one.
+    static void named(void* context, sq::gui::Sheet& sheet, std::uint32_t id);
 
     sq::Stage& stage_;
     std::string root_;
     Open open_;
     Moved moved_;
     Scroller* scroller_ = nullptr;
-    sq::gui::Widget* sheet_ = nullptr;
+    sq::gui::Sheet* sheet_ = nullptr;
+    /// What the name sheet open does with the name.
+    std::function<void(const std::string& name)> name_then_;
     sq::gui::ContextMenu* menu_ = nullptr;  ///< the context menu, while open
     std::string held_path_;                 ///< what the menu is for
     bool held_folder_ = false;
