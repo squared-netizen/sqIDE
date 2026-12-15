@@ -259,19 +259,14 @@ sq::text::PatternResult<std::optional<Found>> pattern_before(const sq::gui::Text
 
 /// Each match of `pattern` in `model`, with what `with` makes of it, the
 /// last first (so the earlier ones' places still hold when made in turn).
-struct PatternEdit {
-    sq::gui::TextPosition from;
-    sq::gui::TextPosition to;
-    std::string text;
-};
-sq::text::PatternResult<std::vector<PatternEdit>> pattern_edits(const sq::gui::TextModel& model,
+sq::text::PatternResult<std::vector<sq::code::TextEdit>> pattern_edits(const sq::gui::TextModel& model,
                                                                const sq::text::Pattern& pattern,
                                                                const sq::text::Replacement& with) {
-    std::vector<PatternEdit> edits;
+    std::vector<sq::code::TextEdit> edits;
     for (std::size_t line = 0; line < model.line_count(); ++line) {
         sq::text::PatternResult<void> failed{};
         auto done = each_match(model, pattern, line, [&](const Found& f) {
-            PatternEdit e{.from = f.at, .to = {f.at.line, f.at.column + f.size}, .text = {}};
+            sq::code::TextEdit e{.from = f.at, .to = {f.at.line, f.at.column + f.size}, .text = {}};
             if (auto made = with.expand(model.line(line), f.match, e.text); !made.has_value()) {
                 failed = std::unexpected(made.error());
                 return false;
@@ -3018,7 +3013,7 @@ void NativeCode::replace_pattern(std::string_view what, std::string_view with, b
     if (!vim && (text == nullptr || !view_->editable())) {
         return;
     }
-    std::vector<PatternEdit> edits;
+    std::vector<sq::code::TextEdit> edits;
     if (all) {
         auto made = pattern_edits(*model, *pattern, *replacement);
         if (!made.has_value()) {
@@ -3039,7 +3034,7 @@ void NativeCode::replace_pattern(std::string_view what, std::string_view with, b
         }
         if (*found) {
             const Found& f = **found;
-            PatternEdit e{.from = f.at, .to = {f.at.line, f.at.column + f.size}, .text = {}};
+            sq::code::TextEdit e{.from = f.at, .to = {f.at.line, f.at.column + f.size}, .text = {}};
             if (auto made = replacement->expand(model->line(f.at.line), f.match, e.text);
                 !made.has_value()) {
                 said.set_text(pattern_said(made.error(), with, "Replacement"));
@@ -3055,10 +3050,11 @@ void NativeCode::replace_pattern(std::string_view what, std::string_view with, b
     idle_ = 0.0;  // Autosave's pause, as after typing
     typed_ = 0.0;
     if (vim) {
-        // nvim's buffer is the text: every edit in one Lua call, one undo step.
+        // nvim's buffer is the text: every edit in one Lua call, one undo
+        // step, the last first so the earlier ones' places still hold.
         using sq::data::JsonValue;
         JsonValue::Array list;
-        for (const PatternEdit& e : edits) {
+        for (const sq::code::TextEdit& e : edits) {
             list.emplace_back(JsonValue::Array{JsonValue(static_cast<std::int64_t>(e.from.line)),
                                                JsonValue(static_cast<std::int64_t>(e.from.column)),
                                                JsonValue(static_cast<std::int64_t>(e.to.line)),
@@ -3071,35 +3067,14 @@ for _, e in ipairs(...) do
 end)";
         files->vim->client().notify("nvim_exec_lua",
                                     {JsonValue(lua), JsonValue(JsonValue::Array{JsonValue(std::move(list))})});
-    } else if (edits.size() == 1) {
-        const sq::gui::TextPosition at = text->replace_range(edits[0].from, edits[0].to, edits[0].text);
-        view_->set_caret(at);
     } else {
-        // The whole text made again and put in at once: one undo step. The
-        // edits are last first; the text is made first to last.
-        std::string made;
-        sq::gui::TextPosition done{0, 0};
-        const auto copy_to = [&](sq::gui::TextPosition to) {
-            for (std::size_t line = done.line; line <= to.line; ++line) {
-                const std::string_view from = model->line(line);
-                const std::size_t a = line == done.line ? done.column : 0;
-                const std::size_t b = line == to.line ? to.column : from.size();
-                made.append(from.substr(a, b - a));
-                if (line < to.line) {
-                    made += '\n';
-                }
-            }
-        };
-        for (const PatternEdit& e : std::views::reverse(edits)) {
-            copy_to(e.from);
-            made += e.text;
-            done = e.to;
+        // Every edit at once, as a rename's are: one undo step, and only the
+        // lines they touch made again.
+        if (const auto at = text->replace_all(edits); at && !all) {
+            view_->set_caret(*at);
+        } else {
+            view_->set_caret(text->clamp(view_->caret()));
         }
-        const std::size_t last = model->line_count() - 1;
-        copy_to({last, model->line(last).size()});
-        const sq::gui::TextPosition caret = view_->caret();
-        static_cast<void>(text->replace_range({0, 0}, {last, model->line(last).size()}, made));
-        view_->set_caret(text->clamp(caret));
     }
     if (all) {
         said.set_text(std::to_string(edits.size()) + " replaced");
