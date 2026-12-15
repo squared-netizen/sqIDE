@@ -78,7 +78,10 @@ CommandList::CommandList(const std::vector<Command>& commands, std::string fallb
 
 sq::gui::Size CommandList::preferred_size(sq::gui::Painter& painter,
                                           const sq::gui::Skin& skin) const {
-    const sq::gui::Size rows = scroller_->preferred_size(painter, skin);
+    // The rows' own height, not the scroller's: a scroller asks for none
+    // along its axis, and a sheet then gave the list none at all.
+    const sq::gui::Size rows =
+        rows_ != nullptr ? rows_->preferred_size(painter, skin) : sq::gui::Size{};
     return {rows.width, std::min(rows.height, most_height)};
 }
 
@@ -222,6 +225,7 @@ void CommandList::fill() {
             rows->row();
         }
     }
+    rows_ = rows.get();
     static_cast<void>(scroller_->set_content(std::move(rows)));
     invalidate_layout();
 }
@@ -232,6 +236,7 @@ PinnedPanel::PinnedPanel(const std::vector<Command>& commands, std::string fallb
       fallback_(std::move(fallback)),
       before_(std::move(before)),
       sheet_(std::move(sheet)) {
+    scroller_ = &static_cast<Scroller&>(add_actor(std::make_unique<Scroller>(Scroller::Axis::y)));
     fill();
 }
 
@@ -241,16 +246,14 @@ sq::gui::Size PinnedPanel::preferred_size(sq::gui::Painter& painter,
 }
 
 void PinnedPanel::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
-    if (rows_ != nullptr) {
-        rows_->set_bounds(0.0F, 0.0F, width(), height());
-        rows_->invalidate_layout();
-        rows_->validate_layout(painter, skin);
-    }
+    scroller_->set_bounds(0.0F, 0.0F, width(), height());
+    scroller_->invalidate_layout();
+    scroller_->validate_layout(painter, skin);
 }
 
 void PinnedPanel::act(double delta_seconds) {
     const sq::preferences::Preferences* kept = sqterm::preferences();
-    if (kept != nullptr && kept->generation() != generation_) {
+    if ((kept != nullptr && kept->generation() != generation_) || commands_.size() != made_of_) {
         fill();
     }
     sq::gui::Widget::act(delta_seconds);
@@ -259,19 +262,30 @@ void PinnedPanel::act(double delta_seconds) {
 void PinnedPanel::fill() {
     const sq::preferences::Preferences* kept = sqterm::preferences();
     generation_ = kept != nullptr ? kept->generation() : 0;
+    made_of_ = commands_.size();
     std::string now;
     for (const std::string& id : pinned_commands(fallback_)) {
         now += id + ",";
+    }
+    now += ";";
+    for (const Command& c : commands_) {
+        now += c.id + ",";
     }
     if (rows_ != nullptr && now == shown_) {
         return;
     }
     shown_ = std::move(now);
-    clear();
     auto rows = std::make_unique<sq::gui::Table>();
-    auto title = std::make_unique<sq::gui::Label>("Here");
-    rows->add(std::move(title)).align(sq::gui::Alignment::start).pad(16.0F);
-    rows->row();
+    const sq::gui::Insets side{.left = 16.0F, .top = 4.0F, .right = 16.0F, .bottom = 4.0F};
+    const auto heading = [&](std::string text, bool quiet) {
+        auto label = std::make_unique<sq::gui::Label>(std::move(text));
+        label->set_muted(quiet);
+        rows->add(std::move(label))
+            .align(sq::gui::Alignment::start)
+            .pad(sq::gui::Insets{
+                .left = 16.0F, .top = quiet ? 12.0F : 16.0F, .right = 16.0F, .bottom = 4.0F});
+        rows->row();
+    };
     const auto button = [&](std::string label, std::function<void()> then) {
         rows->add(std::make_unique<sq::gui::Button>(
                       std::move(label),
@@ -286,14 +300,36 @@ void PinnedPanel::fill() {
                       }))
             .fill_x()
             .grow_x()
-            .pad(sq::gui::Insets{.left = 16.0F, .top = 4.0F, .right = 16.0F, .bottom = 4.0F});
+            .pad(side);
         rows->row();
     };
-    for (const Command* c : pinned_of(commands_, fallback_)) {
-        button(c->name, c->run);
+    heading("Here", false);
+    button("Commands…", sheet_);  // search, and choose the pins
+    if (const std::vector<const Command*> pinned = pinned_of(commands_, fallback_);
+        !pinned.empty()) {
+        heading("Pinned", true);
+        for (const Command* c : pinned) {
+            button(c->name, c->run);
+        }
     }
-    button("Commands…", sheet_);
-    rows_ = &static_cast<sq::gui::Table&>(add_actor(std::move(rows)));
+    // Every command, under its section, in the order the commands name them:
+    // what Code can do is in sight, not only behind a search.
+    std::vector<std::string_view> sections;
+    for (const Command& c : commands_) {
+        if (std::ranges::find(sections, c.section) == sections.end()) {
+            sections.push_back(c.section);
+        }
+    }
+    for (const std::string_view section : sections) {
+        heading(std::string(section), true);
+        for (const Command& c : commands_) {
+            if (c.section == section) {
+                button(c.name, c.run);
+            }
+        }
+    }
+    rows_ = rows.get();
+    static_cast<void>(scroller_->set_content(std::move(rows)));
     invalidate_layout();
 }
 
