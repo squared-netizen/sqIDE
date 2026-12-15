@@ -205,8 +205,6 @@ struct OpenFile {
     /// Its text found cut short on the disk (a read met the missing pages):
     /// looked at once, at the next frame, not each frame after.
     bool cut_noticed = false;
-    /// Vim keys: it had edits before nvim's news was read this frame.
-    bool had_edits = false;
     sq::gui::TextPosition caret{};
     float scroll_x = 0.0F;
     float scroll_y = 0.0F;
@@ -281,6 +279,10 @@ struct OpenFiles {
     bool vim_quit_asked = false;
     /// sqIDE's own commands given to this nvim as Ex commands.
     bool commands_given = false;
+    /// Save and close with Vim keys: nvim's answer awaited (its id; 0:
+    /// none), which of `vim_closing` it could not write. The rest close then.
+    std::uint32_t vim_closing_id = 0;
+    std::vector<std::string> vim_closing;
     bool lsp_tried = false;
     /// Started again after it stopped by itself, since the last by hand.
     int lsp_restarts = 0;
@@ -478,6 +480,8 @@ void unsync_file(OpenFile& file) {
     open.vim_path = file.path;
     open.vim_quit_asked = false;
     open.commands_given = false;  // a new nvim: given them again
+    open.vim_closing_id = 0;      // the old one's answer will not come
+    open.vim_closing.clear();
     return open.vim.get();
 }
 
@@ -487,43 +491,8 @@ void unsync_file(OpenFile& file) {
            view.key_sink() == files->vim_sink.get();
 }
 
-/// Vim keys: the buffers of `paths` written (`save`) or their changes
-/// dropped, then wiped from nvim, so a file opened again is the file on the
-/// disk. A buffer that cannot be written stays, with nvim's error in the
-/// status line. The one shown gives way to an empty buffer first, so nvim
-/// never shows another of the files and opens its tab again.
-void vim_close(sq::code::NvimMode& vim, const std::vector<std::string>& paths, bool save) {
-    static constexpr std::string_view lua = R"lua(
-local paths, save = ...
-local wanted = {}
-for _, path in ipairs(paths) do wanted[path] = true end
-for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-  local name = vim.api.nvim_buf_get_name(buf)
-  if wanted[name] and vim.api.nvim_buf_is_loaded(buf) then
-    local ok, err = true, nil
-    if save and vim.bo[buf].modified then
-      ok, err = pcall(vim.api.nvim_buf_call, buf, function() vim.cmd('update') end)
-    end
-    if ok then
-      if buf == vim.api.nvim_get_current_buf() then vim.cmd('enew!') end
-      pcall(vim.api.nvim_buf_delete, buf, { force = true })
-    else
-      local why = tostring(err)
-      why = why:match('E%d+: [^\n]*') or why:match('[^\n]*')
-      vim.api.nvim_err_writeln('Not saved: ' .. vim.fn.fnamemodify(name, ':t') .. ': ' .. why)
-    end
-  end
-end
-)lua";
-    sq::data::JsonValue::Array names;
-    names.reserve(paths.size());
-    for (const std::string& path : paths) {
-        names.emplace_back(path);
-    }
-    vim.client().notify("nvim_exec_lua",
-                        {sq::data::JsonValue(lua),
-                         sq::data::JsonValue(sq::data::JsonValue::Array{
-                             sq::data::JsonValue(std::move(names)), sq::data::JsonValue(save)})});
+[[nodiscard]] bool listed(const std::vector<std::string>& paths, const std::string& path) {
+    return std::ranges::find(paths, path) != paths.end();
 }
 
 [[nodiscard]] bool setting(std::string_view key, bool fallback) {
@@ -531,13 +500,15 @@ end
     return kept != nullptr ? kept->get_bool(key, fallback) : fallback;
 }
 
-/// The open files `keep` says no to, closed (their edits with them).
+/// The open files `keep` says no to, closed (their edits with them). With
+/// Vim keys their buffers are wiped too, so a file opened again is the disk's.
 void close_where(const std::function<bool(std::size_t)>& keep) {
     OpenFiles* open = current();
     if (open == nullptr) {
         return;
     }
     std::vector<OpenFile> kept;
+    std::vector<std::string> closed;
     std::size_t shown = 0;
     for (std::size_t i = 0; i < open->files.size(); ++i) {
         if (keep(i)) {
@@ -547,6 +518,13 @@ void close_where(const std::function<bool(std::size_t)>& keep) {
             kept.push_back(std::move(open->files[i]));
         } else {
             unsync_file(open->files[i]);
+            closed.push_back(std::move(open->files[i].path));
+        }
+    }
+    if (open->vim != nullptr && !closed.empty()) {
+        static_cast<void>(open->vim->close_buffers(closed, false));
+        if (listed(closed, open->vim_path)) {
+            open->vim_path.clear();  // nvim shows an empty buffer now
         }
     }
     open->files = std::move(kept);
@@ -790,21 +768,45 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
             },
             [](const std::string& from, const std::string& to) {
                 // A file renamed or deleted (or a folder it was in): its
-                // tab follows, or goes when it is gone.
+                // tab follows, or goes when it is gone, the tab shown kept
+                // (close_where). nvim's buffers follow as well.
                 OpenFiles* open = current();
                 if (open == nullptr) {
                     return;
                 }
+                const auto under = [&from](const std::string& path) {
+                    return path == from || path.starts_with(from + "/");
+                };
+                if (to.empty()) {
+                    std::vector<std::string> gone;
+                    for (const OpenFile& file : open->files) {
+                        if (under(file.path)) {
+                            gone.push_back(file.path);
+                        }
+                    }
+                    close_where([open, &gone](std::size_t i) {
+                        return !listed(gone, open->files[i].path);
+                    });
+                    return;
+                }
                 for (OpenFile& file : open->files) {
-                    if (file.path == from || file.path.starts_with(from + "/")) {
+                    if (under(file.path)) {
                         unsync_file(file);  // opened again under its new name, in act
-                        file.path = to.empty() ? std::string() : to + file.path.substr(from.size());
+                        file.path = to + file.path.substr(from.size());
                         file.disk = stamp_of(file.path);  // moved, not changed
                     }
                 }
-                std::erase_if(open->files, [](const OpenFile& f) { return f.path.empty(); });
-                open->shown =
-                    std::min(open->shown, open->files.empty() ? 0 : open->files.size() - 1);
+                if (open->vim != nullptr) {
+                    open->vim->rename_buffers(from, to);
+                    if (under(open->vim_path)) {
+                        open->vim_path = to + open->vim_path.substr(from.size());
+                        for (OpenFile& file : open->files) {
+                            if (file.path == open->vim_path) {
+                                open->vim->follow(file.path, *file.text);
+                            }
+                        }
+                    }
+                }
                 ++generation;
             });
     });
@@ -1938,19 +1940,37 @@ void NativeCode::follow_vim() {
         vim->define_commands(std::move(names));
         files->commands_given = true;
     }
-    // Which files had edits: one nvim wrote (:w, :wall) is as its file on
-    // the disk, not changed outside.
-    for (OpenFile& each : files->files) {
-        each.had_edits = each.text->modified();
-    }
     vim->poll(*view_);
     for (const std::string& name : vim->take_commands()) {
         static_cast<void>(run_command(name));
     }
-    for (OpenFile& each : files->files) {
-        if (each.had_edits && !each.text->modified()) {
-            each.disk = stamp_of(each.path);
-            each.disk_changed = false;
+    // A file nvim wrote (:w, :wall, a close that saves) is as the disk has
+    // it, not changed outside.
+    for (const std::string& written : vim->take_written()) {
+        for (OpenFile& each : files->files) {
+            if (each.path == written) {
+                each.disk = stamp_of(each.path);
+                each.disk_changed = false;
+            }
+        }
+    }
+    if (files->vim_closing_id != 0) {
+        if (const std::optional<sq::data::JsonValue> stayed = vim->answer(files->vim_closing_id)) {
+            // Saved and closed: each nvim wrote goes; one it could not stays
+            // open, its edits with it, why in nvim's message.
+            std::vector<std::string> closing = std::exchange(files->vim_closing, {});
+            files->vim_closing_id = 0;
+            if (const sq::data::JsonValue::Array* left = stayed->array_if()) {
+                for (const sq::data::JsonValue& path : *left) {
+                    if (const std::string* name = path.string_if()) {
+                        std::erase(closing, *name);
+                    }
+                }
+            }
+            close_where([files, &closing](std::size_t i) {
+                return !listed(closing, files->files[i].path);
+            });
+            return;  // `file` may be gone: the tabs are shown anew next frame
         }
     }
     if (const std::optional<std::string> other = vim->switched()) {
@@ -2959,10 +2979,6 @@ enum UnsavedChoice : std::uint32_t { save_close, discard, keep_open };
 /// What the question before saving over a change made outside offers.
 enum DiskChoice : std::uint32_t { overwrite, reload, keep_edits };
 
-[[nodiscard]] bool listed(const std::vector<std::string>& paths, const std::string& path) {
-    return std::ranges::find(paths, path) != paths.end();
-}
-
 }  // namespace
 
 void NativeCode::ask_close(std::size_t index, float root_x, float root_y) {
@@ -3141,19 +3157,15 @@ void NativeCode::unsaved_chosen(void* context, std::uint32_t id) {
         return;  // Cancel: every file stays open, its edits with it
     }
     const bool save = id == save_close;
-    if (vim_has(files, *self.view_)) {
-        // nvim's buffers are the text: nvim writes them or drops them.
-        std::vector<std::string> unsaved;
-        for (const OpenFile& file : files->files) {
-            if (listed(closing, file.path) && file.text->modified()) {
-                unsaved.push_back(file.path);
-            }
-        }
-        vim_close(*files->vim, unsaved, save);
-        if (listed(unsaved, files->vim_path)) {
-            files->vim_path.clear();  // nvim shows an empty buffer now
-        }
-    } else if (save) {
+    if (save && vim_has(files, *self.view_)) {
+        // nvim's buffers are the text: nvim writes and closes them, and
+        // which it could not write is known from its answer (follow_vim),
+        // when the rest close. Without saving, close_where wipes them.
+        files->vim_closing_id = files->vim->close_buffers(closing, true);
+        files->vim_closing = std::move(closing);
+        return;
+    }
+    if (save) {
         // A file that cannot be written stays open, why in the status line.
         for (OpenFile& file : files->files) {
             if (listed(closing, file.path) && file.text->modified() &&
