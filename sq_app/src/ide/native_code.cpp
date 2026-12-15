@@ -417,8 +417,6 @@ void unsync_file(OpenFile& file) {
     return path.substr(path.find_last_of('/') + 1);
 }
 
-[[nodiscard]] bool setting(std::string_view key, bool fallback);
-
 /// `path` as an Ex command's argument: spaces and the specials escaped.
 [[nodiscard]] std::string ex_escaped(std::string_view path) {
     std::string out;
@@ -493,11 +491,6 @@ void unsync_file(OpenFile& file) {
 
 [[nodiscard]] bool listed(const std::vector<std::string>& paths, const std::string& path) {
     return std::ranges::find(paths, path) != paths.end();
-}
-
-[[nodiscard]] bool setting(std::string_view key, bool fallback) {
-    const sq::preferences::Preferences* kept = sqterm::preferences();
-    return kept != nullptr ? kept->get_bool(key, fallback) : fallback;
 }
 
 /// The open files `keep` says no to, closed (their edits with them). With
@@ -1901,13 +1894,13 @@ void NativeCode::undo(bool redo) {
 void NativeCode::follow_vim() {
     OpenFiles* files = current();
     OpenFile* file = shown_file();
-    if (files == nullptr || file == nullptr || !setting(code_vim_key, true)) {
+    if (files == nullptr || file == nullptr || !vim_on_) {
         if (view_->key_sink() != nullptr) {
             view_->set_key_sink(nullptr);
             view_->set_caret_shape(sq::code::CaretShape::bar);
         }
-        if (files != nullptr && files->vim != nullptr && !files->vim_quit_asked &&
-            !setting(code_vim_key, true) && files->vim->running()) {
+        if (files != nullptr && files->vim != nullptr && !files->vim_quit_asked && !vim_on_ &&
+            files->vim->running()) {
             // Vim keys off: nvim is not needed (it stays if anything in it is unsaved).
             files->vim_quit_asked = true;
             quit_nvim_if_saved(files->vim->client());
@@ -1978,8 +1971,17 @@ void NativeCode::follow_vim() {
         files->vim_path = *other;
         static_cast<void>(open_native_file(stage_, shown_workspace, *other, 0));
     }
-    // The status line: what is typed after `:`, else the last message, else the mode's.
+    // The status line: what is typed after `:`, else the last message, else
+    // the mode's. Built only when one of them moved (or another line took
+    // its place: show_status forgets it then).
     const sq::nvim::NvimGrid& grid = vim->grid();
+    if (status_vim_ == vim && status_cmdline_ == grid.cmdline_version() &&
+        status_messages_ == grid.messages_version() && status_said_ == said_) {
+        return;
+    }
+    status_cmdline_ = grid.cmdline_version();
+    status_messages_ = grid.messages_version();
+    status_said_ = said_;
     std::string said;
     if (grid.cmdline().shown) {
         said = grid.cmdline().first + grid.cmdline().prompt + grid.cmdline().text;
@@ -1991,9 +1993,11 @@ void NativeCode::follow_vim() {
         said = std::string(grid.showmode());
     }
     show_status(said);
+    status_vim_ = vim;  // after show_status, which forgets it
 }
 
 void NativeCode::show_status(const std::string& said) {
+    status_vim_ = nullptr;  // another line, maybe: nvim's is built again next
     if (said != status_->text() || said.empty() == status_->visible()) {
         status_->set_text(said);
         status_->set_visible(!said.empty());
@@ -2215,7 +2219,8 @@ void NativeCode::follow_debugger() {
     const OpenFile* shown = shown_file();
     const auto found = debugging.find(shown_workspace);
     Debugging* debug = found == debugging.end() ? nullptr : &found->second;
-    const std::string path = shown != nullptr ? shown->path : std::string();
+    const std::string_view path =
+        shown != nullptr ? std::string_view(shown->path) : std::string_view();
     const std::uint64_t generation = debug != nullptr ? debug->generation : 0;
     // The shown file's breakpoints into the view, every file's into the debugger.
     if (generation != breakpoints_shown_ || path != breakpoints_path_) {
@@ -3343,18 +3348,23 @@ void NativeCode::disk_chosen(void* context, std::uint32_t id) {
 
 void NativeCode::fill_tabs() {
     OpenFiles* files = current();
-    std::string shown;
-    if (files != nullptr) {
-        for (std::size_t i = 0; i < files->files.size(); ++i) {
-            shown += files->files[i].path;
-            shown += files->files[i].text->modified() ? '*' : ' ';
-            shown += i == files->shown ? '>' : ' ';
-        }
+    const std::size_t count = files != nullptr ? files->files.size() : 0;
+    bool same = tabs_valid_ && tabs_files_ == files && tabs_generation_ == generation &&
+                tabs_modified_.size() == count && (files == nullptr || tabs_index_ == files->shown);
+    for (std::size_t i = 0; same && i < count; ++i) {
+        same = tabs_modified_[i] == files->files[i].text->modified();
     }
-    if (shown == tabs_shown_) {
-        return;
+    if (same) {
+        return;  // a quiet frame: nothing built
     }
-    tabs_shown_ = std::move(shown);
+    tabs_valid_ = true;
+    tabs_files_ = files;
+    tabs_generation_ = generation;
+    tabs_index_ = files != nullptr ? files->shown : 0;
+    tabs_modified_.resize(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        tabs_modified_[i] = files->files[i].text->modified();
+    }
     const bool any = files != nullptr && !files->files.empty();
     tabs_->set_visible(any);
     invalidate_layout();
@@ -3429,6 +3439,10 @@ void NativeCode::follow_editing() {
     view_->set_indent_tabs(kept->get_bool(code_indent_tabs_key, false));
     view_->set_auto_close(kept->get_bool(code_auto_close_key, true));
     view_->set_wrap(kept->get_bool(code_wrap_key, false));
+    vim_on_ = kept->get_bool(code_vim_key, true);
+    symbols_on_ = kept->get_bool(code_symbols_key, false);
+    key_row_on_ = kept->get_bool(code_key_row_key, false);
+    autosave_on_ = kept->get_bool(code_autosave_key, false);
 }
 
 void NativeCode::act(double delta_seconds) {
@@ -3445,7 +3459,7 @@ void NativeCode::act(double delta_seconds) {
         }
         shown_ = generation;
         show();
-        tabs_shown_.clear();  // checked as the files have it, not as a tap left it
+        tabs_valid_ = false;  // checked as the files have it, not as a tap left it
     }
     fill_tabs();
     if (grid_.running) {
@@ -3483,14 +3497,12 @@ void NativeCode::act(double delta_seconds) {
                              (debug != debugging.end() && debug->second.dap != nullptr);
         pipe_frames_.act(*this, delta_seconds, waiting);
     }
-    const bool symbols = setting(code_symbols_key, false);
-    if (symbols != symbols_->visible()) {
-        symbols_->set_visible(symbols);
+    if (symbols_on_ != symbols_->visible()) {
+        symbols_->set_visible(symbols_on_);
         invalidate_layout();
     }
     // The key row over the soft keyboard, while it is up (Settings has it).
-    if (const bool keys = setting(code_key_row_key, false) && stage_.keyboard_shown();
-        keys != key_row_->visible()) {
+    if (const bool keys = key_row_on_ && stage_.keyboard_shown(); keys != key_row_->visible()) {
         key_row_->set_visible(keys);
         if (!keys) {
             static_cast<void>(take_native_ctrl());  // a Ctrl held goes with the row
@@ -3502,7 +3514,7 @@ void NativeCode::act(double delta_seconds) {
         if (idle_ >= autosave_after) {
             idle_ = -1.0;
             const OpenFile* file = shown_file();
-            if (setting(code_autosave_key, false) && (file == nullptr || !file->disk_changed)) {
+            if (autosave_on_ && (file == nullptr || !file->disk_changed)) {
                 save();  // never over a change made outside: that is asked, by hand
             }
         } else {

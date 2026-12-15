@@ -411,8 +411,14 @@ private:
     std::string disk_path_;                      ///< the file that question is about
     bool ask_disk_ = false;                      ///< that question to open at the next frame
     double disk_check_ = 0.0;                    ///< since the files were last looked at
-    /// What the tabs show: each file's name and whether it is saved, and which is shown.
-    std::string tabs_shown_;
+    /// What the tabs show: the files (their workspace's, at `generation`),
+    /// which is shown and whether each is saved. Compared each frame
+    /// without building anything; the tabs are built again when it differs.
+    const void* tabs_files_ = nullptr;
+    std::uint64_t tabs_generation_ = 0;
+    std::size_t tabs_index_ = 0;
+    std::vector<bool> tabs_modified_;
+    bool tabs_valid_ = false;
     /// The files' generation the view shows (opening, closing move it on).
     std::uint64_t shown_ = 0;
     /// The density the view was given its glyphs at.
@@ -434,8 +440,19 @@ private:
     /// The text nvim edits, and its version when last looked at.
     const sq::code::EditText* vim_text_ = nullptr;
     std::uint64_t vim_version_ = 0;
-    /// The preferences' generation the editing settings were read at.
+    /// The preferences' generation the editing settings were read at, and
+    /// the switches read with them (not looked up each frame).
     std::uint64_t editing_generation_ = ~std::uint64_t{0};
+    bool vim_on_ = true;
+    bool symbols_on_ = false;
+    bool key_row_on_ = false;
+    bool autosave_on_ = false;
+    /// nvim's status line as last built: from which nvim, at which of its
+    /// grid's versions, with which `said_`. Built again only when one moves.
+    const void* status_vim_ = nullptr;
+    std::uint32_t status_cmdline_ = 0;
+    std::uint32_t status_messages_ = 0;
+    std::string status_said_;
     Scroller* completions_ = nullptr;
     /// nvim's command line, its last message, or its mode's: over the tabs.
     sq::gui::Label* status_ = nullptr;
