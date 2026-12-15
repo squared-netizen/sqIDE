@@ -38,6 +38,7 @@ import :file_tree;
 import :commands;
 import sq.code;
 import sq.nvim;
+import sq.text;
 
 export namespace sqide {
 
@@ -174,7 +175,19 @@ private:
     /// Find's Replace (`all`: Replace all) with `what` a pattern and `with`
     /// its replacement ({1}, {name}, {0}): made in the text as one undo step
     /// (with Vim keys, in nvim's buffer).
-    void replace_pattern(std::string_view what, std::string_view with, bool all, sq::gui::Label& said);
+    void replace_pattern(std::string_view what, std::string_view with, bool all,
+                         sq::gui::Label& said);
+    /// :SqReplace: what to find and what to put in its place, in every file
+    /// of the workspace; Preview plans the changes (on a thread of their own)
+    /// and shows each, and only then are they made.
+    void ask_replace();
+    /// The changes planned on a thread (plan_replace), what was typed in
+    /// ask_replace's sheet read; the sheet that shows them once it is done.
+    void plan_replace(std::string what, std::string with, bool pattern);
+    void follow_replace();
+    /// The planned changes made, as a rename's are (an undo step a file),
+    /// when every file is still as it was planned: else none, and said.
+    void apply_replace();
     /// The tabs made again (in act: never from inside one of their own taps).
     void fill_tabs();
     /// Tab `index` held at (`root_x`, `root_y`): what to close, in a context menu there.
@@ -313,6 +326,8 @@ private:
         previous_action,
         run_line_action,
         pin_line_action,
+        preview_replace_action,
+        apply_replace_action,
     };
     /// A sheet titled `title` (none when empty), its actions told to `sheet_ran`.
     [[nodiscard]] std::unique_ptr<sq::gui::Sheet> new_sheet(std::string_view title);
@@ -407,6 +422,29 @@ private:
     sq::gui::Label* find_said_ = nullptr;
     /// Find reads what to find as a pattern: its Pattern box, kept while Code is.
     bool find_pattern_ = false;
+    /// :SqReplace's fields, while its sheet is open.
+    sq::gui::TextField* replace_what_ = nullptr;
+    sq::gui::TextField* replace_with_ = nullptr;
+    /// A file's changes as planned: the file as it was (its stamp), and the
+    /// edits that make them.
+    struct PlannedFile {
+        std::string path;
+        sq::text::TextStamp stamp;
+        std::vector<sq::code::TextEdit> edits;
+    };
+    /// What :SqReplace's Preview found: the files to change, a line for each
+    /// of the first changes (what the sheet shows), or why none.
+    struct ReplacePlan {
+        std::vector<PlannedFile> files;
+        std::vector<std::string> shown;
+        std::size_t count = 0;
+        std::size_t looked_at = 0;
+        bool cut = false;  ///< more files than are looked through
+        std::string failed;
+        std::atomic<bool> done = false;
+    };
+    std::shared_ptr<ReplacePlan> replace_plan_;
+    std::jthread replace_worker_;               ///< planning (joined, stopped, when Code goes)
     sq::gui::ContextMenu* tab_menu_ = nullptr;  ///< a tab's context menu, while open
     std::string tab_held_;                      ///< the file whose tab was held
     float held_x_ = 0.0F;                       ///< where it was held, in this widget
