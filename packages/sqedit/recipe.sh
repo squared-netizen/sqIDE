@@ -1,4 +1,4 @@
-# sqedit 0.2.0: a text tool on parsing expression grammars, MIT. What sed,
+# sqedit 0.4.0: a text tool on parsing expression grammars, MIT. What sed,
 # grep and awk did in squared's and sqterm's builds and scripts: match,
 # pick, lines, sub, wrap and json, each with a count it can be held to.
 # squared's build needs it (build/common.mk), so it is in the APK.
@@ -13,11 +13,11 @@
 # in its repository. GitHub's archive of its tag, checked by its sha256 (an
 # archive, not a clone: a git source takes no `extra`).
 
-version=0.2.0
+version=0.4.0
 license=MIT
 file=sqedit-$version.tar.gz
 url=https://github.com/squared-netizen/sqedit/archive/refs/tags/v$version.tar.gz
-sha256=1c97104a92eca2f15a079748e6c03cd7c458208ddf54f598f94619dd13a1a50a
+sha256=6137e0fac3e2d01a585dc359059fa1a1fe051e7464e6c97881d204a65ca7ef56
 top=sqedit-$version
 # "SUB URL SHA256": sqmake, for the build machine (its tools/bootstrap.sh).
 extra="
