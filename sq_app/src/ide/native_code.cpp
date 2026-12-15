@@ -279,10 +279,8 @@ struct OpenFiles {
     std::string vim_path;
     /// nvim asked to quit (Vim keys turned off): asked once.
     bool vim_quit_asked = false;
-    /// nvim-sqide's action paths, asked of this nvim; none: not asked, or answered.
-    std::optional<std::uint32_t> actions_asked;
-    /// This nvim answered (the drawer has its actions).
-    bool actions_read = false;
+    /// sqIDE's own commands given to this nvim as Ex commands.
+    bool commands_given = false;
     bool lsp_tried = false;
     /// Started again after it stopped by itself, since the last by hand.
     int lsp_restarts = 0;
@@ -479,8 +477,7 @@ void unsync_file(OpenFile& file) {
     open.vim = std::move(vim);
     open.vim_path = file.path;
     open.vim_quit_asked = false;
-    open.actions_asked.reset();
-    open.actions_read = false;  // a new nvim: its actions.lua may have changed
+    open.commands_given = false;  // a new nvim: given them again
     return open.vim.get();
 }
 
@@ -578,9 +575,6 @@ void close_where(const std::function<bool(std::size_t)>& keep) {
     }
     return true;
 }
-
-/// The right drawer's pins until the person chooses their own.
-constexpr std::string_view default_pins = "save,undo,redo,run,terminal";
 
 }  // namespace
 
@@ -773,9 +767,9 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     make_key_row();
     make_debug_row();
     make_commands();
-    // The right drawer: the pinned commands, then Commands….
+    // The right drawer: Commands…, then the pins.
     drawers_.set(screen_items(stage_), std::make_unique<PinnedPanel>(
-                                           commands_, std::string(default_pins),
+                                           line_,
                                            [this] {
                                                if (sq::gui::Drawer* right = drawers_.right()) {
                                                    right->close();
@@ -2087,12 +2081,16 @@ void NativeCode::follow_vim() {
         vim->follow(file->path, *file->text);
         view_->set_key_sink(sink);
     }
-    if (!files->actions_read && !files->actions_asked) {
-        // The drawer's Vim actions as nvim-sqide has them (actions.lua's
-        // too): nil where nvim-sqide is not there, and the list stays.
-        files->actions_asked = vim->evaluate(
-            "local ok, sqide = pcall(require, 'sqide') "
-            "if ok and type(sqide.paths) == 'function' then return sqide.paths() end");
+    if (!files->commands_given) {
+        // sqIDE's own commands as nvim's (`:SqBuild`): after ':' in the
+        // code, in the Commands sheet and in a pin alike.
+        std::vector<std::string> names;
+        names.reserve(commands_.size());
+        for (const Command& c : commands_) {
+            names.push_back(c.name);
+        }
+        vim->define_commands(std::move(names));
+        files->commands_given = true;
     }
     // Which files had edits: one nvim wrote (:w, :wall) is as its file on
     // the disk, not changed outside.
@@ -2100,20 +2098,8 @@ void NativeCode::follow_vim() {
         each.had_edits = each.text->modified();
     }
     vim->poll(*view_);
-    if (files->actions_asked) {
-        if (std::optional<sq::data::JsonValue> got = vim->answer(*files->actions_asked)) {
-            files->actions_asked.reset();
-            files->actions_read = true;
-            std::vector<std::string> paths;
-            if (const sq::data::JsonValue::Array* list = got->array_if()) {
-                for (const sq::data::JsonValue& each : *list) {
-                    if (const std::string* path = each.string_if()) {
-                        paths.push_back(*path);
-                    }
-                }
-            }
-            make_vim_commands(paths);
-        }
+    for (const std::string& name : vim->take_commands()) {
+        static_cast<void>(run_command(name));
     }
     for (OpenFile& each : files->files) {
         if (each.had_edits && !each.text->modified()) {
@@ -2764,6 +2750,8 @@ void NativeCode::save_all() {
 }
 
 void NativeCode::make_commands() {
+    // Each is an Ex command (`:SqBuild`): Sq and what it does, so they
+    // complete together after ":Sq", with Vim keys or without.
     sq::Stage* stage = &stage_;
     const auto build = [this, stage](std::string verb) {
         return [this, stage, verb] {
@@ -2772,9 +2760,9 @@ void NativeCode::make_commands() {
         };
     };
     commands_ = {
-        {"save", "Save", "File", "Ctrl+S", [this] { save(); }},
-        {"save_all", "Save all", "File", "", [this] { save_all(); }},
-        {"close", "Close file", "File", "",
+        {"SqSave", [this] { save(); }},
+        {"SqSaveAll", [this] { save_all(); }},
+        {"SqClose",
          [this] {
              if (OpenFiles* open = current()) {
                  const std::size_t shown = open->shown;
@@ -2782,28 +2770,28 @@ void NativeCode::make_commands() {
                              height() / 2.0F);
              }
          }},
-        {"close_all", "Close all", "File", "",
+        {"SqCloseAll",
          [this] {
              close_files([](std::size_t) { return false; }, width() / 2.0F, height() / 2.0F);
          }},
-        {"undo", "Undo", "Edit", "Ctrl+Z", [this] { undo(false); }},
-        {"redo", "Redo", "Edit", "Ctrl+Y", [this] { undo(true); }},
-        {"select_all", "Select all", "Edit", "Ctrl+A",
+        {"SqUndo", [this] { undo(false); }},
+        {"SqRedo", [this] { undo(true); }},
+        {"SqSelectAll",
          [this] {
              if (!vim_keys("ggVG")) {
                  view_->select_all();
              }
          }},
-        {"cut", "Cut", "Edit", "Ctrl+X", [this] { static_cast<void>(view_->cut()); }},
-        {"copy", "Copy", "Edit", "Ctrl+C", [this] { static_cast<void>(view_->copy()); }},
-        {"paste", "Paste", "Edit", "Ctrl+V", [this] { static_cast<void>(view_->paste()); }},
-        {"top", "Go to the top", "Edit", "",
+        {"SqCut", [this] { static_cast<void>(view_->cut()); }},
+        {"SqCopy", [this] { static_cast<void>(view_->copy()); }},
+        {"SqPaste", [this] { static_cast<void>(view_->paste()); }},
+        {"SqTop",
          [this] {
              if (!vim_keys("gg0")) {
                  view_->set_caret({0, 0});
              }
          }},
-        {"end", "Go to the end", "Edit", "",
+        {"SqEnd",
          [this] {
              if (vim_keys("G$")) {
                  return;
@@ -2813,17 +2801,16 @@ void NativeCode::make_commands() {
                      {model->line_count() - 1, model->line(model->line_count() - 1).size()});
              }
          }},
-        {"keyboard", "Keyboard", "Edit", "", [stage] { stage->toggle_keyboard(); }},
-        {"build", "Build", "Run", "", build("build")},
-        {"run", "Run", "Run", "", build("run")},
-        {"test", "Test", "Run", "", build("test")},
-        {"install", "Install", "Run", "", build("install")},
-        {"problems", "Problems", "Run", "", [this] { show_all_problems(); }},
-        {"debug_start", "Start debugging", "Debug", "", [this] { start_debugging(); }},
-        {"debug_program", "Choose program", "Debug", "", [this] { choose_program(); }},
-        {"debug_breakpoint", "Toggle breakpoint", "Debug", "",
-         [this] { toggle_breakpoint(view_->caret().line); }},
-        {"debug_clear", "Remove all breakpoints", "Debug", "",
+        {"SqKeyboard", [stage] { stage->toggle_keyboard(); }},
+        {"SqBuild", build("build")},
+        {"SqRun", build("run")},
+        {"SqTest", build("test")},
+        {"SqInstall", build("install")},
+        {"SqProblems", [this] { show_all_problems(); }},
+        {"SqDebug", [this] { start_debugging(); }},
+        {"SqDebugProgram", [this] { choose_program(); }},
+        {"SqBreakpoint", [this] { toggle_breakpoint(view_->caret().line); }},
+        {"SqBreakpointsClear",
          [] {
              if (const auto at = debugging.find(shown_workspace); at != debugging.end()) {
                  for (auto& [file, lines] : at->second.breakpoints) {
@@ -2832,45 +2819,37 @@ void NativeCode::make_commands() {
                  ++at->second.generation;
              }
          }},
-        {"debug_variables", "Variables", "Debug", "", [this] { show_variables(); }},
-        {"debug_output", "Debug output", "Debug", "", [this] { show_debug_output(); }},
-        {"debug_stop", "Stop debugging", "Debug", "", [this] { stop_debugging(); }},
-        {"git_changes", "Changes", "Git", "", [this] { ask_git("status"); }},
-        {"git_commit", "Commit all", "Git", "", [this] { ask_commit(); }},
-        {"git_history", "History", "Git", "", [this] { ask_git("log"); }},
-        {"line", "Go to line", "Edit", "", [this] { go_to_line(); }},
-        {"find", "Find and replace", "Edit", "", [this] { open_find(); }},
-        {"definition", "Go to definition", "Navigate", "", [this] { go_to_definition(); }},
-        {"references", "Find references", "Navigate", "", [this] { find_references(); }},
-        {"symbols", "Symbols", "Navigate", "", [this] { find_outline(); }},
-        {"find_symbol", "Find symbol", "Navigate", "", [this] { ask_symbol(); }},
-        {"hover", "Show info", "Navigate", "", [this] { show_hover(); }},
-        {"format", "Format file", "Edit", "", [this] { format_file(); }},
-        {"rename", "Rename", "Edit", "", [this] { ask_rename(); }},
-        {"restart_server", "Restart language server", "Edit", "", [this] { restart_server(); }},
-        {"home", "Home", "Navigate", "", [stage] { go_home(*stage); }},
-        {"terminal", "Terminal", "Navigate", "",
-         [stage] { go_terminal(*stage, InWorkspace::first_time); }},
-        {"workspaces", "Workspaces", "Navigate", "", [stage] { go_workspaces(*stage); }},
-        {"settings", "Settings", "Navigate", "", [stage] { sqterm::show_settings(*stage); }},
+        {"SqVariables", [this] { show_variables(); }},
+        {"SqDebugOutput", [this] { show_debug_output(); }},
+        {"SqDebugStop", [this] { stop_debugging(); }},
+        {"SqGitChanges", [this] { ask_git("status"); }},
+        {"SqGitCommit", [this] { ask_commit(); }},
+        {"SqGitHistory", [this] { ask_git("log"); }},
+        {"SqLine", [this] { go_to_line(); }},
+        {"SqFind", [this] { open_find(); }},
+        {"SqDefinition", [this] { go_to_definition(); }},
+        {"SqReferences", [this] { find_references(); }},
+        {"SqSymbols", [this] { find_outline(); }},
+        {"SqFindSymbol", [this] { ask_symbol(); }},
+        {"SqInfo", [this] { show_hover(); }},
+        {"SqFormat", [this] { format_file(); }},
+        {"SqRename", [this] { ask_rename(); }},
+        {"SqRestartServer", [this] { restart_server(); }},
+        {"SqHome", [stage] { go_home(*stage); }},
+        {"SqTerminal", [stage] { go_terminal(*stage, InWorkspace::first_time); }},
+        {"SqWorkspaces", [stage] { go_workspaces(*stage); }},
+        {"SqSettings", [stage] { sqterm::show_settings(*stage); }},
     };
-    make_vim_commands({});
 }
 
-void NativeCode::make_vim_commands(const std::vector<std::string>& paths) {
-    // nvim-sqide's actions (:SqAction), with Vim keys: what the terminal-grid
-    // Code's right drawer had. The drawers read commands_ when they fill.
-    std::erase_if(commands_, [](const Command& c) { return c.id.starts_with("vim:"); });
-    for (const auto& [label, path] :
-         paths.empty() ? code_action_paths() : code_action_paths(paths)) {
-        commands_.push_back({"vim:" + path, label, "Vim", "", [path] {
-                                 if (OpenFiles* files = current(); files != nullptr && files->vim) {
-                                     files->vim->client().input("<C-\\><C-n>");
-                                     files->vim->command(path.empty() ? std::string("SqActions")
-                                                                      : "SqAction " + path);
-                                 }
-                             }});
+bool NativeCode::run_command(std::string_view name) {
+    const auto at = std::ranges::find(commands_, name, &Command::name);
+    if (at == commands_.end() || !at->run) {
+        return false;
     }
+    const std::function<void()> run = at->run;  // a command may change commands_
+    run();
+    return true;
 }
 
 void NativeCode::go_to_line() {
@@ -3141,6 +3120,81 @@ vim.cmd('normal! cgn' .. with)
     static_cast<void>(stage_.focus(*find));
 }
 
+void NativeCode::Line::ask(std::string_view line) {
+    ready_.reset();
+    asked_of_ = nullptr;
+    if (OpenFiles* files = current(); files != nullptr && files->vim != nullptr) {
+        asked_of_ = files->vim.get();
+        asked_ = files->vim->complete(line);
+        return;
+    }
+    // No nvim (Vim keys off): sqIDE's own commands, by the start of their name.
+    std::vector<std::string> found;
+    const auto lower = [](char c) noexcept {
+        return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    };
+    if (line.find_first_of(" \t") == std::string_view::npos) {
+        for (const Command& c : code_.commands_) {
+            if (c.name.size() >= line.size() &&
+                std::ranges::equal(line, std::string_view(c.name).substr(0, line.size()), {}, lower,
+                                   lower)) {
+                found.push_back(c.name);
+            }
+        }
+    }
+    ready_ = std::move(found);
+}
+
+std::optional<std::vector<std::string>> NativeCode::Line::matches() {
+    if (ready_) {
+        return std::exchange(ready_, std::nullopt);
+    }
+    OpenFiles* files = current();
+    if (asked_of_ == nullptr || files == nullptr || files->vim.get() != asked_of_) {
+        return asked_of_ == nullptr ? std::nullopt : std::optional(std::vector<std::string>{});
+    }
+    std::optional<sq::data::JsonValue> got = files->vim->answer(asked_);
+    if (!got) {
+        return std::nullopt;
+    }
+    asked_of_ = nullptr;
+    std::vector<std::string> out;
+    if (const sq::data::JsonValue::Array* list = got->array_if()) {
+        out.reserve(list->size());
+        for (const sq::data::JsonValue& each : *list) {
+            if (const std::string* match = each.string_if()) {
+                out.push_back(*match);
+            }
+        }
+    }
+    return out;
+}
+
+void NativeCode::Line::run(std::string_view line) {
+    if (OpenFiles* files = current(); files != nullptr && files->vim != nullptr) {
+        files->vim->run(line);  // as typed after ':'; its messages show over the tabs
+        return;
+    }
+    std::string_view name = line;
+    while (!name.empty() && (name.front() == ' ' || name.front() == ':')) {
+        name.remove_prefix(1);
+    }
+    while (!name.empty() && name.back() == ' ') {
+        name.remove_suffix(1);
+    }
+    if (!code_.run_command(name)) {
+        code_.said_ = "With Vim keys off, only sqIDE's :Sq commands run: " + std::string(line);
+        code_.show_status(code_.said_);
+    }
+}
+
+void NativeCode::line_entered(void* context, sq::gui::TextField& field) noexcept {
+    // Enter runs the line; leaving the field (a match or Pin tapped) does not.
+    if (field.focused()) {
+        static_cast<NativeCode*>(context)->run_soon_ = true;
+    }
+}
+
 void NativeCode::open_commands() {
     sq::gui::Popups* popups = sq::gui::popups_of(*this);
     if (popups == nullptr) {
@@ -3155,17 +3209,28 @@ void NativeCode::open_commands() {
         .grow_x()
         .align(sq::gui::Alignment::start);
     body->row();
-    auto search = std::make_unique<sq::gui::TextField>();
-    const sq::gui::TextField& field = *search;
-    body->add(std::move(search)).fill_x().grow_x().pad(4.0F);
+    // The line, after a ':' of its own.
+    auto line_row = std::make_unique<sq::gui::Table>();
+    line_row->add(std::make_unique<sq::gui::Label>(":")).pad(4.0F);
+    auto line = std::make_unique<sq::gui::TextField>();
+    line->set_on_commit(&NativeCode::line_entered, this);
+    sq::gui::TextField& field = *line;
+    line_row->add(std::move(line)).fill_x().grow_x().pad(4.0F);
+    body->add(std::move(line_row)).fill_x().grow_x();
     body->row();
-    auto hint = std::make_unique<sq::gui::Label>("Tap to run; the box pins it to the drawer.");
+    const bool vim = [] {
+        const OpenFiles* files = current();
+        return files != nullptr && files->vim != nullptr;
+    }();
+    auto hint = std::make_unique<sq::gui::Label>(
+        vim ? "Neovim's commands, and sqIDE's as :Sq…. A match fills the line."
+            : "Vim keys are off: sqIDE's :Sq… commands only. A match fills the line.");
     hint->set_muted(true);
     hint->set_overflow(sq::gui::TextOverflow::wrap);
     body->add(std::move(hint)).fill_x().grow_x().pad(4.0F);
     body->row();
     sq::gui::Widget** sheet = &sheet_;
-    body->add(std::make_unique<CommandList>(commands_, std::string(default_pins), field,
+    body->add(std::make_unique<CommandList>(line_, field,
                                             [popups, sheet] {
                                                 if (*sheet != nullptr) {
                                                     popups->close(**sheet);
@@ -3174,7 +3239,18 @@ void NativeCode::open_commands() {
         .fill()
         .grow();  // what the sheet has left, when the keyboard is up
     body->row();
-    body->add(std::make_unique<sq::gui::Button>("Close",
+    auto buttons = std::make_unique<sq::gui::Table>();
+    const sq::gui::Insets gap{.left = 4.0F, .right = 4.0F};
+    buttons->add(std::make_unique<sq::gui::Button>("Run", [this] { run_soon_ = true; }))
+        .fill_x()
+        .grow_x()
+        .pad(gap);
+    buttons->add(std::make_unique<sq::gui::Button>("Pin", [this] { pin_soon_ = true; }))
+        .fill_x()
+        .grow_x()
+        .pad(gap);
+    buttons
+        ->add(std::make_unique<sq::gui::Button>("Close",
                                                 [popups, sheet] {
                                                     if (*sheet != nullptr) {
                                                         popups->close(**sheet);
@@ -3182,15 +3258,62 @@ void NativeCode::open_commands() {
                                                 }))
         .fill_x()
         .grow_x()
-        .pad(sq::gui::Insets{.top = sheet_margin});
+        .pad(gap);
+    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = sheet_margin});
     if (sheet_ != nullptr) {
         popups->close(*sheet_);
     }
+    run_soon_ = false;
+    pin_soon_ = false;
     sheet_ = popups->open(
         *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
         sq::gui::PopupPlace::sheet,
         [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
         &sheet_);
+    commands_sheet_ = sheet_;
+    line_field_ = &field;
+    static_cast<void>(stage_.focus(field));
+}
+
+void NativeCode::follow_commands_sheet() {
+    const bool up = sheet_ != nullptr && sheet_ == commands_sheet_;
+    if (!up) {
+        commands_sheet_ = nullptr;
+        line_field_ = nullptr;
+        run_soon_ = false;
+        pin_soon_ = false;
+        return;
+    }
+    if (pin_soon_) {
+        pin_soon_ = false;
+        std::string line = line_field_->text();
+        while (!line.empty() && line.front() == ' ') {
+            line.erase(0, 1);
+        }
+        while (!line.empty() && line.back() == ' ') {
+            line.pop_back();
+        }
+        if (!line.empty()) {
+            std::vector<std::string> pins = pinned_lines();
+            if (std::ranges::find(pins, line) == pins.end()) {
+                pins.push_back(line);
+                pin_lines(pins);
+            }
+            line_field_->set_text("");  // the pins show again, the new one last
+        }
+    }
+    if (run_soon_) {
+        run_soon_ = false;
+        const std::string line = line_field_->text();
+        if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
+            popups->close(*sheet_);
+        }
+        commands_sheet_ = nullptr;
+        line_field_ = nullptr;
+        if (!line.empty()) {
+            line_.run(line);
+        }
+    }
 }
 
 namespace {
@@ -3699,6 +3822,7 @@ void NativeCode::act(double delta_seconds) {
         ask_disk_ = false;
         ask_disk();
     }
+    follow_commands_sheet();
     check_disk(delta_seconds);
     follow_font(delta_seconds);
     follow_editing();

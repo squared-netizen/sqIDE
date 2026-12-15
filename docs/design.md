@@ -147,9 +147,17 @@ Code → "Vim in the terminal-grid view", off).
   the finger is: New file, New folder, Import…, Copy path, Rename and Delete
   (Delete asks once more, in a second menu). A tap away closes a menu; its
   keys are the menu's own (j, k, Enter, an item's letter, Escape or q).
-- **The right drawer:** the pinned commands, then Commands…, a sheet with a
-  search, the pinned commands (to reorder and unpin), and the sections with
-  their counts (File, Edit, Run, Navigate, Vim).
+- **The right drawer:** blank but for Commands… and what you pinned there:
+  nothing is pinned for you. Commands… is a sheet with a `:` line. Typed,
+  it lists what nvim's `getcompletion()` gives for it, Ex commands,
+  options, paths, help tags, so the sheet knows what `:` knows; a match
+  fills the line, Run (or Enter) runs it as typed after `:`, so its
+  messages and history are nvim's. sqIDE's own commands are nvim user
+  commands, `:SqBuild`, `:SqSave`, `:SqProblems` and the rest, that tell
+  sqIDE back (`sq_command`): one name, typed or tapped. Pin keeps the line
+  as a button in the drawer (`code.pins`); empty, the sheet lists the pins
+  to reorder and unpin. With Vim keys off, the line knows only the `:Sq`
+  commands.
 - **Vim keys** (on by default): nvim edits the text over its RPC channel
   (`NvimMode`). The view shows; nvim owns the buffer, its modes, undo and
   writes, and still listens on `build/.nvim.sock` for Home's problems. Off,
