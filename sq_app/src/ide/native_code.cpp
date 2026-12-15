@@ -1096,9 +1096,9 @@ void NativeCode::show() {
 void NativeCode::save() {
     if (OpenFiles* files = current(); vim_has(files, *view_)) {
         // nvim's buffer is the text: it writes it, and says in the status
-        // line when it cannot.
+        // line when it cannot (a buffer with no file asks for a path).
         said_.clear();
-        files->vim->command("update");
+        files->vim->save();
         return;
     }
     OpenFile* file = shown_file();
