@@ -152,12 +152,8 @@ private:
     /// One of sqIDE's own commands run, by its Ex name; false when there is none.
     bool run_command(std::string_view name);
     /// The Commands sheet: a ':' line, its completions (or the pins while
-    /// it is empty), Run, Pin and Close.
+    /// it is empty), Run (Enter), Pin and Close.
     void open_commands();
-    /// The sheet's line entered (Enter, not the field left): Run.
-    static void line_entered(void* context, sq::gui::TextField& field) noexcept;
-    /// The Commands sheet's Run and Pin, done (in act); its pointers dropped once it closed.
-    void follow_commands_sheet();
     /// The question about the grid view's nvims still running (`grid_`).
     void ask_grid();
     static void grid_chosen(void* context, std::uint32_t id);
@@ -296,8 +292,29 @@ private:
     /// Every problem: the last build's (its output, read again) and clangd's
     /// for each file it has looked at. A tap opens one at its line.
     void show_all_problems();
-    /// `body` in a sheet, a Close button under it.
-    void open_sheet(std::unique_ptr<sq::gui::Table> body);
+    /// What Code's sheets' actions are, beside Close (told to `sheet_ran`).
+    enum SheetAction : std::uint32_t {
+        rename_action = 1,
+        symbol_action,
+        line_action,
+        commit_action,
+        commit_all_action,
+        history_action,
+        breakpoint_action,
+        next_action,
+        previous_action,
+        run_line_action,
+        pin_line_action,
+    };
+    /// A sheet titled `title` (none when empty), its actions told to `sheet_ran`.
+    [[nodiscard]] std::unique_ptr<sq::gui::Sheet> new_sheet(std::string_view title);
+    /// `sheet` open, in place of the one that was (one at a time); its
+    /// first field focused.
+    void show_sheet(std::unique_ptr<sq::gui::Sheet> sheet);
+    /// `sheet` with a Close action, open.
+    void show_closable(std::unique_ptr<sq::gui::Sheet> sheet);
+    /// An action of the sheet open: what it does, with what its fields hold.
+    static void sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id);
     /// The sheet open, closed.
     void close_sheet();
     /// git asked `what` about the shown workspace (Git's git.ask): "status",
@@ -356,13 +373,6 @@ private:
         std::optional<std::vector<std::string>> ready_;
     };
     Line line_{*this};
-    /// The sheet's line field (Run reads it; only while `sheet_` is the Commands sheet).
-    sq::gui::TextField* line_field_ = nullptr;
-    sq::gui::Widget* commands_sheet_ = nullptr;
-    /// Run or Pin pressed in the sheet: done in act, not from inside its own
-    /// buttons, which closing the sheet frees.
-    bool run_soon_ = false;
-    bool pin_soon_ = false;
     sq::code::CodeView* view_ = nullptr;
     Scroller* tabs_ = nullptr;
     Scroller* symbols_ = nullptr;
@@ -378,7 +388,12 @@ private:
     std::string debug_opened_;
     /// The Variables sheet, while it is the one open: made again as the debugger answers.
     const sq::gui::Widget* variables_sheet_ = nullptr;
-    sq::gui::Widget* sheet_ = nullptr;
+    sq::gui::Sheet* sheet_ = nullptr;
+    /// What the open sheet's actions need beside its field: where Rename
+    /// was asked, the line whose problems show, Find's line of what it found.
+    sq::gui::TextPosition rename_at_{};
+    std::size_t problems_line_ = 0;
+    sq::gui::Label* find_said_ = nullptr;
     sq::gui::ContextMenu* tab_menu_ = nullptr;  ///< a tab's context menu, while open
     std::string tab_held_;                      ///< the file whose tab was held
     float held_x_ = 0.0F;                       ///< where it was held, in this widget

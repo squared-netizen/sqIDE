@@ -210,36 +210,6 @@ void FileTree::add_rows(sq::gui::Table& rows, const std::string& folder, int dep
     }
 }
 
-void FileTree::show_sheet(std::unique_ptr<sq::gui::Table> body) {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    if (popups == nullptr) {
-        return;
-    }
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
-    }
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
-}
-
-std::function<void()> FileTree::closing(std::function<void()> then) {
-    // Closing the sheet frees the button: what it does is copied out first.
-    sq::gui::Widget** sheet = &sheet_;
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    return [popups, sheet, then = std::move(then)] {
-        const std::function<void()> act = then;
-        if (popups != nullptr && *sheet != nullptr) {
-            popups->close(**sheet);
-        }
-        if (act) {
-            act();
-        }
-    };
-}
-
 void FileTree::ask(const std::string& path, bool folder, float root_x, float root_y) {
     const sq::gui::Rectangle at = sq::gui::root_bounds(*this);
     held_path_ = path;
@@ -373,48 +343,44 @@ void FileTree::choose(std::uint32_t id) {
 
 void FileTree::ask_name(std::string title, std::string start,
                         std::function<void(const std::string& name)> then) {
-    auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>(std::move(title)))
-        .fill_x()
-        .grow_x()
-        .align(sq::gui::Alignment::start);
-    body->row();
-    auto field = std::make_unique<sq::gui::TextField>(std::move(start));
-    sq::gui::TextField* typed = field.get();
-    body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
-    body->row();
-    const auto done = [typed, then] {
-        // A name, not a path: no '/', not "." or "..".
-        const std::string name = typed->text();
-        if (!name.empty() && name.find('/') == std::string::npos && name != "." && name != "..") {
-            return std::function<void()>([then, name] { then(name); });
-        }
-        return std::function<void()>();
-    };
-    auto buttons = std::make_unique<sq::gui::Table>();
-    sq::gui::Widget** sheet = &sheet_;
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    buttons
-        ->add(std::make_unique<sq::gui::Button>("OK",
-                                                [popups, sheet, done] {
-                                                    const std::function<void()> act = done();
-                                                    if (popups != nullptr && *sheet != nullptr) {
-                                                        popups->close(**sheet);
-                                                    }
-                                                    if (act) {
-                                                        act();
-                                                    }
-                                                }))
+    auto sheet = std::make_unique<sq::gui::Sheet>();
+    sheet->set_title(title);
+    sheet->body()
+        .add(std::make_unique<sq::gui::TextField>(std::move(start)))
         .fill_x()
         .grow_x()
         .pad(4.0F);
-    buttons->add(std::make_unique<sq::gui::Button>("Cancel", closing({})))
-        .fill_x()
-        .grow_x()
-        .pad(4.0F);
-    body->add(std::move(buttons)).fill_x().grow_x();
-    show_sheet(std::move(body));
-    static_cast<void>(stage_.focus(*typed));
+    sheet->add_action(0, "OK");
+    sheet->add_close("Cancel");
+    sheet->set_on_run(&FileTree::named, this);
+    if (sheet_ != nullptr) {
+        sheet_->close();
+    }
+    name_then_ = std::move(then);
+    sheet_ = sq::gui::Sheet::open(
+        std::move(sheet), *this,
+        [](void* context) noexcept {
+            // One asked to close in a tap goes after it, when the next may be
+            // open already: forgotten only when it is this one.
+            auto* self = static_cast<FileTree*>(context);
+            sq::gui::Popups* popups = sq::gui::popups_of(*self);
+            if (self->sheet_ != nullptr && (popups == nullptr || !popups->is_open(*self->sheet_))) {
+                self->sheet_ = nullptr;
+            }
+        },
+        this);
+}
+
+void FileTree::named(void* context, sq::gui::Sheet& sheet, std::uint32_t /*id*/) {
+    auto& self = *static_cast<FileTree*>(context);
+    // A name, not a path: no '/', not "." or "..".
+    const std::string name = sheet.field() != nullptr ? sheet.field()->text() : std::string();
+    if (name.empty() || name.find('/') != std::string::npos || name == "." || name == ".." ||
+        !self.name_then_) {
+        return;
+    }
+    const std::function<void(const std::string&)> then = self.name_then_;  // it may ask again
+    then(name);
 }
 
 }  // namespace sqide
