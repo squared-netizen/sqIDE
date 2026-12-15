@@ -3164,8 +3164,8 @@ void NativeCode::open_commands() {
                                                     popups->close(**sheet);
                                                 }
                                             }))
-        .fill_x()
-        .grow_x();
+        .fill()
+        .grow();  // what the sheet has left, when the keyboard is up
     body->row();
     body->add(std::make_unique<sq::gui::Button>("Close",
                                                 [popups, sheet] {

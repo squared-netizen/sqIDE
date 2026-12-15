@@ -53,13 +53,16 @@ private:
     const sq::gui::TextField& search_;
     std::function<void()> ran_;
     Scroller* scroller_ = nullptr;
+    sq::gui::Table* rows_ = nullptr;  ///< the scroller's content: how tall the list wants to be
     std::string searched_;
     std::set<std::string> open_sections_;
     bool dirty_ = true;
 };
 
-/// The right drawer's content: the pinned commands, each a button, then
-/// Commands…, which opens the sheet. Made again when the pins change.
+/// The right drawer's content: Commands… (the sheet, to search and pin),
+/// the pinned commands, then every command under its section, each a
+/// button, in a list that scrolls. Made again when the pins or the
+/// commands change.
 class PinnedPanel final : public sq::gui::Widget {
 public:
     /// `before`: what a button does first (the drawer closed); `sheet`: Commands….
@@ -78,8 +81,10 @@ private:
     std::string fallback_;
     std::function<void()> before_;
     std::function<void()> sheet_;
-    sq::gui::Table* rows_ = nullptr;
-    std::string shown_;
+    Scroller* scroller_ = nullptr;
+    sq::gui::Table* rows_ = nullptr;  ///< the scroller's content
+    std::string shown_;               ///< the pins and the commands' ids it was made from
+    std::size_t made_of_ = 0;         ///< how many commands there were (Vim's come later)
     std::uint64_t generation_ = 0;
 };
 
