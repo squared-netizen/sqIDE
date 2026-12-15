@@ -548,23 +548,6 @@ sq::gui::Size WorkspacesView::preferred_size(sq::gui::Painter& /*painter*/,
 
 void WorkspacesView::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
-    if (clone_soon_) {
-        // Not from inside the button's or the field's own event: closing the
-        // sheet frees them. The URL is read first, while the field is there.
-        clone_soon_ = false;
-        const std::string url =
-            clone_url_ != nullptr && sheet_ != nullptr ? clone_url_->text() : std::string();
-        if (url.find_first_not_of(" \t") != std::string::npos) {
-            if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
-                popups->close(*sheet_);
-            }
-            clone_url_ = nullptr;
-            // The model clones it, then opens it; Home shows both.
-            static_cast<void>(stage_.telegraph().do_(addresses::clone, std::string_view(url)));
-            set_workspace_open(true);
-            static_cast<void>(stage_.push<HomeScreen>());
-        }
-    }
     if (const auto shot = stage_.telegraph().snapshot(addresses::cards);
         shot && (!have_cards_ || shot->sequence != sequence_)) {
         sequence_ = shot->sequence;
@@ -650,155 +633,135 @@ void WorkspacesView::open(const std::string& path) {
     static_cast<void>(stage_.push<HomeScreen>());
 }
 
-std::unique_ptr<sq::gui::Button> WorkspacesView::choice(std::string label,
-                                                        std::function<void()> then) {
-    // Closing the sheet frees this button: what it does is copied out first.
-    sq::gui::Widget** sheet = &sheet_;
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    return std::make_unique<sq::gui::Button>(std::move(label),
-                                             [popups, sheet, then = std::move(then)] {
-                                                 const std::function<void()> act = then;
-                                                 if (popups != nullptr && *sheet != nullptr) {
-                                                     popups->close(**sheet);
-                                                 }
-                                                 if (act) {
-                                                     act();
-                                                 }
-                                             });
-}
-
-void WorkspacesView::show_sheet(std::unique_ptr<sq::gui::Table> body) {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    if (popups == nullptr) {
-        return;
-    }
-    if (sheet_ != nullptr) {
-        popups->close(*sheet_);
-    }
-    clone_url_ = nullptr;  // a sheet of its own sets it again
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &sheet_);
+std::unique_ptr<sq::gui::Sheet> WorkspacesView::new_sheet(std::string_view title) {
+    auto sheet = std::make_unique<sq::gui::Sheet>();
+    sheet->set_title(title);
+    sheet->set_on_run(&WorkspacesView::sheet_ran, this);
+    return sheet;
 }
 
 void WorkspacesView::ask(const Card& card) {
-    auto body = std::make_unique<sq::gui::Table>();
-    const auto line = [&](std::string text, bool quiet) {
-        auto label = std::make_unique<sq::gui::Label>(std::move(text));
-        label->set_muted(quiet);
-        label->set_overflow(sq::gui::TextOverflow::wrap);
-        body->add(std::move(label)).fill_x().grow_x().align(sq::gui::Alignment::start);
-        body->row();
-    };
+    asked_ = card;
     // What it is: its name, id and version, template, where.
     const bool packed = card.form == "compressed";
     const bool is_open = workspace_open() && workspace_path() == card.path;
-    line(card.title.empty() ? card.id : card.title, false);
-    line(card.id + "  " + card.version + (is_open ? "  ·  open" : ""), true);
-    if (!card.template_id.empty()) {
-        line("made from " + card.template_id, true);
-    }
-    line(card.path + (packed ? "  (a .sq: opened, it is unpacked beside it)" : ""), true);
-    // What to do with it: in a thumb's reach, at the sheet's foot.
-    sq::Stage* stage = &stage_;
-    WorkspacesView* self = this;
-    const std::string path = card.path;
-    auto buttons = std::make_unique<sq::gui::Table>();
-    const auto button = [&](std::unique_ptr<sq::gui::Button> b) {
-        buttons->add(std::move(b)).fill_x().grow_x().pad(4.0F);
+    auto sheet = new_sheet(card.title.empty() ? card.id : card.title);
+    sq::gui::Table& body = sheet->body();
+    const auto line = [&body](std::string text) {
+        auto label = std::make_unique<sq::gui::Label>(std::move(text));
+        label->set_muted(true);
+        label->set_overflow(sq::gui::TextOverflow::wrap);
+        body.add(std::move(label)).fill_x().grow_x().align(sq::gui::Alignment::start);
+        body.row();
     };
-    button(choice("Open", [self, path] { self->open(path); }));
+    line(card.id + "  " + card.version + (is_open ? "  ·  open" : ""));
+    if (!card.template_id.empty()) {
+        line("made from " + card.template_id);
+    }
+    line(card.path + (packed ? "  (a .sq: opened, it is unpacked beside it)" : ""));
+    // The rest of what can be done with it, over the actions. Each asks the
+    // sheet to close (it goes once the tap is done), then acts; a step that
+    // changes the screen uses only what it copied.
+    WorkspacesView* self = this;
+    sq::Stage* stage = &stage_;
+    const std::string path = card.path;
+    auto more = std::make_unique<sq::gui::Table>();
+    const auto button = [&more, self](std::string label, std::function<void()> then) {
+        more->add(std::make_unique<sq::gui::Button>(std::move(label),
+                                                    [self, then = std::move(then)] {
+                                                        self->sheets_.close();
+                                                        then();
+                                                    }))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+    };
     if (!packed) {
-        button(choice("Terminal here", [stage, path] {
+        button("Terminal here", [stage, path] {
             const std::string cd = "cd " + shell_quoted(path) + "\r";
             static_cast<void>(
                 stage->telegraph().do_(sqterm::addresses::input, std::string_view(cd)));
             go_terminal(*stage);
-        }));
-    }
-    buttons->row();
-    if (!packed) {
-        button(choice("Export (.sq)", [stage, path] {
+        });
+        button("Export (.sq)", [stage, path] {
             static_cast<void>(stage->telegraph().do_(addresses::export_, std::string_view(path)));
-        }));
+        });
     }
     if (is_open) {
-        button(choice("Close", [stage] { close_workspace(*stage); }));
+        button("Close", [stage] { close_workspace(*stage); });
     }
-    button(choice("Delete", [self, card] { self->ask_remove(card); }));
-    buttons->row();
-    button(choice("Cancel", {}));
-    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = margin});
-    show_sheet(std::move(body));
+    button("Delete", [self] { self->ask_remove(self->asked_); });
+    body.add(std::move(more)).fill_x().grow_x().pad(sq::gui::Insets{.top = margin});
+    sheet->add_action(open_action, "Open");
+    sheet->add_close("Cancel");
+    static_cast<void>(sheets_.open(std::move(sheet), *this));
 }
 
 void WorkspacesView::ask_clone() {
-    auto body = std::make_unique<sq::gui::Table>();
-    auto said = std::make_unique<sq::gui::Label>("Clone a git repository");
-    body->add(std::move(said)).fill_x().grow_x().align(sq::gui::Alignment::start);
-    body->row();
-    auto field = std::make_unique<sq::gui::TextField>();
-    sq::gui::TextField* url = field.get();
-    field->set_on_commit(&WorkspacesView::clone_committed, this);
-    body->add(std::move(field)).fill_x().grow_x().pad(sq::gui::Insets{.top = margin});
-    body->row();
+    auto sheet = new_sheet("Clone a git repository");
+    sq::gui::Table& body = sheet->body();
+    body.add(std::make_unique<sq::gui::TextField>()).fill_x().grow_x();
+    body.row();
     auto hint = std::make_unique<sq::gui::Label>(
         "Its URL (https://host/owner/name.git). It goes in a folder named after it, beside "
         "the other workspaces, then opens. A private one needs git's credentials set up in "
         "the terminal: nothing asks for a password here.");
     hint->set_muted(true);
     hint->set_overflow(sq::gui::TextOverflow::wrap);
-    body->add(std::move(hint)).fill_x().grow_x().align(sq::gui::Alignment::start);
-    body->row();
-    auto buttons = std::make_unique<sq::gui::Table>();
-    WorkspacesView* self = this;
-    buttons->add(std::make_unique<sq::gui::Button>("Clone", [self] { self->clone_soon_ = true; }))
+    body.add(std::move(hint))
         .fill_x()
         .grow_x()
-        .pad(4.0F);
-    buttons->add(choice("Cancel", {})).fill_x().grow_x().pad(4.0F);
-    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = margin});
-    show_sheet(std::move(body));
-    clone_url_ = url;
-    static_cast<void>(stage_.focus(*url));
-}
-
-void WorkspacesView::clone_committed(void* context, sq::gui::TextField& field) noexcept {
-    // Enter, the field still focused: not a focus that moved away.
-    if (field.focused()) {
-        static_cast<WorkspacesView*>(context)->clone_soon_ = true;
-    }
+        .align(sq::gui::Alignment::start)
+        .pad(sq::gui::Insets{.top = margin});
+    // It stays open until a URL is there to clone (Enter in the field runs it).
+    sheet->add_action(clone_action, "Clone", {.stays = true});
+    sheet->add_close("Cancel");
+    static_cast<void>(sheets_.open(std::move(sheet), *this));
 }
 
 void WorkspacesView::ask_remove(const Card& card) {
-    auto body = std::make_unique<sq::gui::Table>();
+    asked_ = card;
+    auto sheet = new_sheet("Delete " + (card.title.empty() ? card.id : card.title) + "?");
     auto said = std::make_unique<sq::gui::Label>(
-        "Delete " + (card.title.empty() ? card.id : card.title) + "? " + card.path +
+        card.path +
         (card.form == "compressed" ? " goes." : " and everything in it go. It cannot be undone."));
     said->set_overflow(sq::gui::TextOverflow::wrap);
-    body->add(std::move(said)).fill_x().grow_x();
-    body->row();
-    sq::Stage* stage = &stage_;
-    const std::string path = card.path;
-    const bool is_open = workspace_open() && workspace_path() == card.path;
-    auto buttons = std::make_unique<sq::gui::Table>();
-    buttons->add(choice("Cancel", {})).fill_x().grow_x().pad(4.0F);
-    buttons
-        ->add(choice("Delete",
-                     [stage, path, is_open] {
-                         if (is_open) {
-                             close_workspace(*stage);  // not open while it goes
-                         }
-                         static_cast<void>(
-                             stage->telegraph().do_(addresses::remove, std::string_view(path)));
-                     }))
-        .fill_x()
-        .grow_x()
-        .pad(4.0F);
-    body->add(std::move(buttons)).fill_x().grow_x().pad(sq::gui::Insets{.top = margin});
-    show_sheet(std::move(body));
+    sheet->body().add(std::move(said)).fill_x().grow_x();
+    // Cancel first: the main one (Ctrl+Enter) only closes.
+    sheet->add_close("Cancel");
+    sheet->add_action(remove_action, "Delete");
+    static_cast<void>(sheets_.open(std::move(sheet), *this));
+}
+
+void WorkspacesView::sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id) {
+    auto& self = *static_cast<WorkspacesView*>(context);
+    sq::Stage& stage = self.stage_;
+    switch (static_cast<SheetAction>(id)) {
+        case open_action:
+            self.open(self.asked_.path);
+            break;
+        case clone_action: {
+            const sq::gui::TextField* field = sheet.field();
+            const std::string url = field != nullptr ? field->text() : std::string();
+            if (url.find_first_not_of(" \t") == std::string::npos) {
+                break;  // nothing to clone yet: it stays
+            }
+            sheet.close();
+            // The model clones it, then opens it; Home shows both.
+            static_cast<void>(stage.telegraph().do_(addresses::clone, std::string_view(url)));
+            set_workspace_open(true);
+            static_cast<void>(stage.push<HomeScreen>());
+            break;
+        }
+        case remove_action: {
+            const std::string path = self.asked_.path;
+            if (workspace_open() && workspace_path() == path) {
+                close_workspace(stage);  // not open while it goes
+            }
+            static_cast<void>(stage.telegraph().do_(addresses::remove, std::string_view(path)));
+            break;
+        }
+    }
 }
 
 void WorkspacesView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,

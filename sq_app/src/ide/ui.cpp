@@ -164,65 +164,32 @@ std::vector<Item> screen_items(sq::Stage& stage) {
 namespace {}  // namespace
 
 void Drawers::ask_workspace(const std::string& name) {
-    sq::gui::Popups* popups = left_drawer_ != nullptr ? sq::gui::popups_of(*left_drawer_) : nullptr;
-    if (popups == nullptr) {
+    if (left_drawer_ == nullptr || sq::gui::popups_of(*left_drawer_) == nullptr) {
         return;
     }
-    auto body = std::make_unique<sq::gui::Table>();
-    body->add(std::make_unique<sq::gui::Label>(name))
-        .align(sq::gui::Alignment::start)
-        .pad(sq::gui::Insets{.bottom = margin});
-    body->row();
-    // Each button closes the sheet, which frees it and what it captured:
-    // what it needs is copied out first, and only those copies are used.
-    sq::gui::Widget** sheet = &close_sheet_;
-    const auto choice = [popups, sheet](std::string label, std::function<void()> then) {
-        return std::make_unique<sq::gui::Button>(std::move(label),
-                                                 [popups, sheet, then = std::move(then)] {
-                                                     const std::function<void()> act = then;
-                                                     if (*sheet != nullptr) {
-                                                         popups->close(**sheet);
-                                                     }
-                                                     if (act) {
-                                                         act();
-                                                     }
-                                                 });
-    };
-    sq::Stage* stage = &stage_;
-    Drawers* self = this;
-    // At the foot of the screen, in a thumb's reach: Cancel, Home, Close.
-    auto buttons = std::make_unique<sq::gui::Table>();
-    buttons->add(choice("Cancel", {})).fill_x().grow_x().pad(4.0F);
-    buttons->add(choice("Home", [stage] { go_home(*stage); })).fill_x().grow_x().pad(4.0F);
-    buttons->add(choice("Add kit", [self] { self->ask_kit(); })).fill_x().grow_x().pad(4.0F);
-    buttons
-        ->add(choice("Close workspace",
-                     [stage, self] {
-                         close_workspace(*stage);
-                         self->refresh();  // on Workspaces, nothing is left: the card goes
-                     }))
-        .fill_x()
-        .grow_x()
-        .pad(4.0F);
-    body->add(std::move(buttons)).fill_x().grow_x();
-    close_sheet_ = popups->open(
-        *left_drawer_, std::make_unique<Sheet>(std::move(body)),
-        sq::gui::root_bounds(*left_drawer_), sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &close_sheet_);
+    // At the foot of the screen, in a thumb's reach.
+    auto sheet = std::make_unique<sq::gui::Sheet>();
+    sheet->set_title(name);
+    sheet->add_action(home_action, "Home");
+    sheet->add_action(kit_action, "Add kit");
+    sheet->add_action(close_workspace_action, "Close workspace");
+    sheet->add_close("Cancel");
+    sheet->set_on_run(&Drawers::sheet_ran, this);
+    static_cast<void>(sheets_.open(std::move(sheet), *left_drawer_));
 }
 
 void Drawers::ask_kit() {
-    sq::gui::Popups* popups = left_drawer_ != nullptr ? sq::gui::popups_of(*left_drawer_) : nullptr;
-    if (popups == nullptr || !workspace_open()) {
+    if (left_drawer_ == nullptr || sq::gui::popups_of(*left_drawer_) == nullptr ||
+        !workspace_open()) {
         return;
     }
-    auto body = std::make_unique<sq::gui::Table>();
-    const auto line = [&](std::unique_ptr<sq::gui::Widget> w) {
-        body->add(std::move(w)).fill_x().grow_x().pad(4.0F);
-        body->row();
+    auto sheet = std::make_unique<sq::gui::Sheet>();
+    sheet->set_title("Add a kit");
+    sq::gui::Table& body = sheet->body();
+    const auto line = [&body](std::unique_ptr<sq::gui::Widget> w) {
+        body.add(std::move(w)).fill_x().grow_x().pad(4.0F);
+        body.row();
     };
-    line(std::make_unique<sq::gui::Label>("Add a kit"));
     // sqpg's list, as New asked for it (ws.template_list's kits).
     std::vector<std::pair<std::string, std::string>> kits;  // id, what
     if (const auto shot = stage_.telegraph().snapshot(addresses::template_list)) {
@@ -237,9 +204,6 @@ void Drawers::ask_kit() {
             }
         }
     }
-    sq::gui::Widget** sheet = &close_sheet_;
-    sq::Stage* stage = &stage_;
-    const std::string path = workspace_path();
     if (kits.empty()) {
         // Not asked yet (New asks): asked now, for the next time.
         static_cast<void>(stage_.telegraph().do_(addresses::templates));
@@ -249,31 +213,42 @@ void Drawers::ask_kit() {
         said->set_overflow(sq::gui::TextOverflow::wrap);
         line(std::move(said));
     }
+    Drawers* self = this;
+    sq::Stage* stage = &stage_;
+    const std::string path = workspace_path();
     for (const auto& [id, what] : kits) {
+        std::string request =
+            "{\"path\": " + json_string(path) + ", \"id\": " + json_string(id) + "}";
         line(std::make_unique<sq::gui::Button>(
-            what.empty() ? id : what + "  (" + id + ")", [popups, sheet, stage, path, id = id] {
-                // Copies first: closing the sheet frees this button.
-                const std::string request =
-                    "{\"path\": " + json_string(path) + ", \"id\": " + json_string(id) + "}";
-                sq::Stage* on = stage;
-                if (*sheet != nullptr) {
-                    popups->close(**sheet);
-                }
+            what.empty() ? id : what + "  (" + id + ")",
+            [self, stage, request = std::move(request)] {
+                // Asked to close: it goes once this tap is done. Home may
+                // replace this screen, so nothing of it is used after.
+                self->sheets_.close();
                 static_cast<void>(
-                    on->telegraph().do_(addresses::add_kit, std::string_view(request)));
-                go_home(*on);  // Home says what square did
+                    stage->telegraph().do_(addresses::add_kit, std::string_view(request)));
+                go_home(*stage);  // Home says what square did
             }));
     }
-    line(std::make_unique<sq::gui::Button>("Cancel", [popups, sheet] {
-        if (*sheet != nullptr) {
-            popups->close(**sheet);
-        }
-    }));
-    close_sheet_ = popups->open(
-        *left_drawer_, std::make_unique<Sheet>(std::move(body)),
-        sq::gui::root_bounds(*left_drawer_), sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { *static_cast<sq::gui::Widget**>(context) = nullptr; },
-        &close_sheet_);
+    sheet->add_close("Cancel");
+    static_cast<void>(sheets_.open(std::move(sheet), *left_drawer_));
+}
+
+void Drawers::sheet_ran(void* context, sq::gui::Sheet& /*sheet*/, std::uint32_t id) {
+    auto& self = *static_cast<Drawers*>(context);
+    sq::Stage& stage = self.stage_;
+    switch (static_cast<SheetAction>(id)) {
+        case home_action:
+            go_home(stage);
+            break;
+        case kit_action:
+            self.ask_kit();  // the next step's sheet: it stays
+            break;
+        case close_workspace_action:
+            close_workspace(stage);
+            self.refresh();  // on Workspaces, nothing is left: the card goes
+            break;
+    }
 }
 
 void Drawers::refresh() {

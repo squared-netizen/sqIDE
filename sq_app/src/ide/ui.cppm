@@ -135,40 +135,6 @@ inline constexpr std::string_view default_look = "look.motif-light";
 /// zooms the UI, as on any screen; two fingers tapped bring the keyboard up
 /// or away (the Stage's two-finger tap, set in squared_main); the widget
 /// says it takes text (wants_text_input), or the keyboard is not shown for it.
-/// A sheet's margin around its table.
-inline constexpr float sheet_margin = 16.0F;
-
-/// A small popup's sheet: the skin's panel behind a table.
-class Sheet final : public sq::gui::Widget {
-public:
-    explicit Sheet(std::unique_ptr<sq::gui::Table> body)
-        : body_(&static_cast<sq::gui::Table&>(add_actor(std::move(body)))) {}
-
-    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
-                                               const sq::gui::Skin& skin) const override {
-        const sq::gui::Size size = body_->preferred_size(painter, skin);
-        return {size.width + (2.0F * sheet_margin), size.height + (2.0F * sheet_margin)};
-    }
-    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override {
-        body_->set_bounds(sheet_margin, sheet_margin,
-                          std::max(0.0F, width() - (2.0F * sheet_margin)),
-                          std::max(0.0F, height() - (2.0F * sheet_margin)));
-        body_->invalidate_layout();
-        body_->validate_layout(painter, skin);
-    }
-    void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float x,
-               float y) const override {
-        if (const sq::gui::DrawablePtr& panel = skin.panel_style("default").background) {
-            panel->draw(painter, {x, y, width(), height()});
-        }
-    }
-    /// A tap between its buttons stays on it.
-    bool pointer_event(const sq::gui::PointerEvent& /*event*/) override { return true; }
-
-private:
-    sq::gui::Table* body_;
-};
-
 class Drawers {
 public:
     explicit Drawers(sq::Stage& stage) noexcept : stage_(stage) {}
@@ -205,6 +171,9 @@ private:
     void ask_workspace(const std::string& name);
     /// The kits sqpg has, a button each: a tap adds it to the open workspace.
     void ask_kit();
+    /// The workspace sheet's actions (Sheet::Ran).
+    enum SheetAction : std::uint32_t { home_action = 1, kit_action, close_workspace_action };
+    static void sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id);
 
     sq::Stage& stage_;
     LeftExtra left_extra_;
@@ -214,9 +183,9 @@ private:
     sq::gui::Drawer* left_drawer_ = nullptr;
     sq::gui::Drawer* right_drawer_ = nullptr;
     sq::gui::Button* keyboard_ = nullptr;
-    sq::gui::Widget* close_sheet_ = nullptr;  ///< the open workspace's popup, while open
-    std::string shown_path_;                  ///< the workspace the left drawer's card shows
-    sq::gui::Widget* owner_ = nullptr;        ///< the screen's widget (attach)
+    sq::gui::SheetSlot sheets_;         ///< the open workspace's sheet, or a kit's
+    std::string shown_path_;            ///< the workspace the left drawer's card shows
+    sq::gui::Widget* owner_ = nullptr;  ///< the screen's widget (attach)
     static void changed(void* context, sq::gui::Drawer& drawer, bool open) noexcept;
 };
 

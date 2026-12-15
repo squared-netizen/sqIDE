@@ -233,50 +233,63 @@ bool SettingsEditView::save() {
     return true;
 }
 
-void SettingsEditView::close_sheet() {
-    if (sheet_ != nullptr) {
-        if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
-            popups->close(*sheet_);
-        }
+void SettingsEditView::keep_fields() {
+    if (sheets_.get() == nullptr) {
+        return;  // its fields went with it
     }
-    fields_.clear();
+    if (editing_entry_) {
+        Entry& now = sections_[editing_section_].entries[*editing_entry_];
+        std::vector<std::string*> into{&now.key, &now.label, &now.fallback};
+        if (now.type == "number") {
+            into.insert(into.end(), {&now.least, &now.most, &now.step});
+        } else if (now.type == "choice") {
+            into.push_back(&now.choices);
+        }
+        for (std::size_t i = 0; i < into.size() && i < fields_.size(); ++i) {
+            *into[i] = trimmed(fields_[i]->text());
+        }
+    } else if (!fields_.empty()) {
+        sections_[editing_section_].title = trimmed(fields_.front()->text());
+    }
 }
 
 void SettingsEditView::edit_entry(std::size_t section, std::size_t entry) {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    if (popups == nullptr || section >= sections_.size() ||
-        entry >= sections_[section].entries.size()) {
+    if (section >= sections_.size() || entry >= sections_[section].entries.size()) {
         return;
     }
+    editing_section_ = section;
+    editing_entry_ = entry;
     const Entry& e = sections_[section].entries[entry];
-    auto body = std::make_unique<sq::gui::Table>();
-    fields_.clear();
+    auto sheet = std::make_unique<sq::gui::Sheet>();
+    sheet->set_title(e.label.empty() ? e.key : e.label);
+    sq::gui::Table& body = sheet->body();
+    std::vector<sq::gui::TextField*> fields;
     const auto row = [&](std::string label, std::string value) {
-        body->add(std::make_unique<sq::gui::Label>(std::move(label)))
+        body.add(std::make_unique<sq::gui::Label>(std::move(label)))
             .align(sq::gui::Alignment::start)
             .pad(4.0F);
         auto field = std::make_unique<sq::gui::TextField>(std::move(value));
-        fields_.push_back(field.get());
-        body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
-        body->row();
+        fields.push_back(field.get());
+        body.add(std::move(field)).fill_x().grow_x().pad(4.0F);
+        body.row();
     };
     // Its type: a tap steps to the next, what is typed so far kept.
-    body->add(std::make_unique<sq::gui::Label>("Type")).align(sq::gui::Alignment::start).pad(4.0F);
-    body->add(std::make_unique<sq::gui::Button>(
-                  e.type,
-                  [this, section, entry] {
-                      Entry& now = sections_[section].entries[entry];
-                      const auto at = std::ranges::find(types, now.type);
-                      now.type = std::string(
-                          at == types.end() || std::next(at) == types.end() ? types.front()
-                                                                            : *std::next(at));
-                      close_sheet();
-                      edit_entry(section, entry);
-                  }))
+    body.add(std::make_unique<sq::gui::Label>("Type")).align(sq::gui::Alignment::start).pad(4.0F);
+    body.add(std::make_unique<sq::gui::Button>(
+                 e.type,
+                 [this, section, entry] {
+                     keep_fields();
+                     Entry& now = sections_[section].entries[entry];
+                     const auto at = std::ranges::find(types, now.type);
+                     now.type = std::string(at == types.end() || std::next(at) == types.end()
+                                                ? types.front()
+                                                : *std::next(at));
+                     edit_entry(section, entry);  // this sheet goes once the tap is done
+                 }))
         .fill_x()
         .grow_x()
         .pad(4.0F);
-    body->row();
+    body.row();
     row("Key", e.key);
     row("Label", e.label);
     row(e.type == "toggle" ? "Default (true or false)" : "Default", e.fallback);
@@ -287,131 +300,95 @@ void SettingsEditView::edit_entry(std::size_t section, std::size_t entry) {
     } else if (e.type == "choice") {
         row("Choices (a, b, c)", e.choices);
     }
-    // Up, Down, Remove, Done: each closes the sheet, then acts (the sheet
-    // and its buttons are freed by the close: only copies are used after).
-    auto buttons = std::make_unique<sq::gui::Table>();
-    const auto act = [&](std::string label, std::function<void(SettingsEditView&)> then) {
-        buttons
-            ->add(std::make_unique<sq::gui::Button>(
-                std::move(label),
-                [self = this, then = std::move(then)] {
-                    const auto run = then;
-                    SettingsEditView* view = self;
-                    run(*view);  // reads the fields first, then closes
-                }))
-            .fill_x()
-            .grow_x()
-            .pad(4.0F);
-    };
-    const auto keep = [section, entry](SettingsEditView& v) {
-        Entry& now = v.sections_[section].entries[entry];
-        std::vector<std::string*> into{&now.key, &now.label, &now.fallback};
-        if (now.type == "number") {
-            into.insert(into.end(), {&now.least, &now.most, &now.step});
-        } else if (now.type == "choice") {
-            into.push_back(&now.choices);
-        }
-        for (std::size_t i = 0; i < into.size() && i < v.fields_.size(); ++i) {
-            *into[i] = trimmed(v.fields_[i]->text());
-        }
-    };
-    act("Up", [keep, section, entry](SettingsEditView& v) {
-        keep(v);
-        v.close_sheet();
-        auto& list = v.sections_[section].entries;
-        if (entry > 0) {
-            std::swap(list[entry], list[entry - 1]);
-        } else if (section > 0) {  // into the section above, last
-            v.sections_[section - 1].entries.push_back(std::move(list[entry]));
-            list.erase(list.begin());
-        }
-        v.save();
-        v.show();
-    });
-    act("Down", [keep, section, entry](SettingsEditView& v) {
-        keep(v);
-        v.close_sheet();
-        auto& list = v.sections_[section].entries;
-        if (entry + 1 < list.size()) {
-            std::swap(list[entry], list[entry + 1]);
-        } else if (section + 1 < v.sections_.size()) {  // into the section below, first
-            auto& below = v.sections_[section + 1].entries;
-            below.insert(below.begin(), std::move(list[entry]));
-            list.pop_back();
-        }
-        v.save();
-        v.show();
-    });
-    act("Remove", [section, entry](SettingsEditView& v) {
-        v.close_sheet();
-        auto& list = v.sections_[section].entries;
-        list.erase(list.begin() + static_cast<std::ptrdiff_t>(entry));
-        v.save();
-        v.show();
-    });
-    act("Done", [keep](SettingsEditView& v) {
-        keep(v);
-        v.close_sheet();
-        v.save();
-        v.show();
-    });
-    body->add(std::move(buttons)).column_span(2).fill_x().grow_x();
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { static_cast<SettingsEditView*>(context)->sheet_ = nullptr; },
-        this);
+    // Done is the main one: Enter in a field keeps what is typed.
+    sheet->add_action(done_action, "Done");
+    sheet->add_action(up_action, "Up");
+    sheet->add_action(down_action, "Down");
+    sheet->add_action(remove_action, "Remove");
+    show_sheet(std::move(sheet), std::move(fields));
 }
 
 void SettingsEditView::edit_section(std::size_t section) {
-    sq::gui::Popups* popups = sq::gui::popups_of(*this);
-    if (popups == nullptr || section >= sections_.size()) {
+    if (section >= sections_.size()) {
         return;
     }
-    auto body = std::make_unique<sq::gui::Table>();
-    fields_.clear();
-    body->add(std::make_unique<sq::gui::Label>("Title")).align(sq::gui::Alignment::start).pad(4.0F);
+    editing_section_ = section;
+    editing_entry_.reset();
+    auto sheet = std::make_unique<sq::gui::Sheet>();
+    sheet->set_title("Section");
+    sq::gui::Table& body = sheet->body();
+    body.add(std::make_unique<sq::gui::Label>("Title")).align(sq::gui::Alignment::start).pad(4.0F);
     auto field = std::make_unique<sq::gui::TextField>(sections_[section].title);
-    fields_.push_back(field.get());
-    body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
-    body->row();
-    auto buttons = std::make_unique<sq::gui::Table>();
-    const auto act = [&](std::string label, std::function<void()> then) {
-        buttons->add(std::make_unique<sq::gui::Button>(std::move(label), [then = std::move(then)] {
-                    const auto run = then;
-                    run();
-                }))
-            .fill_x()
-            .grow_x()
-            .pad(4.0F);
-    };
-    act("Up", [this, section] {
-        sections_[section].title = trimmed(fields_.front()->text());
-        close_sheet();
-        if (section > 0) {
-            std::swap(sections_[section], sections_[section - 1]);
+    std::vector<sq::gui::TextField*> fields{field.get()};
+    body.add(std::move(field)).fill_x().grow_x().pad(4.0F);
+    sheet->add_action(done_action, "Done");
+    sheet->add_action(up_action, "Up");
+    sheet->add_action(remove_action, "Remove");
+    show_sheet(std::move(sheet), std::move(fields));
+}
+
+void SettingsEditView::show_sheet(std::unique_ptr<sq::gui::Sheet> sheet,
+                                  std::vector<sq::gui::TextField*> fields) {
+    sheet->set_on_run(&SettingsEditView::sheet_ran, this);
+    if (sheets_.open(std::move(sheet), *this) != nullptr) {
+        fields_ = std::move(fields);
+    }
+}
+
+void SettingsEditView::sheet_ran(void* context, sq::gui::Sheet& /*sheet*/, std::uint32_t id) {
+    // The sheet is there until this returns: its fields are read first.
+    auto& self = *static_cast<SettingsEditView*>(context);
+    const auto action = static_cast<SheetAction>(id);
+    if (action != remove_action) {
+        self.keep_fields();
+    }
+    self.fields_.clear();
+    const std::size_t section = self.editing_section_;
+    auto& sections = self.sections_;
+    if (const std::optional<std::size_t> at = self.editing_entry_) {
+        const std::size_t entry = *at;
+        auto& list = sections[section].entries;
+        switch (action) {
+            case done_action:
+                break;
+            case up_action:
+                if (entry > 0) {
+                    std::swap(list[entry], list[entry - 1]);
+                } else if (section > 0) {  // into the section above, last
+                    sections[section - 1].entries.push_back(std::move(list[entry]));
+                    list.erase(list.begin());
+                }
+                break;
+            case down_action:
+                if (entry + 1 < list.size()) {
+                    std::swap(list[entry], list[entry + 1]);
+                } else if (section + 1 < sections.size()) {  // into the section below, first
+                    auto& below = sections[section + 1].entries;
+                    below.insert(below.begin(), std::move(list[entry]));
+                    list.pop_back();
+                }
+                break;
+            case remove_action:
+                list.erase(list.begin() + static_cast<std::ptrdiff_t>(entry));
+                break;
         }
-        save();
-        show();
-    });
-    act("Remove", [this, section] {
-        close_sheet();
-        sections_.erase(sections_.begin() + static_cast<std::ptrdiff_t>(section));
-        save();
-        show();
-    });
-    act("Done", [this, section] {
-        sections_[section].title = trimmed(fields_.front()->text());
-        close_sheet();
-        save();
-        show();
-    });
-    body->add(std::move(buttons)).column_span(2).fill_x().grow_x();
-    sheet_ = popups->open(
-        *this, std::make_unique<Sheet>(std::move(body)), sq::gui::root_bounds(*this),
-        sq::gui::PopupPlace::sheet,
-        [](void* context) noexcept { static_cast<SettingsEditView*>(context)->sheet_ = nullptr; },
-        this);
+    } else {
+        switch (action) {
+            case done_action:
+            case down_action:
+                break;
+            case up_action:
+                if (section > 0) {
+                    std::swap(sections[section], sections[section - 1]);
+                }
+                break;
+            case remove_action:
+                sections.erase(sections.begin() + static_cast<std::ptrdiff_t>(section));
+                break;
+        }
+    }
+    self.save();
+    self.show();
 }
 
 void SettingsEditView::make_preview() {
