@@ -379,6 +379,8 @@ public:
         return true;
     }
     void tapped(sq::gui::TextPosition at) override { vim_.tapped(at); }
+    /// No keyboard from a tap on help or a list (a link, an entry): nvim says.
+    [[nodiscard]] bool keyboard_on_tap() const noexcept override { return vim_.keyboard_on_tap(); }
     bool cut() override { return vim_.cut(); }
 
 private:
@@ -640,7 +642,7 @@ void close_where(const std::function<bool(std::size_t)>& keep) {
     if (open->vim != nullptr && !closed.empty()) {
         static_cast<void>(open->vim->close_buffers(closed, false));
         if (listed(closed, open->vim_path)) {
-            open->vim_path.clear();  // nvim shows an empty buffer now
+            open->vim_path.clear();  // nvim shows the tab before (its sq_buffer follows)
         }
     }
     open->files = std::move(kept);
@@ -2207,7 +2209,8 @@ void NativeCode::follow_vim() {
         }
     }
     // Buffers with no file wiped in nvim (:bwipeout, :cclose of a location
-    // list): their tabs close.
+    // list), and any buffer left with :q (no splits: :q shows the buffer
+    // before): their tabs close.
     if (std::vector<std::string> gone = vim->take_gone(); !gone.empty()) {
         close_where([files, &gone](std::size_t i) { return !listed(gone, files->files[i].path); });
         if (listed(gone, files->vim_path)) {
@@ -4066,15 +4069,20 @@ void NativeCode::open_commands() {
         return files != nullptr && files->vim != nullptr;
     }();
     auto hint = std::make_unique<sq::gui::Label>(
-        vim ? "Neovim's commands, and sqIDE's as :Sq…. A match fills the line."
-            : "Vim keys are off: sqIDE's :Sq… commands only. A match fills the line.");
+        vim ? "Search by name or group. A command tapped fills the line; hold a pin to move it."
+            : "Vim keys are off: sqIDE's :Sq… commands only. A command tapped fills the line.");
     hint->set_muted(true);
     hint->set_overflow(sq::gui::TextOverflow::wrap);
     body.add(std::move(hint)).fill_x().grow_x().pad(4.0F);
     body.row();
-    body.add(std::make_unique<CommandList>(line_, field, [this] { close_sheet(); }))
+    std::vector<std::string> own;
+    own.reserve(commands_.size());
+    for (const Command& command : commands_) {
+        own.push_back(command.name);
+    }
+    body.add(std::make_unique<CommandTree>(line_, field, std::move(own)))
         .fill()
-        .grow();  // what the sheet has left, when the keyboard is up
+        .grow();  // the pane: what the sheet has left, when the keyboard is up too
     sheet->add_action(run_line_action, "Run");
     sheet->add_action(pin_line_action, "Pin", {.stays = true});
     sheet->add_close();

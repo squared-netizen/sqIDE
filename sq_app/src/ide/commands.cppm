@@ -1,6 +1,7 @@
 // sqIDE: Code's commands, as Neovim has them. The Commands sheet is a ':'
-// line: what is typed is completed as Tab completes it after ':' (a match
-// tapped is put in), Run runs it as typed after ':', Pin keeps it in the
+// line over a tree of every command by group, which the line searches (a
+// line with an argument: what Tab completes it to after ':'); a command
+// tapped is put in, Run runs it as typed after ':', Pin keeps it in the
 // right drawer. sqIDE's own commands are Ex commands too (`:SqBuild`,
 // `:SqProblems`), so one name works in the sheet, after ':' in the code and
 // in a pin. With Vim keys off there is no nvim: the line completes and runs
@@ -56,13 +57,23 @@ public:
     virtual void run(std::string_view line) = 0;
 };
 
-/// The sheet's list under its line: the pins (a box to unpin, the line to
-/// run, arrows to move it) while the line is empty; what the line completes
-/// to while it is not, each match put into the line when tapped.
-class CommandList final : public sq::gui::Widget {
+/// The sheet's pane under its line: every command in a tree by group
+/// (Pinned, File, Edit, Code, Refactor, Build, Debug, Git, Go to, App, and
+/// Neovim's own by kind, with All), a group's commands shown when it is
+/// tapped open. What is typed searches it: a command shows when each word
+/// is in its name or its group's, so "git" shows Git's commands and
+/// "neovim buf" Neovim's buffer ones. Once the line has an argument, the
+/// tree is what the line completes to. A command tapped is put into the
+/// line, Run runs it; a pin held offers Unpin, Move up and Move down.
+class CommandTree final : public sq::gui::Widget, private sq::gui::TreeModel {
 public:
-    /// `ran`: the sheet closes (a pin tapped), before the line runs.
-    CommandList(ExLine& ex, sq::gui::TextField& line, std::function<void()> ran);
+    /// `own`: sqIDE's own commands' names (`SqBuild`), each under its group.
+    CommandTree(ExLine& ex, sq::gui::TextField& line, std::vector<std::string> own);
+    ~CommandTree() override;
+    CommandTree(const CommandTree&) = delete;
+    CommandTree& operator=(const CommandTree&) = delete;
+    CommandTree(CommandTree&&) = delete;
+    CommandTree& operator=(CommandTree&&) = delete;
 
     [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
                                                const sq::gui::Skin& skin) const override;
@@ -70,18 +81,43 @@ public:
     void act(double delta_seconds) override;
 
 private:
+    /// A row: a group (a branch) or a command, a pin, a match (a leaf).
+    struct Node {
+        std::string text;
+        std::uint64_t parent = TreeModel::root;
+        bool branch = false;
+        bool open = false;
+        /// A leaf's: what it puts into the line; a pin's index in the pins + 1.
+        std::string line{};
+        std::size_t pin = 0;
+    };
+
+    void children(sq::gui::Tree& tree, std::uint64_t parent, sq::gui::TreeChildren& out) override;
+    void activated(sq::gui::Tree& tree, std::uint64_t id) override;
+    void held(sq::gui::Tree& tree, std::uint64_t id, float x, float y) override;
+    static void pin_chosen(void* context, std::uint32_t choice);
+
     void fill();
+    /// Add a group under `parent` (0: the top) with `names`, those that pass
+    /// the search; none: no group. Its id.
+    std::uint64_t group(std::string title, std::uint64_t parent,
+                        const std::vector<std::string>& names, bool open);
 
     ExLine& ex_;
     sq::gui::TextField& line_;
-    std::function<void()> ran_;
-    Scroller* scroller_ = nullptr;
-    sq::gui::Table* rows_ = nullptr;  ///< the scroller's content: how tall the list wants to be
-    std::string asked_;               ///< the line last asked about
-    bool asking_ = false;             ///< an answer still to come
-    std::vector<std::string> matches_;
-    std::uint64_t generation_ = 0;  ///< the preferences', as the pins were shown
+    std::vector<std::string> own_;
+    sq::gui::Tree* tree_ = nullptr;
+    std::vector<Node> nodes_;           ///< id - 1 is the index
+    std::vector<std::string> nvim_{};   ///< every Ex command nvim has, once asked
+    bool asked_all_ = false;            ///< nvim's list asked for
+    std::string asked_;                 ///< the line last asked about (an argument's)
+    std::string shown_;                 ///< the line the tree was made for
+    bool asking_ = false;               ///< an answer still to come
+    std::vector<std::string> matches_;  ///< what the line with an argument completes to
+    std::uint64_t generation_ = 0;      ///< the preferences', as the pins were shown
     bool dirty_ = true;
+    std::size_t held_pin_ = 0;                   ///< the pin held (its index + 1)
+    sq::gui::ContextMenu* pin_menu_ = nullptr;  ///< open while a pin is held
 };
 
 /// The right drawer's content: Commands… (the sheet), then the pins, each

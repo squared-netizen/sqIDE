@@ -148,15 +148,22 @@ Code → "Vim in the terminal-grid view", off).
   (Delete asks once more, in a second menu). A tap away closes a menu; its
   keys are the menu's own (j, k, Enter, an item's letter, Escape or q).
 - **The right drawer:** blank but for Commands… and what you pinned there:
-  nothing is pinned for you. Commands… is a sheet with a `:` line. Typed,
-  it lists what nvim's `getcompletion()` gives for it, Ex commands,
-  options, paths, help tags, so the sheet knows what `:` knows; a match
-  fills the line, Run (or Enter) runs it as typed after `:`, so its
-  messages and history are nvim's. sqIDE's own commands are nvim user
-  commands, `:SqBuild`, `:SqSave`, `:SqProblems` and the rest, that tell
-  sqIDE back (`sq_command`): one name, typed or tapped. Pin keeps the line
-  as a button in the drawer (`code.pins`); empty, the sheet lists the pins
-  to reorder and unpin. With Vim keys off, the line knows only the `:Sq`
+  nothing is pinned for you. Commands… is a sheet: a `:` line on top, a
+  search, and under it a full pane of every command in a tree by group:
+  Pinned, File, Edit, Code, Refactor, Build, Debug, Git, Go to, App, then
+  Neovim's own (Files, Buffers, Search and replace, Lists, Undo, Marks and
+  jumps, Help, Settings, Folds and views, and All, every Ex command nvim's
+  `getcompletion()` has). Typed, the line searches it: a command shows
+  when each word is in its name or its group's, so `git` shows Git's and
+  `neovim buf` Neovim's buffer commands. Once the line has an argument, the
+  pane is what nvim completes it to (options, paths, help tags), so the
+  sheet knows what `:` knows. A command tapped fills the line; Run (or
+  Enter) runs it as typed after `:`, so its messages and history are
+  nvim's. sqIDE's own commands are nvim user commands, `:SqBuild`,
+  `:SqSave`, `:SqProblems` and the rest, that tell sqIDE back
+  (`sq_command`): one name, typed or tapped. Pin keeps the line as a button
+  in the drawer (`code.pins`); a pin held in the pane offers Unpin, Move
+  up and Move down. With Vim keys off, the pane has only the `:Sq`
   commands.
 - **Refactors:** `:SqReplace` changes a pattern in every file of the
   workspace; `:SqRefactor NAME ARGS` runs one of sqedit's recipes, refactors
