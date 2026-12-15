@@ -388,7 +388,7 @@ private:
     std::string debug_opened_;
     /// The Variables sheet, while it is the one open: made again as the debugger answers.
     const sq::gui::Widget* variables_sheet_ = nullptr;
-    sq::gui::Sheet* sheet_ = nullptr;
+    sq::gui::SheetSlot sheets_;  ///< the one sheet open (the slot closes it when Code goes)
     /// What the open sheet's actions need beside its field: where Rename
     /// was asked, the line whose problems show, Find's line of what it found.
     sq::gui::TextPosition rename_at_{};

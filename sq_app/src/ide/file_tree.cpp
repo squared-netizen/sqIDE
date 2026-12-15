@@ -99,9 +99,6 @@ FileTree::FileTree(sq::Stage& stage, std::string root, Open open, Moved moved)
 
 FileTree::~FileTree() {
     if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
-        if (sheet_ != nullptr) {
-            popups->close(*sheet_);
-        }
         if (menu_ != nullptr) {
             popups->close(*menu_);
         }
@@ -353,22 +350,8 @@ void FileTree::ask_name(std::string title, std::string start,
     sheet->add_action(0, "OK");
     sheet->add_close("Cancel");
     sheet->set_on_run(&FileTree::named, this);
-    if (sheet_ != nullptr) {
-        sheet_->close();
-    }
     name_then_ = std::move(then);
-    sheet_ = sq::gui::Sheet::open(
-        std::move(sheet), *this,
-        [](void* context) noexcept {
-            // One asked to close in a tap goes after it, when the next may be
-            // open already: forgotten only when it is this one.
-            auto* self = static_cast<FileTree*>(context);
-            sq::gui::Popups* popups = sq::gui::popups_of(*self);
-            if (self->sheet_ != nullptr && (popups == nullptr || !popups->is_open(*self->sheet_))) {
-                self->sheet_ = nullptr;
-            }
-        },
-        this);
+    static_cast<void>(sheets_.open(std::move(sheet), *this));  // the last one closes
 }
 
 void FileTree::named(void* context, sq::gui::Sheet& sheet, std::uint32_t /*id*/) {

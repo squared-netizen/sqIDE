@@ -143,7 +143,7 @@ private:
     Open open_;
     Moved moved_;
     Scroller* scroller_ = nullptr;
-    sq::gui::Sheet* sheet_ = nullptr;
+    sq::gui::SheetSlot sheets_;  ///< the name sheet, while open
     /// What the name sheet open does with the name.
     std::function<void(const std::string& name)> name_then_;
     sq::gui::ContextMenu* menu_ = nullptr;  ///< the context menu, while open

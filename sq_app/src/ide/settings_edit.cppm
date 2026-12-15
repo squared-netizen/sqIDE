@@ -61,7 +61,12 @@ private:
     void rebuild();
     void edit_entry(std::size_t section, std::size_t entry);
     void edit_section(std::size_t section);
-    void close_sheet();
+    /// What the open sheet's fields hold, kept in the entry or section it edits.
+    void keep_fields();
+    /// `sheet` opened (the last one closes), its fields in Entry's order.
+    void show_sheet(std::unique_ptr<sq::gui::Sheet> sheet, std::vector<sq::gui::TextField*> fields);
+    enum SheetAction : std::uint32_t { done_action = 1, up_action, down_action, remove_action };
+    static void sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id);
     void make_preview();
 
     sq::Stage& stage_;
@@ -74,8 +79,10 @@ private:
     bool message_is_error_ = false;
     bool previewing_ = false;
     bool show_soon_ = false;
-    sq::gui::Widget* sheet_ = nullptr;  ///< the open sheet, while open
-    std::vector<sq::gui::TextField*> fields_;  ///< the sheet's, in Entry's order
+    sq::gui::SheetSlot sheets_;                 ///< an entry's or a section's sheet
+    std::vector<sq::gui::TextField*> fields_;   ///< the open sheet's, in Entry's order
+    std::size_t editing_section_ = 0;           ///< what the open sheet edits
+    std::optional<std::size_t> editing_entry_;  ///< none: the section itself
     std::optional<sq::preferences::Preferences> scratch_;
     std::optional<sq::SettingsFile> preview_file_;
     std::optional<sq::Settings> preview_;

@@ -151,12 +151,10 @@ private:
     void ask_remove(const Card& card);
     /// Clone: a sheet that asks for a git URL.
     void ask_clone();
-    /// Enter in the URL: cloned after this event, as Clone would.
-    static void clone_committed(void* context, sq::gui::TextField& field) noexcept;
-    /// The sheet open (each button closes it first), and a button on it.
-    void show_sheet(std::unique_ptr<sq::gui::Table> body);
-    [[nodiscard]] std::unique_ptr<sq::gui::Button> choice(std::string label,
-                                                          std::function<void()> then);
+    /// A sheet titled `title`, its actions told to sheet_ran.
+    [[nodiscard]] std::unique_ptr<sq::gui::Sheet> new_sheet(std::string_view title);
+    enum SheetAction : std::uint32_t { open_action = 1, clone_action, remove_action };
+    static void sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id);
 
     sq::Stage& stage_;
     Drawers drawers_;
@@ -165,11 +163,10 @@ private:
     std::uint64_t sequence_ = 0;
     bool have_cards_ = false;
     std::vector<Card> cards_;
-    std::string message_;               ///< square's error, or "no workspaces"
-    std::string said_;                  ///< what a change to the cards said (an export, a delete)
-    sq::gui::Widget* sheet_ = nullptr;  ///< a card's sheet, while open
-    sq::gui::TextField* clone_url_ = nullptr;  ///< the Clone sheet's field, while it is open
-    bool clone_soon_ = false;                  ///< Clone (or Enter) pressed: done after this event
+    std::string message_;        ///< square's error, or "no workspaces"
+    std::string said_;           ///< what a change to the cards said (an export, a delete)
+    Card asked_;                 ///< the card its sheet is about
+    sq::gui::SheetSlot sheets_;  ///< a card's sheet, Delete's or Clone's
 };
 
 /// The screen: the root of sqIDE's stack.

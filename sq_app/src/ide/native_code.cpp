@@ -820,9 +820,6 @@ NativeCode::~NativeCode() {
         file->scroll_y = view_->scroll_y();
     }
     if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
-        if (sheet_ != nullptr) {
-            popups->close(*sheet_);
-        }
         if (tab_menu_ != nullptr) {
             popups->close(*tab_menu_);
         }
@@ -1557,21 +1554,8 @@ std::unique_ptr<sq::gui::Sheet> NativeCode::new_sheet(std::string_view title) {
 }
 
 void NativeCode::show_sheet(std::unique_ptr<sq::gui::Sheet> sheet) {
-    close_sheet();
-    find_said_ = nullptr;
-    sheet_ = sq::gui::Sheet::open(
-        std::move(sheet), *this,
-        [](void* context) noexcept {
-            // The one asked to close in a tap goes after the tap, when the
-            // next may be open already: forgotten only when it is this one.
-            auto* self = static_cast<NativeCode*>(context);
-            sq::gui::Popups* popups = sq::gui::popups_of(*self);
-            if (self->sheet_ != nullptr && (popups == nullptr || !popups->is_open(*self->sheet_))) {
-                self->sheet_ = nullptr;
-                self->find_said_ = nullptr;
-            }
-        },
-        this);
+    find_said_ = nullptr;  // open_find sets it again for its own
+    static_cast<void>(sheets_.open(std::move(sheet), *this));
 }
 
 void NativeCode::show_closable(std::unique_ptr<sq::gui::Sheet> sheet) {
@@ -1580,10 +1564,7 @@ void NativeCode::show_closable(std::unique_ptr<sq::gui::Sheet> sheet) {
 }
 
 void NativeCode::close_sheet() {
-    if (sq::gui::Popups* popups = sq::gui::popups_of(*this);
-        popups != nullptr && sheet_ != nullptr) {
-        popups->close(*sheet_);
-    }
+    sheets_.close();
 }
 
 void NativeCode::sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id) {
@@ -2277,7 +2258,8 @@ void NativeCode::follow_debugger() {
             show_status("Debugger: " + dap->refused());
         }
         // The Variables sheet, while open, made again with what came.
-        if (sheet_ != nullptr && sheet_ == variables_sheet_ && dap->state() == State::stopped) {
+        if (sheets_.get() != nullptr && sheets_.get() == variables_sheet_ &&
+            dap->state() == State::stopped) {
             show_variables();
         }
     }
@@ -2502,7 +2484,7 @@ void NativeCode::show_variables() {
     static_cast<void>(scroll->set_content(std::move(rows)));
     sheet->body().add(std::move(scroll)).fill().grow();
     show_closable(std::move(sheet));
-    variables_sheet_ = sheet_;
+    variables_sheet_ = sheets_.get();
 }
 
 void NativeCode::show_debug_output() {
