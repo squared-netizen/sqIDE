@@ -3034,16 +3034,23 @@ void NativeCode::open_find() {
             if (OpenFiles* files = current(); vim_has(files, *view_)) {
                 // The search set to it, then nvim's cgn: the one at the
                 // cursor, else the next, changed (and . does it again).
-                const std::string pattern = vim_pattern(what, 0);
-                std::string quoted;
-                for (const char c : pattern) {
-                    quoted += c;
-                    if (c == '\'') {
-                        quoted += '\'';
-                    }
-                }
-                static_cast<void>(
-                    vim_keys(":let @/='" + as_keys(quoted) + "'<CR>cgn" + as_keys(with) + "<Esc>"));
+                // Asked in one Lua call, and only when there is one: typed
+                // keys after a cgn that found nothing would run as Normal
+                // mode commands (a replacement "dd" deleting a line).
+                static constexpr std::string_view lua = R"lua(
+local pattern, with = ...
+vim.fn.setreg('/', pattern)
+if vim.fn.search(pattern, 'cnw') == 0 then
+  vim.api.nvim_echo({ { 'E486: Pattern not found: ' .. pattern, 'ErrorMsg' } }, true, {})
+  return
+end
+vim.cmd('normal! cgn' .. with)
+)lua";
+                using sq::data::JsonValue;
+                files->vim->client().notify(
+                    "nvim_exec_lua",
+                    {JsonValue(lua), JsonValue(JsonValue::Array{JsonValue(vim_pattern(what, 0)),
+                                                                JsonValue(with)})});
                 said->set_text({});
                 return;
             }
