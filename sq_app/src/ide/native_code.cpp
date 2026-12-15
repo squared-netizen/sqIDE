@@ -197,7 +197,8 @@ sq::text::PatternResult<void> each_match(const sq::gui::TextModel& model,
             at = f.at.column + f.size;
         } else {
             // An empty match: nothing to select; on a character.
-            at = found.end + (found.end < text.size() ? sq::text::decode_utf8(text, found.end).second : 1);
+            at = found.end +
+                 (found.end < text.size() ? sq::text::decode_utf8(text, found.end).second : 1);
         }
     }
     return {};
@@ -205,8 +206,8 @@ sq::text::PatternResult<void> each_match(const sq::gui::TextModel& model,
 
 /// The first match at or after `from`, going on past the end from the top.
 sq::text::PatternResult<std::optional<Found>> pattern_after(const sq::gui::TextModel& model,
-                                                           const sq::text::Pattern& pattern,
-                                                           sq::gui::TextPosition from) {
+                                                            const sq::text::Pattern& pattern,
+                                                            sq::gui::TextPosition from) {
     const std::size_t lines = model.line_count();
     for (std::size_t k = 0; k <= lines && lines > 0; ++k) {
         const std::size_t line = (from.line + k) % lines;
@@ -230,8 +231,8 @@ sq::text::PatternResult<std::optional<Found>> pattern_after(const sq::gui::TextM
 
 /// The last match starting before `before`, going on back past the top from the end.
 sq::text::PatternResult<std::optional<Found>> pattern_before(const sq::gui::TextModel& model,
-                                                            const sq::text::Pattern& pattern,
-                                                            sq::gui::TextPosition before) {
+                                                             const sq::text::Pattern& pattern,
+                                                             sq::gui::TextPosition before) {
     const std::size_t lines = model.line_count();
     if (lines == 0) {
         return std::optional<Found>{};
@@ -259,9 +260,9 @@ sq::text::PatternResult<std::optional<Found>> pattern_before(const sq::gui::Text
 
 /// Each match of `pattern` in `model`, with what `with` makes of it, the
 /// last first (so the earlier ones' places still hold when made in turn).
-sq::text::PatternResult<std::vector<sq::code::TextEdit>> pattern_edits(const sq::gui::TextModel& model,
-                                                               const sq::text::Pattern& pattern,
-                                                               const sq::text::Replacement& with) {
+sq::text::PatternResult<std::vector<sq::code::TextEdit>> pattern_edits(
+    const sq::gui::TextModel& model, const sq::text::Pattern& pattern,
+    const sq::text::Replacement& with) {
     std::vector<sq::code::TextEdit> edits;
     for (std::size_t line = 0; line < model.line_count(); ++line) {
         sq::text::PatternResult<void> failed{};
@@ -289,8 +290,8 @@ sq::text::PatternResult<std::vector<sq::code::TextEdit>> pattern_edits(const sq:
 [[nodiscard]] std::string pattern_said(const sq::text::PatternError& error, std::string_view source,
                                        std::string_view kind) {
     const sq::text::TextPlace place = sq::text::text_place(source, error.at);
-    return std::string(kind) + " " + std::to_string(place.line) + ":" + std::to_string(place.column) +
-           ": " + error.what();
+    return std::string(kind) + " " + std::to_string(place.line) + ":" +
+           std::to_string(place.column) + ": " + error.what();
 }
 
 /// `text` as Vim's pattern for itself (very nomagic: only a backslash is special),
@@ -1725,6 +1726,20 @@ void NativeCode::sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t i
     sq::gui::TextField* field = sheet.field();
     const std::string typed = field != nullptr ? field->text() : std::string();
     switch (static_cast<SheetAction>(id)) {
+        case preview_replace_action: {
+            if (self.replace_what_ == nullptr || self.replace_with_ == nullptr) {
+                return;
+            }
+            std::string what = self.replace_what_->text();
+            std::string with = self.replace_with_->text();
+            self.replace_what_ = nullptr;
+            self.replace_with_ = nullptr;
+            self.plan_replace(std::move(what), std::move(with), self.find_pattern_);
+            return;
+        }
+        case apply_replace_action:
+            self.apply_replace();
+            return;
         case rename_action: {
             OpenFiles* files = current();
             const OpenFile* shown = shown_file();
@@ -2868,6 +2883,7 @@ void NativeCode::make_commands() {
         {"SqGitHistory", [this] { ask_git("log"); }},
         {"SqLine", [this] { go_to_line(); }},
         {"SqFind", [this] { open_find(); }},
+        {"SqReplace", [this] { ask_replace(); }},
         {"SqDefinition", [this] { go_to_definition(); }},
         {"SqReferences", [this] { find_references(); }},
         {"SqSymbols", [this] { find_outline(); }},
@@ -2955,7 +2971,8 @@ void NativeCode::find_pattern_next(std::string_view what, bool back, sq::gui::La
     // the one after it.
     const sq::gui::TextPosition after =
         vim ? sq::gui::TextPosition{start.line, start.column + 1} : end;
-    auto found = back ? pattern_before(*model, *pattern, start) : pattern_after(*model, *pattern, after);
+    auto found =
+        back ? pattern_before(*model, *pattern, start) : pattern_after(*model, *pattern, after);
     if (!found.has_value()) {
         said.set_text(std::string("Pattern: ") + found.error().what());
         return;
@@ -3065,8 +3082,9 @@ void NativeCode::replace_pattern(std::string_view what, std::string_view with, b
 for _, e in ipairs(...) do
   vim.api.nvim_buf_set_text(0, e[1], e[2], e[3], e[4], vim.split(e[5], "\n", { plain = true }))
 end)";
-        files->vim->client().notify("nvim_exec_lua",
-                                    {JsonValue(lua), JsonValue(JsonValue::Array{JsonValue(std::move(list))})});
+        files->vim->client().notify(
+            "nvim_exec_lua",
+            {JsonValue(lua), JsonValue(JsonValue::Array{JsonValue(std::move(list))})});
     } else {
         // Every edit at once, as a rename's are: one undo step, and only the
         // lines they touch made again.
@@ -3083,6 +3101,297 @@ end)";
     } else {
         said.set_text({});
     }
+}
+
+namespace {
+/// :SqReplace's look through a workspace: its files, not those under a
+/// folder that starts with '.' (.git, .cache) or its build folder, and not
+/// a file too large to be source or that holds a NUL (a binary).
+constexpr std::size_t replace_most_files = 20000;
+constexpr std::uintmax_t replace_largest_file = std::uintmax_t{8} << 20U;
+constexpr std::size_t replace_lines_shown = 300;
+
+/// `text`'s changes, as edits at lines and columns (bytes), in order.
+std::vector<sq::code::TextEdit> as_edits(std::string_view text,
+                                         const std::vector<sq::text::TextChange>& changes) {
+    std::vector<sq::code::TextEdit> edits;
+    edits.reserve(changes.size());
+    std::size_t line = 0;
+    std::size_t line_start = 0;
+    std::size_t scanned = 0;
+    const auto place = [&](std::size_t at) {
+        for (; scanned < at; ++scanned) {
+            if (text[scanned] == '\n') {
+                ++line;
+                line_start = scanned + 1;
+            }
+        }
+        return sq::gui::TextPosition{line, at - line_start};
+    };
+    for (const sq::text::TextChange& c : changes) {
+        const sq::gui::TextPosition from = place(static_cast<std::size_t>(c.begin));
+        const sq::gui::TextPosition to = place(static_cast<std::size_t>(c.end));
+        edits.push_back({.from = from, .to = to, .text = c.text});
+    }
+    return edits;
+}
+
+/// A change as the preview shows it: where, what goes, what comes.
+std::string change_line(std::string_view name, std::size_t line, std::string_view old_text,
+                        std::string_view new_text) {
+    constexpr std::size_t most = 40;
+    const auto cut = [](std::string_view s) {
+        std::string out;
+        for (const char c : s.substr(0, most)) {
+            out += c == '\n' ? ' ' : c;
+        }
+        return s.size() > most ? out + "..." : out;
+    };
+    return std::string(name) + ":" + std::to_string(line + 1) + "  " + cut(old_text) + " -> " +
+           cut(new_text);
+}
+
+}  // namespace
+
+void NativeCode::ask_replace() {
+    if (shown_workspace.empty()) {
+        return;
+    }
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->close();
+    }
+    save_all();  // what is planned over is what is shown (nvim writes while this is typed)
+    std::string selected = view_->model() != nullptr ? view_->selected_text() : std::string();
+    if (selected.find('\n') != std::string::npos) {
+        selected.clear();
+    }
+    auto sheet = new_sheet("Replace in every file");
+    sq::gui::Table* body = &sheet->body();
+    auto what = std::make_unique<sq::gui::TextField>(std::move(selected));
+    replace_what_ = what.get();
+    body->add(std::move(what)).fill_x().grow_x().pad(4.0F);
+    body->row();
+    body->add(std::make_unique<sq::gui::Label>("Replace with"))
+        .fill_x()
+        .grow_x()
+        .align(sq::gui::Alignment::start);
+    body->row();
+    auto with = std::make_unique<sq::gui::TextField>();
+    replace_with_ = with.get();
+    body->add(std::move(with)).fill_x().grow_x().pad(4.0F);
+    body->row();
+    auto pattern_box = std::make_unique<sq::gui::CheckBox>("Pattern", find_pattern_);
+    pattern_box->set_on_change([this](bool on) { find_pattern_ = on; });
+    body->add(std::move(pattern_box)).align(sq::gui::Alignment::start).pad(4.0F);
+    sheet->add_action(preview_replace_action, "Preview");
+    sheet->add_close("Cancel");
+    show_sheet(std::move(sheet));
+}
+
+void NativeCode::plan_replace(std::string what, std::string with, bool pattern) {
+    if (what.empty() || shown_workspace.empty()) {
+        return;
+    }
+    // Checked here, so a mistake is said at once: the thread compiles its own.
+    if (pattern) {
+        if (auto p = sq::text::Pattern::compile(what); !p.has_value()) {
+            show_note("Not replaced", pattern_said(p.error(), what, "Pattern"));
+            return;
+        }
+    }
+    if (auto r = sq::text::Replacement::compile(with); !r.has_value()) {
+        show_note("Not replaced", pattern_said(r.error(), with, "Replacement"));
+        return;
+    }
+    save_all();
+    if (replace_worker_.joinable()) {
+        replace_worker_.request_stop();
+        replace_worker_.join();
+    }
+    auto plan = std::make_shared<ReplacePlan>();
+    replace_plan_ = plan;
+    show_status("Looking through the files...");
+    replace_worker_ = std::jthread([plan, root = shown_workspace, what = std::move(what),
+                                    with = std::move(with), pattern](const std::stop_token& stop) {
+        namespace fs = std::filesystem;
+        auto compiled =
+            pattern ? sq::text::Pattern::compile(what)
+                    : sq::text::PatternResult<sq::text::Pattern>(sq::text::Pattern::literal(what));
+        auto replacement = sq::text::Replacement::compile(with);
+        if (!compiled.has_value() || !replacement.has_value()) {
+            plan->done = true;
+            return;
+        }
+        const std::string inside = root + "/";
+        std::error_code error;
+        std::vector<std::string> paths;
+        for (auto it = fs::recursive_directory_iterator(
+                 root, fs::directory_options::skip_permission_denied, error);
+             !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
+            if (stop.stop_requested()) {
+                plan->done = true;
+                return;
+            }
+            const std::string name = it->path().filename().string();
+            if (it->is_directory(error)) {
+                if (name.starts_with(".") || (it.depth() == 0 && name == "build")) {
+                    it.disable_recursion_pending();
+                }
+                continue;
+            }
+            if (!it->is_regular_file(error) || it->file_size(error) > replace_largest_file) {
+                continue;
+            }
+            if (paths.size() == replace_most_files) {
+                plan->cut = true;
+                break;
+            }
+            paths.push_back(it->path().string());
+        }
+        std::ranges::sort(paths);
+        for (const std::string& path : paths) {
+            if (stop.stop_requested()) {
+                break;
+            }
+            ++plan->looked_at;
+            std::ifstream in(path, std::ios::binary);
+            std::string text(std::istreambuf_iterator<char>(in), {});
+            if (!in.good() && !in.eof()) {
+                continue;
+            }
+            if (text.find('\0') != std::string::npos) {
+                continue;  // a binary
+            }
+            auto changes = sq::text::plan_changes(text, *compiled, *replacement);
+            if (!changes.has_value()) {
+                const sq::text::PatternErrorCode code = changes.error().code;
+                const bool in_with = code == sq::text::PatternErrorCode::NoSuchCaptureNumber ||
+                                     code == sq::text::PatternErrorCode::NoSuchCaptureName;
+                plan->failed = (path.starts_with(inside) ? path.substr(inside.size()) : path) +
+                               ": " + (in_with ? "replacement: " : "pattern: ") +
+                               changes.error().what();
+                plan->files.clear();
+                break;
+            }
+            if (changes->empty()) {
+                continue;
+            }
+            PlannedFile file{
+                .path = path, .stamp = sq::text::stamp_of(text), .edits = as_edits(text, *changes)};
+            const std::string_view name =
+                std::string_view(path).substr(path.starts_with(inside) ? inside.size() : 0);
+            for (std::size_t i = 0; i < changes->size() && plan->shown.size() < replace_lines_shown;
+                 ++i) {
+                const sq::text::TextChange& c = (*changes)[i];
+                plan->shown.push_back(
+                    change_line(name, file.edits[i].from.line,
+                                std::string_view(text).substr(c.begin, c.end - c.begin), c.text));
+            }
+            plan->count += changes->size();
+            plan->files.push_back(std::move(file));
+        }
+        plan->done = true;
+    });
+    request_frame_in(0.05);
+}
+
+void NativeCode::follow_replace() {
+    if (replace_plan_ == nullptr) {
+        return;
+    }
+    if (!replace_plan_->done) {
+        request_frame_in(0.05);
+        return;
+    }
+    replace_worker_.join();
+    show_status({});
+    const ReplacePlan& plan = *replace_plan_;
+    if (!plan.failed.empty()) {
+        show_note("Not replaced", plan.failed);
+        replace_plan_.reset();
+        return;
+    }
+    if (plan.count == 0) {
+        show_note("Nothing to replace",
+                  "No file of the " + std::to_string(plan.looked_at) + " looked through has it." +
+                      (plan.cut ? " (Only the first " + std::to_string(replace_most_files) +
+                                      " files are looked through.)"
+                                : std::string()));
+        replace_plan_.reset();
+        return;
+    }
+    auto sheet = new_sheet(
+        std::to_string(plan.count) + (plan.count == 1 ? " change in " : " changes in ") +
+        std::to_string(plan.files.size()) + (plan.files.size() == 1 ? " file" : " files"));
+    auto rows = std::make_unique<sq::gui::Table>();
+    for (const std::string& line : plan.shown) {
+        auto label = std::make_unique<sq::gui::Label>(line);
+        label->set_overflow(sq::gui::TextOverflow::ellipsis);
+        rows->add(std::move(label)).fill_x().grow_x().align(sq::gui::Alignment::start).pad(2.0F);
+        rows->row();
+    }
+    if (plan.count > plan.shown.size()) {
+        auto more = std::make_unique<sq::gui::Label>(
+            "and " + std::to_string(plan.count - plan.shown.size()) + " more");
+        more->set_muted(true);
+        rows->add(std::move(more)).fill_x().grow_x().align(sq::gui::Alignment::start);
+        rows->row();
+    }
+    if (plan.cut) {
+        auto cut = std::make_unique<sq::gui::Label>(
+            "Only the first " + std::to_string(replace_most_files) + " files were looked through.");
+        cut->set_muted(true);
+        rows->add(std::move(cut)).fill_x().grow_x().align(sq::gui::Alignment::start);
+        rows->row();
+    }
+    auto scroll = std::make_unique<sq::gui::ScrollPane>();
+    static_cast<void>(scroll->set_content(std::move(rows)));
+    sheet->body().add(std::move(scroll)).fill().grow();
+    sheet->add_action(apply_replace_action, "Replace");
+    sheet->add_close("Cancel");
+    show_sheet(std::move(sheet));
+}
+
+void NativeCode::apply_replace() {
+    if (replace_plan_ == nullptr || !replace_plan_->done) {
+        return;
+    }
+    const std::shared_ptr<ReplacePlan> plan = std::exchange(replace_plan_, nullptr);
+    // Every file still as it was planned, or none changed: a file written
+    // since (here, by git, by a formatter) would take edits at wrong places.
+    std::vector<std::string> moved;
+    for (const PlannedFile& file : plan->files) {
+        std::ifstream in(file.path, std::ios::binary);
+        const std::string text(std::istreambuf_iterator<char>(in), {});
+        if (sq::text::stamp_of(text) != file.stamp) {
+            moved.push_back(workspace_name(file.path));
+        }
+    }
+    if (OpenFiles* files = current(); files != nullptr && !vim_has(files, *view_)) {
+        for (const OpenFile& open : files->files) {
+            if (open.text->modified() &&
+                std::ranges::contains(plan->files, open.path, &PlannedFile::path)) {
+                moved.push_back(workspace_name(open.path));
+            }
+        }
+    }
+    if (!moved.empty()) {
+        std::string names;
+        for (const std::string& name : moved) {
+            names += names.empty() ? name : ", " + name;
+        }
+        show_note("Nothing replaced", "These files changed since the preview: " + names +
+                                          ". Preview again (:SqReplace).");
+        return;
+    }
+    std::vector<sq::code::LspEdit> edits;
+    edits.reserve(plan->count);
+    for (PlannedFile& file : plan->files) {
+        for (sq::code::TextEdit& edit : file.edits) {
+            edits.push_back({.path = file.path, .edit = std::move(edit)});
+        }
+    }
+    apply_edits(std::move(edits));
 }
 
 void NativeCode::open_find() {
@@ -3873,6 +4182,7 @@ void NativeCode::act(double delta_seconds) {
     follow_vim_popup();
     follow_git();
     follow_debugger();
+    follow_replace();
     if (OpenFiles* files = current()) {
         const OpenFile* file = shown_file();
         const auto debug = debugging.find(shown_workspace);
