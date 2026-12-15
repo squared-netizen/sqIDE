@@ -467,6 +467,9 @@ private:
         std::atomic<bool> done = false;
     };
     std::shared_ptr<ReplacePlan> replace_plan_;
+    /// Where the last refactor failed, when sqedit named a recipe's or a
+    /// grammar's line: shown with the build's and clangd's in Problems.
+    std::vector<sq::code::BuildProblem> refactor_problems_;
     /// sqedit's recipes, as recipe.list gives them.
     struct Recipe {
         std::string name;

@@ -1616,6 +1616,61 @@ namespace {
     return found;
 }
 
+/// Where a refactor's failure is, when sqedit names a place in a recipe
+/// file or a grammar ("grammars/cpp.peg:3:7: expected ')'"): the innermost
+/// such place, made absolute, and the message after it.
+[[nodiscard]] std::optional<sq::code::BuildProblem> refactor_problem(std::string_view said,
+                                                                     const std::string& workspace) {
+    std::size_t best = std::string_view::npos;
+    std::size_t after = 0;  // where the place's ':' after the file name is
+    for (const std::string_view end : {std::string_view(".peg:"), std::string_view(".lua:")}) {
+        const std::size_t at = said.rfind(end);
+        if (at != std::string_view::npos && (best == std::string_view::npos || at > best)) {
+            best = at;
+            after = at + end.size() - 1;
+        }
+    }
+    if (best == std::string_view::npos) {
+        return std::nullopt;
+    }
+    std::size_t start = best;
+    while (start > 0 && said[start - 1] != ' ') {
+        --start;
+    }
+    sq::code::BuildProblem p;
+    p.path = std::string(said.substr(start, after - start));
+    std::size_t i = after;
+    const auto number = [&said, &i]() -> std::uint32_t {
+        if (i >= said.size() || said[i] != ':') {
+            return 0;
+        }
+        std::uint32_t n = 0;
+        const auto [end, error] =
+            std::from_chars(said.data() + i + 1, said.data() + said.size(), n);
+        if (error != std::errc{}) {
+            return 0;
+        }
+        i = static_cast<std::size_t>(end - said.data());
+        return n;
+    };
+    p.line = number();
+    p.column = number();
+    if (p.line == 0) {
+        return std::nullopt;
+    }
+    if (i < said.size() && said[i] == ':') {
+        ++i;
+    }
+    p.message = std::string(said.substr(std::min(said.size(), said.find_first_not_of(' ', i))));
+    if (p.path.starts_with("./")) {
+        p.path.erase(0, 2);
+    }
+    if (p.path.front() != '/') {
+        p.path = workspace + "/" + p.path;
+    }
+    return p;
+}
+
 }  // namespace
 
 void NativeCode::show_all_problems() {
@@ -1642,7 +1697,7 @@ void NativeCode::show_all_problems() {
             }
         }
     }
-    if (built.empty() && served.empty()) {
+    if (built.empty() && served.empty() && refactor_problems_.empty()) {
         show_note("Problems", "None: the last build and clangd found nothing.");
         return;
     }
@@ -1702,6 +1757,7 @@ void NativeCode::show_all_problems() {
     };
     list(built, "Last build");
     list(served, "clangd");
+    list(refactor_problems_, "Last refactor");
     show_closable(std::move(sheet));
 }
 
@@ -3660,8 +3716,14 @@ void NativeCode::follow_replace() {
     replace_worker_.join();
     show_status({});
     const ReplacePlan& plan = *replace_plan_;
+    refactor_problems_.clear();
     if (!plan.failed.empty()) {
-        show_note("Not replaced", plan.failed);
+        // A mistake in a recipe or a grammar goes in Problems too, where a tap opens it.
+        if (auto p = refactor_problem(plan.failed, shown_workspace)) {
+            refactor_problems_.push_back(std::move(*p));
+        }
+        show_note("Not replaced",
+                  refactor_problems_.empty() ? plan.failed : plan.failed + " (in Problems too)");
         replace_plan_.reset();
         return;
     }
