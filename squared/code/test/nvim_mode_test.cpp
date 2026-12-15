@@ -48,6 +48,24 @@ using namespace sq;
     return false;
 }
 
+/// The platform's clipboard, held here.
+class Clipboard final : public app::ClipboardService
+{
+    public:
+        std::string held;
+        [[nodiscard]] std::size_t text( std::span<char> out ) override
+        {
+            const std::size_t n = std::min( out.size(), held.size() );
+            std::copy_n( held.data(), n, out.data() );
+            return held.size();
+        }
+        bool set_text( std::string_view utf8 ) override
+        {
+            held = utf8;
+            return true;
+        }
+};
+
 /// Polls until `done`, for up to five seconds.
 template<typename Done>
 bool until( code::NvimMode &mode, code::CodeView &view, Done done )
@@ -145,6 +163,15 @@ int main()
     CHECK( view.text_input( "0v" ) );
     CHECK( until( mode, view,
                   [&] { return view.has_selection() && view.selected_text() == "\xC3\xA9"; } ) );
+    // Cut: to the clipboard, and out by nvim's own delete (one undo step).
+    Clipboard clipboard;
+    view.set_clipboard( &clipboard );
+    CHECK( view.cut() && clipboard.held == "\xC3\xA9" );
+    CHECK( until( mode, view, [&] { return text.line( 0 ) == "two" && !view.has_selection(); } ) );
+    CHECK( view.text_input( "u" ) );
+    CHECK( until( mode, view, [&] { return text.line( 0 ) == "\xC3\xA9two"; } ) );
+    CHECK( view.text_input( "0v" ) );
+    CHECK( until( mode, view, [&] { return view.has_selection(); } ) );
 
     CHECK( view.key_down( app::Key::escape ) );
     CHECK( until( mode, view, [&] { return !view.has_selection(); } ) );
@@ -374,6 +401,30 @@ int main()
     CHECK( is( bufnr( other.string() ), -1 ) && !is( bufnr( nowhere ), -1 ) );
     CHECK( mode.close_buffers( { nowhere }, false ) == 0 );
     CHECK( is( bufnr( nowhere ), -1 ) );
+
+    // Left alone, nvim moves nothing: an app that rebuilds its status line,
+    // menu or tabs only when these versions move does no work while idle.
+    CHECK( until( mode, view, [&] { return !mode.grid().cmdline().shown; } ) );
+    const auto versions = [&] {
+        const nvim::NvimGrid &grid = mode.grid();
+        return std::array<std::uint64_t, 6>{ grid.cmdline_version(), grid.messages_version(),
+                                             grid.popup_version(),   grid.tabs_version(),
+                                             text.version(),         other_text.version() };
+    };
+    for( int settle = 0; settle < 20; ++settle ) {
+        mode.poll( view );
+        std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+    }
+    static_cast<void>( mode.take_written() ); // the move's :w and the close's
+    static_cast<void>( mode.take_commands() );
+    const auto before = versions();
+    const std::string mode_before( mode.grid().mode() );
+    for( int idle = 0; idle < 50; ++idle ) {
+        mode.poll( view );
+        std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+    }
+    CHECK( versions() == before && mode.grid().mode() == mode_before );
+    CHECK( mode.take_written().empty() && mode.take_commands().empty() );
 
     mode.stop();
     std::filesystem::remove_all( dir );

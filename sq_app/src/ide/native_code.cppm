@@ -347,6 +347,9 @@ private:
     void follow_editing();
     /// Undo or redo: nvim's with Vim keys, the view's own without.
     void undo(bool redo);
+    /// Cut or copy (:SqCut, :SqCopy) to the clipboard: with Vim keys, visual
+    /// mode's last selection by nvim's own delete or yank; else the view's.
+    void clip(bool cut);
     /// With Vim keys on the file shown: `keys` sent to nvim from normal mode
     /// (Top, End, Select all), true; else false, for the view to do it.
     bool vim_keys(std::string_view keys);
