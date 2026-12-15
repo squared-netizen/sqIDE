@@ -546,6 +546,23 @@ void language_server()
         {"label": "vec2", "textEdit": {"newText": "vec2", "range": {}}}]}})" ) );
     CHECK( client.completed_id() == asked && client.completions().size() == 2 );
     CHECK( client.completions()[0].label == "vector" && client.completions()[1].insert == "vec2" );
+    // In the server's rank (sortText), with filterText kept only when it is
+    // not the label.
+    const std::int64_t ranked = client.complete( "/w/a.cpp", { 0, 3 } );
+    client.handle( parse( std::string( R"({"id": )" ) + std::to_string( ranked ) +
+                          R"(, "result": [
+        {"label": "VecSize", "sortText": "b", "filterText": "VecSize"},
+        {"label": " vector", "sortText": "a", "filterText": "vector"},
+        {"label": "~Vec", "sortText": "a", "filterText": "Vec"}]})" ) );
+    CHECK( client.completed_id() == ranked );
+    CHECK( client.completions().size() == 3 && client.completions()[0].label == "vector" &&
+           client.completions()[1].label == "~Vec" && client.completions()[2].label == "VecSize" );
+    CHECK( client.completions()[0].filter.empty() && client.completions()[1].matched() == "Vec" );
+    static_assert( code::completion_matches( "vec", "vector" ) &&
+                   code::completion_matches( "VTR", "vector" ) &&
+                   code::completion_matches( "", "vector" ) &&
+                   !code::completion_matches( "ec", "vector" ) &&
+                   !code::completion_matches( "vex", "vector" ) );
     const std::int64_t defined = client.define( "/w/a.cpp", { 2, 4 } );
     client.handle( parse(
         std::string( R"({"id": )" ) + std::to_string( defined ) +
@@ -1397,6 +1414,12 @@ void sink_selection()
             bool key( app::Key, app::KeyModifiers ) override { return true; }
             bool text( std::string_view, app::KeyModifiers ) override { return true; }
             void tapped( gui::TextPosition ) override { ++taps; }
+            bool cut() override
+            {
+                ++cuts;
+                return true;
+            }
+            int cuts = 0;
     } sink;
 
     Glyphs glyphs;
@@ -1419,6 +1442,13 @@ void sink_selection()
     static_cast<void>( ui.pointer( gui::PointerAction::up, x + 30.0F, y + 20.0F ) );
     CHECK( ( view.caret() == gui::TextPosition{ 0, 4 } ) &&
            ( view.anchor() == gui::TextPosition{ 0, 0 } ) && sink.taps == 0 );
+
+    // Cut: the selection to the clipboard, and out of the text by the
+    // editor's own delete, not the view's.
+    Clipboard clipboard;
+    view.set_clipboard( &clipboard );
+    CHECK( view.cut() && clipboard.held == "abcd" && sink.cuts == 1 &&
+           edit.line( 0 ) == "abcdefgh" );
 }
 
 void revealed()

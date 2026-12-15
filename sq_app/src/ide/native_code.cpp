@@ -161,19 +161,6 @@ struct Stamp {
     return {all, before};
 }
 
-/// `text` as nvim_input takes it: '<' starts a key's name, so it is <lt>.
-[[nodiscard]] std::string as_keys(std::string_view text) {
-    std::string keys;
-    for (const char c : text) {
-        if (c == '<') {
-            keys += "<lt>";
-        } else {
-            keys += c;
-        }
-    }
-    return keys;
-}
-
 /// `text` as Vim's pattern for itself (very nomagic: only a backslash is special),
 /// `delimiter` escaped too (0 for none).
 [[nodiscard]] std::string vim_pattern(std::string_view text, char delimiter) {
@@ -254,6 +241,7 @@ public:
         return true;
     }
     void tapped(sq::gui::TextPosition at) override { vim_.tapped(at); }
+    bool cut() override { return vim_.cut(); }
 
 private:
     /// UTF-8's characters in `text`: its bytes that start one.
@@ -283,6 +271,9 @@ struct OpenFiles {
     /// none), which of `vim_closing` it could not write. The rest close then.
     std::uint32_t vim_closing_id = 0;
     std::vector<std::string> vim_closing;
+    /// :SqCut or :SqCopy with Vim keys: nvim's answer awaited (its id; 0:
+    /// none), the text for the clipboard.
+    std::uint32_t vim_clip_id = 0;
     bool lsp_tried = false;
     /// Started again after it stopped by itself, since the last by hand.
     int lsp_restarts = 0;
@@ -480,6 +471,7 @@ void unsync_file(OpenFile& file) {
     open.commands_given = false;  // a new nvim: given them again
     open.vim_closing_id = 0;      // the old one's answer will not come
     open.vim_closing.clear();
+    open.vim_clip_id = 0;
     return open.vim.get();
 }
 
@@ -986,8 +978,8 @@ void NativeCode::follow_server(double delta_seconds) {
             if (!again) {
                 show_note("Language server stopped",
                           "clangd stopped " + std::to_string(most_server_restarts + 1) +
-                              " times, so it is left stopped. Restart language server starts "
-                              "it again.");
+                              " times, so it is left stopped. :SqRestartServer starts it "
+                              "again.");
             }
             return;
         }
@@ -1509,12 +1501,10 @@ void NativeCode::show_all_problems() {
             const sq::code::BuildProblem& p = problems[i];
             const std::string name =
                 p.path.starts_with(inside) ? p.path.substr(inside.size()) : p.path;
-            std::string text = name + ":" + std::to_string(p.line) + "  " +
-                               std::string(severity_name(p.severity)) + ": " + p.message;
-            if (text.size() > longest) {
-                text.resize(longest);
-                text += "...";
-            }
+            std::string text =
+                sq::gui::shortened(name + ":" + std::to_string(p.line) + "  " +
+                                       std::string(severity_name(p.severity)) + ": " + p.message,
+                                   longest);
             body->add(std::make_unique<sq::gui::Button>(
                           std::move(text),
                           [this, path = p.path, line = p.line] {
@@ -1810,11 +1800,7 @@ void NativeCode::show_history(const std::vector<sq::code::GitCommit>& commits) {
     for (const sq::code::GitCommit& c : commits) {
         const std::chrono::sys_days day = std::chrono::floor<std::chrono::days>(
             std::chrono::sys_seconds{std::chrono::seconds{c.time}});
-        std::string subject = c.subject;
-        if (subject.size() > longest) {
-            subject.resize(longest);
-            subject += "...";
-        }
+        std::string subject = sq::gui::shortened(c.subject, longest);
         const std::chrono::year_month_day date{day};
         auto label = std::make_unique<sq::gui::Label>(
             c.short_hash + "  " + subject + "\n" + c.author + ", " +
@@ -1881,6 +1867,26 @@ bool NativeCode::vim_keys(std::string_view keys) {
     // are the view's, so the move is nvim's.
     files->vim->client().input("<C-\\><C-n>" + std::string(keys));
     return true;
+}
+
+void NativeCode::clip(bool cut) {
+    OpenFiles* files = current();
+    if (!vim_has(files, *view_)) {
+        static_cast<void>(cut ? view_->cut() : view_->copy());
+        return;
+    }
+    // Visual mode's selection, the last one as Vim's commands take it (:SqCut
+    // typed after ':' has left visual mode): nvim's own delete or yank, its
+    // register's text then the clipboard's. Nothing when none was made.
+    static constexpr std::string_view lua = R"lua(
+local cut = ...
+if vim.fn.mode():find('^[vV\22]') then vim.cmd('normal! \27') end
+if vim.fn.line("'<") == 0 then return vim.NIL end
+vim.cmd('silent normal! gv' .. (cut and 'd' or 'y'))
+return vim.fn.getreg('"')
+)lua";
+    files->vim_clip_id =
+        files->vim->evaluate(lua, sq::data::JsonValue::Array{sq::data::JsonValue(cut)});
 }
 
 void NativeCode::undo(bool redo) {
@@ -1964,6 +1970,19 @@ void NativeCode::follow_vim() {
                 return !listed(closing, files->files[i].path);
             });
             return;  // `file` may be gone: the tabs are shown anew next frame
+        }
+    }
+    if (files->vim_clip_id != 0) {
+        if (const std::optional<sq::data::JsonValue> clipped = vim->answer(files->vim_clip_id)) {
+            files->vim_clip_id = 0;
+            sq::app::ClipboardService* clip = stage_.clipboard();
+            if (const std::string* text = clipped->string_if();
+                text != nullptr && clip != nullptr) {
+                static_cast<void>(clip->set_text(*text));
+            } else {
+                said_ = "Nothing selected: select it in visual mode (v), then cut or copy";
+                show_status(said_);
+            }
         }
     }
     if (const std::optional<std::string> other = vim->switched()) {
@@ -2116,7 +2135,9 @@ void NativeCode::fill_completions() {
     std::size_t count = 0;
     if (wanted && lsp->completed_id() == completion_shown_) {
         for (const sq::code::LspCompletion& item : lsp->completions()) {
-            if (!item.label.starts_with(word) || count == 30) {
+            // In clangd's rank; what was typed since it answered matched as
+            // clangd matches (any case, in order, from the start).
+            if (!sq::code::completion_matches(word, item.matched()) || count == 30) {
                 continue;
             }
             ++count;
@@ -2134,7 +2155,7 @@ void NativeCode::fill_completions() {
                                 for (std::size_t i = 0; i < typed; ++i) {
                                     keys += "<BS>";
                                 }
-                                files->vim->client().input(keys + as_keys(insert));
+                                files->vim->client().input(keys + sq::nvim::text_keys(insert));
                             }
                         } else {
                             const sq::gui::TextPosition at = view_->caret();
@@ -2604,8 +2625,8 @@ void NativeCode::make_commands() {
                  view_->select_all();
              }
          }},
-        {"SqCut", [this] { static_cast<void>(view_->cut()); }},
-        {"SqCopy", [this] { static_cast<void>(view_->copy()); }},
+        {"SqCut", [this] { clip(true); }},
+        {"SqCopy", [this] { clip(false); }},
         {"SqPaste", [this] { static_cast<void>(view_->paste()); }},
         {"SqTop",
          [this] {
@@ -2698,7 +2719,8 @@ void NativeCode::find_next(std::string_view what, bool back, sq::gui::Label& sai
     if (what.empty() || model == nullptr) {
         return;
     }
-    if (vim_keys(as_keys(std::string(back ? "?" : "/") + vim_pattern(what, back ? '?' : '/')) +
+    if (vim_keys(sq::nvim::text_keys(std::string(back ? "?" : "/") +
+                                     vim_pattern(what, back ? '?' : '/')) +
                  "<CR>")) {
         said.set_text({});  // nvim says where it is
         return;
@@ -2825,8 +2847,9 @@ vim.cmd('normal! cgn' .. with)
                     }
                     put += c;
                 }
-                static_cast<void>(
-                    vim_keys(as_keys(":%s/" + vim_pattern(what, '/') + "/" + put + "/g") + "<CR>"));
+                static_cast<void>(vim_keys(
+                    sq::nvim::text_keys(":%s/" + vim_pattern(what, '/') + "/" + put + "/g") +
+                    "<CR>"));
                 said->set_text({});
                 return;
             }
