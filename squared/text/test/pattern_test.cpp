@@ -1,12 +1,40 @@
 // sq.text's patterns against LPeg's documented behaviour (sqedit's tests,
 // moved with the engine): literals, sets, choice, repetition, lookahead,
 // captures, grammars, where an error is, and a pattern that backtracks
-// without end failing cleanly instead of hanging.
+// without end failing cleanly instead of hanging; and how much a search
+// allocates.
 
 #include <cstdio>
+#include <cstdlib>
 
 import std;
 import sq.text;
+
+namespace
+{
+
+std::size_t allocations = 0;
+
+} // namespace
+
+// Counted, so a test can say how many allocations a search makes.
+void *operator new( std::size_t size )
+{
+    ++allocations;
+    void *p = std::malloc( size == 0 ? 1 : size ); // NOLINT(cppcoreguidelines-no-malloc)
+    if( p == nullptr ) {
+        std::abort();
+    }
+    return p;
+}
+void operator delete( void *p ) noexcept
+{
+    std::free( p ); // NOLINT(cppcoreguidelines-no-malloc)
+}
+void operator delete( void *p, std::size_t /*size*/ ) noexcept
+{
+    std::free( p ); // NOLINT(cppcoreguidelines-no-malloc)
+}
 
 namespace
 {
@@ -330,6 +358,99 @@ int main()
         check( sq::text::Replacement::compile( "plain {{text}}" )->fixed() &&
                    !sq::text::Replacement::compile( "{1}" )->fixed(),
                "replacement: fixed when it names no capture" );
+    }
+
+    // Back references (=name, as LPeg's re): a C++ raw string closes with
+    // its own delimiter, whatever it is.
+    {
+        const std::string_view raw =
+            R"x('R"' {:d: [^(%s"\]* :} '(' (!(')' =d '"') .)* ')' =d '"')x";
+        check( first( raw, R"x(s = R"lua(a)" b)lua"; t = 1;)x" ) == R"x(R"lua(a)" b)lua")x",
+               "back reference: a raw string with its own delimiter" );
+        check( first( raw, R"x(s = R"(a)";)x" ) == R"x(R"(a)")x",
+               "back reference: an empty delimiter" );
+        check( first( raw, R"x(s = R"x(a)y";)x" ) == "<none>", "back reference: the wrong close" );
+        check( first( R"({:q: ['"] :} (!=q .)* =q)", R"(x 'a"b' y)" ) == R"('a"b')",
+               "back reference: the quote that opened" );
+        check( first( "{:d: 'a' =d :}", "aa" ) == "<none>",
+               "back reference: a capture still open is not one" );
+        check( error_of( "'a' =nope" ) ==
+                   "pattern:1:5: " +
+                       std::string( sq::text::describe( PatternErrorCode::NoSuchBackReference ) ),
+               "back reference: to a name the pattern does not capture" );
+        check( code_of( "'a' =" ) == PatternErrorCode::ExpectedName,
+               "back reference: needs a name" );
+    }
+
+    // find skips ahead to a byte a match can start with, and finds the
+    // same matches as trying every place would.
+    {
+        const std::string_view head = R"(('export' %s+)? ('module' / 'import') %s+ 'a')";
+        check( first( head, "x module a" ) == "module a",
+               "first bytes: an optional head, then a choice" );
+        check( first( head, "x exports export import a" ) == "export import a",
+               "first bytes: the optional head's byte too" );
+        check( first( "[é] 'x'", "aéx" ) == "éx", "first bytes: a set past ASCII" );
+        check( first( "[^a] 'b'", "aaéb" ) == "éb", "first bytes: a negated set" );
+        check( first( "%S 'b'", "  éb" ) == "éb", "first bytes: a complemented class" );
+        check( first( "&'a' .", "ba" ) == "a", "first bytes: a predicate says nothing" );
+        check( first( "'a'?", "b" ).empty(), "first bytes: a pattern that can match nothing" );
+        auto rules = sq::text::load_pattern_grammar(
+            "kw", "kw <- 'module' / 'import'\nnest <- '(' nest? ')'" );
+        check( rules.has_value(), "first bytes: the grammar loads" );
+        if( rules.has_value() ) {
+            const std::array g{ *rules };
+            const auto found = pat( "kw ' a'", g ).find( "x import a" );
+            check( found.has_value() && found->has_value() && ( *found )->begin == 2,
+                   "first bytes: through a grammar's rule" );
+            const auto nested = pat( "nest", g ).find( "x(())" );
+            check( nested.has_value() && nested->has_value() && ( *nested )->begin == 1 &&
+                       ( *nested )->end == 5,
+                   "first bytes: a rule that calls itself" );
+        }
+    }
+
+    // A repeated set ([set]* or [set]+) is one instruction that reads the
+    // whole run, as LPeg's span: a comment's body is not a step per character.
+    {
+        check( first( "[a-c]*", "abcabcx" ) == "abcabc", "span: as far as the set goes" );
+        check( first( "'x' [a-c]+", "x" ) == "<none>", "span: + needs one" );
+        check( first( "'x' [a-c]+ 'y'", "xaby" ) == "xaby", "span: + then more" );
+        check( first( "[^x]* 'x'", "éàx" ) == "éàx", "span: characters past ASCII" );
+        check( first( "%s* 'a'", " \t a" ) == " \t a", "span: a class" );
+        check( first( "[^%nl]*", "ab\ncd" ) == "ab", "span: stops at the first that is not in it" );
+        // A choice's alternatives are passed by on their first byte, and
+        // still matched as before when they may start there.
+        check( first( "'ab' / 'ac' / 'x'", "zac" ) == "ac", "test: the second alternative" );
+        check( first( "'ab' / 'ac' / 'x'", "zx" ) == "x", "test: the last alternative" );
+        check( first( "'a'? 'q' / 'b'", "q" ) == "q",
+               "test: an alternative that may take nothing" );
+        check( first( "!'b' . / 'b'", "b" ) == "b", "test: a predicate first" );
+        check( first( "[é] / 'x'", "é" ) == "é", "test: a set past ASCII" );
+        check( first( "('a' / 'b') 'c'", "ac" ) == "ac" && first( "('a' / 'b') 'c'", "bc" ) == "bc",
+               "test: either alternative, then more" );
+        check( first( "'a' / 'b'", "" ) == "<none>", "test: at the end of the text" );
+        const std::string run( 1'000'000, 'a' );
+        const auto m = pat( "[a]* !." ).match( run, 0, { .steps = 100 } );
+        check( m.has_value() && m->has_value() && ( *m )->end == run.size(),
+               "span: a million characters in a few steps" );
+    }
+
+    // A search allocates once, not at every place it tries: its stacks are
+    // kept between places (a refactor over a whole tree tried every byte).
+    {
+        std::string text;
+        for( int i = 0; i < 20'000; ++i ) {
+            text += "xe mi ";
+        }
+        text += "import a;";
+        const Pattern head = pat( R"(('export' %s+)? ('module' / 'import') %s+ 'a')" );
+        const std::size_t before = allocations;
+        const auto m = head.find( text );
+        const std::size_t made = allocations - before;
+        check( m.has_value() && m->has_value() && ( *m )->begin == text.size() - 9,
+               "a long search: the match at the end" );
+        check( made <= 8, std::format( "a long search: {} allocations, at most 8", made ) );
     }
 
     // sqedit's design's patterns all parse.

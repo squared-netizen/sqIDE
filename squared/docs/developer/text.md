@@ -26,9 +26,33 @@ the tree.
 ## The machine
 
 A backtracking machine (Medeiros and Ierusalimschy, "A Parsing Machine for
-PEGs", 2008). Each instruction is 8 bytes; a rule's first byte, when it has
-one, lets `find` skip ahead. The step limit (50 million) and depth limit
-(100,000) turn a runaway pattern into an error.
+PEGs", 2008). Each instruction is 8 bytes. The set of bytes a match can
+start with (worked out through optional heads, choices, sets and rule calls)
+lets `find` skip every other byte without running the machine; one byte is
+found with memchr. `find` keeps the machine's two stacks between the places
+it tries, so a search allocates once, not once per place (a refactor over all
+of squared went from 38 million allocations to under 1 million, and from 1.2 s
+to 0.2 s). The step limit (50 million) and depth limit (100,000) turn a
+runaway pattern into an error.
+
+Two instructions come from LPeg. A repeated set (`[^*]*`, `%s+`) is one
+`Span` that reads the whole run, not a choice and a commit per character. A
+choice's alternative that must take a byte, and whose first bytes the
+compiler can work out, gets a `Test` before it: at any other byte the
+machine jumps to the next alternative without pushing a choice. Most places
+a search tries fail at the first byte, so this is where its time goes: with
+both, sqedit's scan of squared's comments and strings (cpp.peg) went from
+0.29 s to 0.14 s.
+
+## Back references
+
+`=name` matches the text that the last closed `{:name: :}` capture matched, as
+LPeg's re writes it. It is the one piece a C++ raw string needs: its close is
+`)` then its own delimiter, whatever that is (`R"lua(...)lua"`), which no PEG
+without it can say. The machine finds the capture among its marks, so a
+choice that backtracks past it forgets it too; a capture still open around
+the reference is not one yet, and the reference fails. A name no capture in
+the pattern or its grammars has is a compile error (NoSuchBackReference).
 
 ## Tests
 
