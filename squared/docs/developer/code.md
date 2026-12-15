@@ -281,8 +281,9 @@ modes, its undo and its writes; the view only shows them.
     all its lines, since there is no file to read, and its edits come as
     any buffer's. Its text is always saved: there is nothing to write it
     to. `no_file(path)` tells such a name; `show(path)` has nvim show a
-    tab's buffer, file or not. `sq_gone` tells one wiped (`take_gone`), so
-    its tab closes; `close_buffers` wipes one by its name, unwritten.
+    tab's buffer, file or not. `sq_gone` tells one wiped, or one left with
+    `:q` (below), file or not (`take_gone`), so its tab closes;
+    `close_buffers` wipes one by its name, unwritten.
   - `sq_command`: one of the app's own commands run (below).
 - **The command line.** An app's command line is nvim's own, so one set of
   names works everywhere. `complete(line)` asks what an Ex line completes
@@ -313,13 +314,16 @@ modes, its undo and its writes; the view only shows them.
   would leave `:w` refusing (E13, the file is another).
 - **The screen.** nvim's screen is the view's: each `poll` sizes the UI
   to the rows and columns the view shows (`rows_shown`, `columns_shown`),
-  so page keys (`Ctrl-F`, `H`, `zt`) move by what is on the glass. The
-  current window takes the room (`:resize` and `:vertical resize` once a
-  window is entered, `winminheight=0`, `laststatus=0`, no tab line), so
-  `:help`, `:split`, `:copen`, `:new`, `:ball` and `:tabnew` open where a
-  tiny screen gave E36, and the buffer being edited fills what is shown.
-  ('winheight' would do the same, but `:ball` and `:all` then want that
-  much room for every window.) `sq_cursor` also tells nvim's top line, and the
+  so page keys (`Ctrl-F`, `H`, `zt`) move by what is on the glass. There
+  are no splits: each buffer is a tab of the app's, so a window opened
+  (`:help`, `:split`, `:copen`, `:pedit`, `:new`, `:ball`, an entry opened
+  from a quickfix list) has the screen alone once its command is done, the
+  others hidden with their buffers kept (`WinNew`; `hidden`,
+  `winminheight=0`, `laststatus=0`, no tab line). Floating windows are no
+  splits and stay. `:q` in that one window, with another buffer to show,
+  shows it and tells the buffer left gone, so its tab closes and nvim stays,
+  as `:q` in a split did (`QuitPre`); a buffer with unsaved changes is left
+  to nvim's E37. `sq_cursor` also tells nvim's top line, and the
   view shows that line at its top (`show_top_line`). A touch scroll goes
   the other way: once the finger is up and the fling has stopped, nvim's
   top line becomes the view's, the cursor kept inside it as `scrolloff`
@@ -337,14 +341,17 @@ modes, its undo and its writes; the view only shows them.
   the app doesn't know it wants.
 - **Every command.** `nvim_mode_test` types about ninety Ex commands of each
   kind on a 20-row view (windows, tabs, lists, netrw, terminal, help, `:!`)
-  and checks that none fails, none leaves nvim waiting, and the current
-  window takes the room.
+  and checks that none fails, none leaves nvim waiting, and one window
+  takes the room.
 - **Taps and links.** A tap sets nvim's cursor. In help, a tap on a link
   (`|tag|`, or an `'option'` nvim has) follows it as `Ctrl-]` does there,
   so `Ctrl-T` and `Ctrl-O` come back. By keys, the key row's Ctrl with `]`,
   `t`, `o` or `i` sends `<C-]>`, `<C-t>`, `<C-o>` and `<C-i>`. A tag not
   found is told after the tap's notification has gone. In a quickfix or
-  location list, a tap opens the entry tapped, as Enter does there.
+  location list, a tap opens the entry tapped, as Enter does there. The
+  soft keyboard comes with a tap only on a buffer that is typed into
+  (`keyboard_on_tap`: 'modifiable', or a terminal), never on help or a
+  list, so following a link brings none.
 - **Save.** `save()` writes the shown buffer when it has edits; one with no
   file yet asks for a path on nvim's command line and is written there
   (`:saveas`).
@@ -389,7 +396,10 @@ paint.
   drag's last 0.1 s (on the view's own clock, advanced by `act`) carries on
   as a fling that slows by a factor of e every 0.325 s. It stops below
   20 units a second or at either end. A finger down stops a fling. A tap
-  makes its line current. Up, Down, Page Up and Page Down move the current
+  makes its line current. The soft keyboard comes with a tap on the text
+  of a view that is edited, never with a finger down, a scroll, a fling, a
+  long press or a tap in the gutter (`keyboard_on_focus` is false; a key
+  sink's `keyboard_on_tap` can say no, as on a link). Up, Down, Page Up and Page Down move the current
   line, and the view follows.
 - **Scrolling** goes as far as the last line at the top, and across as far
   as the widest line drawn yet.
@@ -515,6 +525,8 @@ model's thread) and gives the output here.
   - a pinch: drawn 1.5 times bigger from the same glyphs, the line under the
     fingers kept under them, the font made again at twice the size when it
     ends, the new size told, and no bigger than the most;
+  - the soft keyboard: none from a finger down or a scroll, one from a
+    tap, none from a tap that a key sink says brings none;
   - editing: a tap's caret, typing, Backspace, Enter after `{` between
     braces and on a tab-indented line, Up across a tab, Home, Backspace
     joining lines, Ctrl+Z, Ctrl+S;

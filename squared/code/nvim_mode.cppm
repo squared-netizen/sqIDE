@@ -41,9 +41,10 @@ export namespace sq::code
  * The UI is attached with ext_cmdline, ext_messages and ext_popupmenu, so
  * `grid()` has the command line, the messages and completion for the app
  * to draw; its cells are not drawn, so none are kept. nvim's screen is the
- * view's rows and columns, its current window taking all of it (the others
- * shrink to their status lines): a command that opens a window (:help,
- * :split, :copen) has room, and the page keys (Ctrl-D, Ctrl-F, H, M, L)
+ * view's rows and columns, one window having all of it: no splits, as each
+ * buffer is a tab of the app's (a command that opens a window, :help,
+ * :split, :copen, has it alone, and :q shows the buffer before, telling the
+ * one left gone), and the page keys (Ctrl-D, Ctrl-F, H, M, L)
  * move as far as the view shows. The view follows nvim's top line as it
  * scrolls (zt, Ctrl-E), and a touch scroll of the view, once let go,
  * scrolls nvim's window too, its cursor brought inside as a wheel would.
@@ -143,7 +144,7 @@ class NvimMode final : public KeySink
          * messages.
          */
         void show( std::string_view path );
-        /** @brief Buffers with no file wiped since the last call: their tabs close. */
+        /** @brief Buffers wiped (with no file) or left with :q since the last call: their tabs close. */
         [[nodiscard]] std::vector<std::string> take_gone() noexcept
         {
             return std::exchange( gone_, {} );
@@ -249,6 +250,10 @@ class NvimMode final : public KeySink
         bool key( app::Key key, app::KeyModifiers modifiers ) override;
         bool text( std::string_view text, app::KeyModifiers modifiers ) override;
         void tapped( gui::TextPosition at ) override;
+        /** @brief Whether nvim's buffer is typed into: not help, a quickfix
+         * list or another 'nomodifiable' one (a link or an entry tapped
+         * there brings no keyboard). */
+        [[nodiscard]] bool keyboard_on_tap() const noexcept override { return typed_; }
         /** @brief nvim's own delete of the visual selection (`gvd`, from normal
          * mode): into its registers, one undo step. */
         bool cut() override;
@@ -272,7 +277,7 @@ class NvimMode final : public KeySink
         std::uint32_t output_version_ = 0;
         /** @brief A print of more than a line kept as `output`; a press-Enter prompt answered. */
         void take_output();
-        /// Buffers with no file wiped since `take_gone`.
+        /// Buffers with no file wiped, or left with :q, since `take_gone`.
         std::vector<std::string> gone_;
         /// Asked for our channel's id; the Lua sent once it came.
         std::uint32_t channel_asked_ = 0;
@@ -289,6 +294,8 @@ class NvimMode final : public KeySink
         std::uint16_t columns_ = 0;
         std::uint16_t rows_ = 0;
         std::optional<std::size_t> top_;
+        /// The current buffer is typed into (sq_cursor's last).
+        bool typed_ = true;
         /** @brief nvim's screen the view's size; a touch scroll of the view sent as nvim's. */
         void fit( CodeView &view );
         /** @brief `commands_` given to nvim (once attached). */
