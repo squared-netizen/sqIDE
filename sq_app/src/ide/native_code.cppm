@@ -167,6 +167,14 @@ private:
     /// `what` found next (or, `back`, before) the selection, selected; how
     /// many there are, said in `said`.
     void find_next(std::string_view what, bool back, sq::gui::Label& said);
+    /// find_next with `what` read as a pattern (sq.text's, as sqedit's):
+    /// the match found next or before, selected (with Vim keys, nvim's
+    /// cursor put at its start).
+    void find_pattern_next(std::string_view what, bool back, sq::gui::Label& said);
+    /// Find's Replace (`all`: Replace all) with `what` a pattern and `with`
+    /// its replacement ({1}, {name}, {0}): made in the text as one undo step
+    /// (with Vim keys, in nvim's buffer).
+    void replace_pattern(std::string_view what, std::string_view with, bool all, sq::gui::Label& said);
     /// The tabs made again (in act: never from inside one of their own taps).
     void fill_tabs();
     /// Tab `index` held at (`root_x`, `root_y`): what to close, in a context menu there.
@@ -397,6 +405,8 @@ private:
     sq::gui::TextPosition rename_at_{};
     std::size_t problems_line_ = 0;
     sq::gui::Label* find_said_ = nullptr;
+    /// Find reads what to find as a pattern: its Pattern box, kept while Code is.
+    bool find_pattern_ = false;
     sq::gui::ContextMenu* tab_menu_ = nullptr;  ///< a tab's context menu, while open
     std::string tab_held_;                      ///< the file whose tab was held
     float held_x_ = 0.0F;                       ///< where it was held, in this widget
