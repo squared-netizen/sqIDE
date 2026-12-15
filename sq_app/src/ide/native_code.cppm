@@ -147,13 +147,17 @@ private:
     void save();
     /// Every open file's edits written (before a build).
     void save_all();
-    /// What Code can do, by name: the right drawer's and the Commands sheet's.
+    /// sqIDE's own commands, by their Ex names (`:SqBuild`).
     void make_commands();
-    /// The Vim section of the commands: nvim-sqide's actions, `paths` from
-    /// nvim (the list nvim-sqide ships when empty), in place of the last.
-    void make_vim_commands(const std::vector<std::string>& paths);
-    /// The Commands sheet: a search, the pinned, the sections.
+    /// One of sqIDE's own commands run, by its Ex name; false when there is none.
+    bool run_command(std::string_view name);
+    /// The Commands sheet: a ':' line, its completions (or the pins while
+    /// it is empty), Run, Pin and Close.
     void open_commands();
+    /// The sheet's line entered (Enter, not the field left): Run.
+    static void line_entered(void* context, sq::gui::TextField& field) noexcept;
+    /// The Commands sheet's Run and Pin, done (in act); its pointers dropped once it closed.
+    void follow_commands_sheet();
     /// The question about the grid view's nvims still running (`grid_`).
     void ask_grid();
     static void grid_chosen(void* context, std::uint32_t id);
@@ -335,6 +339,30 @@ private:
     Glyphs glyphs_;
     Drawers drawers_;
     std::vector<Command> commands_;
+    /// The Commands sheet's line: nvim's command line with Vim keys, else
+    /// sqIDE's own commands alone.
+    class Line final : public ExLine {
+    public:
+        explicit Line(NativeCode& code) noexcept : code_(code) {}
+        void ask(std::string_view line) override;
+        [[nodiscard]] std::optional<std::vector<std::string>> matches() override;
+        void run(std::string_view line) override;
+
+    private:
+        NativeCode& code_;
+        /// The nvim asked (an answer from another is never waited for).
+        const sq::code::NvimMode* asked_of_ = nullptr;
+        std::uint32_t asked_ = 0;
+        std::optional<std::vector<std::string>> ready_;
+    };
+    Line line_{*this};
+    /// The sheet's line field (Run reads it; only while `sheet_` is the Commands sheet).
+    sq::gui::TextField* line_field_ = nullptr;
+    sq::gui::Widget* commands_sheet_ = nullptr;
+    /// Run or Pin pressed in the sheet: done in act, not from inside its own
+    /// buttons, which closing the sheet frees.
+    bool run_soon_ = false;
+    bool pin_soon_ = false;
     sq::code::CodeView* view_ = nullptr;
     Scroller* tabs_ = nullptr;
     Scroller* symbols_ = nullptr;
