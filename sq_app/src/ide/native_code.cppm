@@ -456,6 +456,10 @@ private:
     std::uint32_t status_cmdline_ = 0;
     std::uint32_t status_messages_ = 0;
     std::string status_said_;
+    /// What nvim last printed in more than a line (`:ls`, `:!make`), as
+    /// last shown: from which nvim, at which version.
+    const void* output_vim_ = nullptr;
+    std::uint32_t output_seen_ = 0;
     Scroller* completions_ = nullptr;
     /// nvim's command line, its last message, or its mode's: over the tabs.
     sq::gui::Label* status_ = nullptr;
