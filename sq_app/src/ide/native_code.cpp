@@ -934,6 +934,9 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
         this);
     view->set_clipboard(stage_.clipboard());
     view_ = &static_cast<sq::code::CodeView&>(add_actor(std::move(view)));
+    auto pane = std::make_unique<sq::gui::MarginContainer>();
+    pane->set_visible(false);
+    files_pane_ = &static_cast<sq::gui::MarginContainer&>(add_actor(std::move(pane)));
     auto strip = std::make_unique<Scroller>(Scroller::Axis::x);
     tabs_ = &static_cast<Scroller&>(add_actor(std::move(strip)));
     auto list = std::make_unique<Scroller>(Scroller::Axis::y);
@@ -4527,7 +4530,8 @@ void NativeCode::disk_chosen(void* context, std::uint32_t id) {
 void NativeCode::fill_tabs() {
     OpenFiles* files = current();
     const std::size_t count = files != nullptr ? files->files.size() : 0;
-    bool same = tabs_valid_ && tabs_files_ == files && tabs_generation_ == generation &&
+    bool same = tabs_valid_ && tabs_tree_ == tree_shown_ && tabs_files_ == files &&
+                tabs_generation_ == generation &&
                 tabs_modified_.size() == count && (files == nullptr || tabs_index_ == files->shown);
     for (std::size_t i = 0; same && i < count; ++i) {
         same = tabs_modified_[i] == files->files[i].text->modified();
@@ -4543,7 +4547,9 @@ void NativeCode::fill_tabs() {
     for (std::size_t i = 0; i < count; ++i) {
         tabs_modified_[i] = files->files[i].text->modified();
     }
-    const bool any = files != nullptr && !files->files.empty();
+    tabs_tree_ = tree_shown_;
+    // Files first, whenever a workspace is shown: its tree in the view's place.
+    const bool any = !shown_workspace.empty();
     tabs_->set_visible(any);
     invalidate_layout();
     if (!any) {
@@ -4551,22 +4557,51 @@ void NativeCode::fill_tabs() {
     }
     auto row = std::make_unique<sq::gui::Table>();
     const sq::gui::Insets gap{.left = 2.0F, .top = 4.0F, .right = 2.0F, .bottom = 4.0F};
-    for (std::size_t i = 0; i < files->files.size(); ++i) {
+    auto tree_tab = std::make_unique<sq::gui::ToggleButton>("Files", tree_shown_);
+    tree_tab->set_on_change([this](bool /*checked*/) {
+        show_tree(true);
+        tabs_valid_ = false;  // a tap on the chosen tab leaves it chosen
+    });
+    row->add(std::move(tree_tab)).pad(gap);
+    const std::size_t count_files = files != nullptr ? files->files.size() : 0;
+    for (std::size_t i = 0; i < count_files; ++i) {
         const OpenFile& file = files->files[i];
         // Its name, a dot while it has unsaved changes.
         std::string label = tab_name(file) + (file.text->modified() ? " ●" : "");
         auto tab = std::make_unique<Held<sq::gui::ToggleButton>>(
             [this, i](float x, float y) { ask_close(i, x, y); }, std::move(label),
-            i == files->shown);
-        tab->set_on_change([i](bool /*checked*/) {
+            !tree_shown_ && i == files->shown);
+        tab->set_on_change([this, i](bool /*checked*/) {
+            show_tree(false);
             if (OpenFiles* open = current(); open != nullptr && i < open->files.size()) {
                 open->shown = i;
                 ++generation;
             }
+            tabs_valid_ = false;
         });
         row->add(std::move(tab)).pad(gap);
     }
     static_cast<void>(tabs_->set_content(std::move(row)));
+}
+
+void NativeCode::show_tree(bool shown) {
+    if (shown && tree_root_ != shown_workspace) {
+        // Made for this workspace; another's tree goes with it.
+        tree_root_ = shown_workspace;
+        static_cast<void>(files_pane_->set_content(std::make_unique<FileTree>(
+            stage_, shown_workspace,
+            [this](const std::string& path) {
+                static_cast<void>(open_native_file(stage_, shown_workspace, path, 0));
+                show_tree(false);
+            },
+            [](const std::string& from, const std::string& to) {
+                follow_move(from, to, false);
+            })));
+    }
+    tree_shown_ = shown && !shown_workspace.empty();
+    files_pane_->set_visible(tree_shown_);
+    view_->set_visible(!tree_shown_);
+    invalidate_layout();
 }
 
 sq::gui::Size NativeCode::preferred_size(sq::gui::Painter& /*painter*/,
@@ -4636,6 +4671,9 @@ void NativeCode::act(double delta_seconds) {
         shown_ = generation;
         show();
         tabs_valid_ = false;  // checked as the files have it, not as a tap left it
+        if (tree_shown_ && tree_root_ != shown_workspace) {
+            show_tree(true);  // another workspace's files: its tree
+        }
     }
     fill_tabs();
     if (grid_.running) {
@@ -4733,6 +4771,11 @@ void NativeCode::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
         strip->validate_layout(painter, skin);
     }
     view_->set_bounds(0.0F, 0.0F, width(), foot);
+    if (files_pane_->visible()) {
+        files_pane_->set_bounds(0.0F, 0.0F, width(), foot);
+        files_pane_->invalidate_layout();
+        files_pane_->validate_layout(painter, skin);
+    }
     // The completion list under the caret (above it when there is no room below).
     if (completions_->visible()) {
         const sq::gui::Size wanted = completions_->preferred_size(painter, skin);

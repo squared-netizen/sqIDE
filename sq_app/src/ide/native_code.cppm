@@ -218,6 +218,8 @@ private:
     void follow_refactor();
     /// The tabs made again (in act: never from inside one of their own taps).
     void fill_tabs();
+    /// The Files tab chosen (`shown`) or left: the tree in the view's place.
+    void show_tree(bool shown);
     /// Tab `index` held at (`root_x`, `root_y`): what to close, in a context menu there.
     void ask_close(std::size_t index, float root_x, float root_y);
     /// A close chosen in that menu, for the file held.
@@ -429,6 +431,12 @@ private:
     };
     Line line_{*this};
     sq::code::CodeView* view_ = nullptr;
+    /// In the view's place while the Files tab is chosen: the workspace's
+    /// tree (`tree_root_`'s), made when first shown and again for another
+    /// workspace.
+    sq::gui::MarginContainer* files_pane_ = nullptr;
+    std::string tree_root_;
+    bool tree_shown_ = false;
     Scroller* tabs_ = nullptr;
     Scroller* symbols_ = nullptr;
     sq::gui::Table* key_row_ = nullptr;
@@ -532,6 +540,7 @@ private:
     std::size_t tabs_index_ = 0;
     std::vector<bool> tabs_modified_;
     bool tabs_valid_ = false;
+    bool tabs_tree_ = false;  ///< the Files tab chosen, as the tabs show it
     /// The files' generation the view shows (opening, closing move it on).
     std::uint64_t shown_ = 0;
     /// The density the view was given its glyphs at.
