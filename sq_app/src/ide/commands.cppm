@@ -1,23 +1,21 @@
-// sqIDE: Code's commands, as Neovim has them. The Commands sheet is a ':'
-// line over a tree of every command by group, which the line searches (a
-// line with an argument: what Tab completes it to after ':'); a command
-// tapped is put in, Run runs it as typed after ':', Pin keeps it in the
-// right drawer. sqIDE's own commands are Ex commands too (`:SqBuild`,
-// `:SqProblems`), so one name works in the sheet, after ':' in the code and
+// sqIDE: Code's commands, as Neovim has them, in the Commands pane: the
+// right drawer, opened by its tag or by Commands, first on the bottom bar.
+// It is a ':' line over the pins and every command by section, which the
+// line searches (a line with an argument: what Tab completes it to after
+// ':'); a command tapped is put in, Run runs it as typed after ':', its box
+// pins it. sqIDE's own commands are Ex commands too (`:SqBuild`,
+// `:SqProblems`), so one name works in the pane, after ':' in the code and
 // in a pin. With Vim keys off there is no nvim: the line completes and runs
 // sqIDE's own commands alone.
 //
-// The Commands button is on the bottom bar, before the tabs; the right
-// drawer holds the pins, nothing else, and nothing is pinned until it is
-// (Files and Depth among them: :SqFiles, :SqDepth). The pins are Ex lines, kept in the preferences
+// Nothing is pinned until it is (Files and Depth among what can be:
+// :SqFiles, :SqDepth). The pins are Ex lines, kept in the preferences
 // (`code.pins`, one to a line, in order).
 //
-// Any command held, in the sheet or in the drawer, opens its quickref: its
-// entry in the help, in a pane under the finger (a pin's also offers
-// Unpin, Move up and Move down there). sqIDE's own commands are described
-// in one place, packages/nvim-sqide/sqide/doc/sqide.txt, in Neovim's help
-// format, so `:help :SqBuild` reads the same entry; Neovim's own come from
-// Neovim's help.
+// Any command held opens its quickref: its entry in the help, in a pane
+// under the finger (a pin's also offers Unpin, Move up and Move down there). sqIDE's own commands
+// are described in one place, packages/nvim-sqide/sqide/doc/sqide.txt, in Neovim's help format, so
+// `:help :SqBuild` reads the same entry; Neovim's own come from Neovim's help.
 //
 // This file is sqIDE's own (sqterm has none of it).
 
@@ -68,7 +66,7 @@ void open_quickref(sq::gui::Widget& owner, sq::Stage& stage, std::string_view li
 [[nodiscard]] std::vector<std::string> pinned_lines();
 void pin_lines(const std::vector<std::string>& lines);
 
-/// Where the sheet's line goes: nvim's command line, or sqIDE's own
+/// Where the pane's line goes: nvim's command line, or sqIDE's own
 /// commands alone (Vim keys off).
 class ExLine {
 public:
@@ -87,91 +85,75 @@ public:
     virtual void run(std::string_view line) = 0;
 };
 
-/// The sheet's pane under its line: every command in a tree by group
-/// (Pinned, File, Edit, Code, Refactor, Build, Debug, Git, Go to, App, and
-/// Neovim's own by kind, with All), a group's commands shown when it is
-/// tapped open. What is typed searches it: a command shows when each word
-/// is in its name or its group's, so "git" shows Git's commands and
-/// "neovim buf" Neovim's buffer ones. Once the line has an argument, the
-/// tree is what the line completes to. A command tapped is put into the
-/// line, Run runs it; a command held opens its quickref.
-class CommandTree final : public sq::gui::Widget, private sq::gui::TreeModel {
+/// Code's Commands pane, the right drawer's content (the bottom bar's
+/// Commands opens it). At its top a ':' line, which searches and runs, with
+/// Run beside it; then the pins, under Pinned, each run by a tap, unpinned
+/// by its box, moved by its arrows; then every command in sections, each
+/// with its icon and how many it holds, shut until tapped open: sqIDE's own
+/// by group (File, Edit, Code, Refactor, Build, Debug, Git, Go to, App),
+/// then Neovim's by kind, with All. A command is a row: its pin box, its
+/// icon and name, and its key in Normal mode where it has one; tapped, it
+/// fills the line (an argument can follow), held, its quickref.
+///
+/// What is typed searches: a command shows when each word is in its name
+/// or its section's, and every section with one opens. Once the line has
+/// an argument, the rows are what the line completes to. Only open
+/// sections have rows, and All shows the first `most_matches` until the
+/// search narrows it, so the pane holds little however many commands nvim has.
+class CommandsPane final : public sq::gui::Widget {
 public:
-    /// `own`: sqIDE's own commands' names (`SqBuild`), each under its group.
-    CommandTree(sq::Stage& stage, ExLine& ex, sq::gui::TextField& line,
-                std::vector<std::string> own);
-    ~CommandTree() override;
-    CommandTree(const CommandTree&) = delete;
-    CommandTree& operator=(const CommandTree&) = delete;
-    CommandTree(CommandTree&&) = delete;
-    CommandTree& operator=(CommandTree&&) = delete;
+    /// `own`: sqIDE's own commands' names (`SqBuild`), each under its group;
+    /// `before`: what running a line does first (the drawer closed).
+    CommandsPane(sq::Stage& stage, ExLine& ex, std::vector<std::string> own,
+                 std::function<void()> before);
 
     [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
                                                const sq::gui::Skin& skin) const override;
     void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
     void act(double delta_seconds) override;
 
+    /// The most rows a section shows before the search narrows it.
+    static constexpr std::size_t most_matches = 100;
+
 private:
-    /// A row: a group (a branch) or a command, a pin, a match (a leaf).
-    struct Node {
-        std::string text;
-        std::uint64_t parent = TreeModel::root;
-        bool branch = false;
-        bool open = false;
-        /// A leaf's: what it puts into the line; a pin's index in the pins + 1.
-        std::string line{};
-        std::size_t pin = 0;
+    /// A section's rows: `names` those that pass the search, of `total`.
+    struct Section {
+        std::string key;  ///< what opens it: its title, or "Neovim/Files"
+        std::string title;
+        std::string_view icon;
+        std::vector<std::string> names;
+        std::size_t total = 0;
+        int depth = 0;  ///< 1: under Neovim
     };
 
-    void children(sq::gui::Tree& tree, std::uint64_t parent, sq::gui::TreeChildren& out) override;
-    void activated(sq::gui::Tree& tree, std::uint64_t id) override;
-    void held(sq::gui::Tree& tree, std::uint64_t id, float x, float y) override;
-
     void fill();
-    /// Add a group under `parent` (0: the top) with `names`, those that pass
-    /// the search; none: no group. Its id.
-    std::uint64_t group(std::string title, std::uint64_t parent,
-                        const std::vector<std::string>& names, bool open);
+    void add_header(sq::gui::Table& rows, const std::string& key, const std::string& title,
+                    std::string_view icon, std::size_t count, bool open, int depth);
+    void add_command(sq::gui::Table& rows, const std::string& line, std::string_view icon,
+                     int depth, bool pinned);
+    void add_pin(sq::gui::Table& rows, std::size_t index);
+    /// The line run as typed after ':' (the drawer closed first).
+    void run(std::string line);
+    [[nodiscard]] bool is_open(const std::string& key) const;
 
     sq::Stage& stage_;
     ExLine& ex_;
-    sq::gui::TextField& line_;
     std::vector<std::string> own_;
-    sq::gui::Tree* tree_ = nullptr;
-    std::vector<Node> nodes_;           ///< id - 1 is the index
+    std::function<void()> before_;
+    sq::gui::Table* top_ = nullptr;  ///< the line and Run
+    sq::gui::TextField* line_ = nullptr;
+    Scroller* scroller_ = nullptr;
+    std::vector<std::string> opened_;   ///< sections tapped open (their keys)
+    std::vector<std::string> pins_;     ///< the pins as last shown
     std::vector<std::string> nvim_{};   ///< every Ex command nvim has, once asked
     bool asked_all_ = false;            ///< nvim's list asked for
+    double retry_ = 0.0;                ///< seconds since it was, while none came
     std::string asked_;                 ///< the line last asked about (an argument's)
-    std::string shown_;                 ///< the line the tree was made for
+    std::string shown_;                 ///< the line the rows were made for
     bool asking_ = false;               ///< an answer still to come
     std::vector<std::string> matches_;  ///< what the line with an argument completes to
     std::uint64_t generation_ = 0;      ///< the preferences', as the pins were shown
     bool dirty_ = true;
-};
-
-/// The right drawer's content: the pins, each a button that runs its line,
-/// held: its quickref (nothing until one is pinned; Commands is on the
-/// bottom bar). Made again when the pins change.
-class PinnedPanel final : public sq::gui::Widget {
-public:
-    /// `before`: what a button does first (the drawer closed).
-    PinnedPanel(sq::Stage& stage, ExLine& ex, std::function<void()> before);
-
-    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
-                                               const sq::gui::Skin& skin) const override;
-    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
-    void act(double delta_seconds) override;
-
-private:
-    void fill();
-
-    sq::Stage& stage_;
-    ExLine& ex_;
-    std::function<void()> before_;
-    Scroller* scroller_ = nullptr;
-    sq::gui::Table* rows_ = nullptr;  ///< the scroller's content
-    std::vector<std::string> shown_;  ///< the pins it was made from
-    std::uint64_t generation_ = 0;
 };
 
 }  // namespace sqide

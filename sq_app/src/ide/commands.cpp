@@ -13,10 +13,8 @@ namespace sqide {
 namespace {
 
 constexpr std::string_view pins_key = "code.pins";
-/// The most the list is tall before it scrolls, in logical units.
-constexpr float most_height = 460.0F;
-/// The most matches listed: a short line can complete to hundreds.
-constexpr std::size_t most_matches = 100;
+/// The pane's width when it can have it, in logical units.
+constexpr float pane_width = 340.0F;
 
 [[nodiscard]] std::uint64_t preferences_generation() {
     const sq::preferences::Preferences* kept = sqterm::preferences();
@@ -371,33 +369,139 @@ std::vector<QuickrefAction> pin_actions(std::size_t index) {
     return out;
 }
 
-CommandTree::CommandTree(sq::Stage& stage, ExLine& ex, sq::gui::TextField& line,
-                         std::vector<std::string> own)
-    : stage_(stage), ex_(ex), line_(line), own_(std::move(own)) {
-    tree_ = &static_cast<sq::gui::Tree&>(add_actor(std::make_unique<sq::gui::Tree>()));
+namespace {
+
+/// Each section's icon (Nerd Fonts' names, as icon_for takes them).
+constexpr auto section_icons = std::to_array<std::pair<std::string_view, std::string_view>>({
+    {"Pinned", "md-pin"},
+    {"File", "md-file"},
+    {"Edit", "md-pencil"},
+    {"Code", "md-code_braces"},
+    {"Refactor", "md-wrench"},
+    {"Build", "md-hammer"},
+    {"Debug", "md-bug"},
+    {"Git", "md-git"},
+    {"Go to", "md-arrow_right_bold"},
+    {"App", "md-apps"},
+    {"Neovim", "custom-vim"},
+    {"Completions", "md-format_list_bulleted"},
+});
+
+/// A command's own icon, where it has one; else its section's.
+constexpr auto command_icons = std::to_array<std::pair<std::string_view, std::string_view>>({
+    {"SqSave", "md-content_save"},
+    {"SqSaveAll", "md-content_save_all"},
+    {"SqFiles", "md-file_tree"},
+    {"SqClose", "md-close"},
+    {"SqUndo", "md-undo"},
+    {"SqRedo", "md-redo"},
+    {"SqCut", "md-content_cut"},
+    {"SqCopy", "md-content_copy"},
+    {"SqPaste", "md-content_paste"},
+    {"SqKeyboard", "md-keyboard"},
+    {"SqFind", "md-magnify"},
+    {"SqFindSymbol", "md-magnify"},
+    {"SqDepth", "md-arrow_collapse_vertical"},
+    {"SqRun", "md-play"},
+    {"SqTest", "md-test_tube"},
+    {"SqTerminal", "md-console"},
+    {"SqSettings", "md-cog"},
+    {"SqHome", "md-home"},
+    {"write", "md-content_save"},
+    {"undo", "md-undo"},
+    {"redo", "md-redo"},
+    {"help", "md-help_circle"},
+    {"terminal", "md-console"},
+});
+
+/// Normal mode's keys for the same thing, where there are some.
+constexpr auto command_keys = std::to_array<std::pair<std::string_view, std::string_view>>({
+    {"SqUndo", "u"},
+    {"SqRedo", "Ctrl-R"},
+    {"undo", "u"},
+    {"redo", "Ctrl-R"},
+    {"fold", "zf"},
+    {"foldopen", "zo"},
+    {"foldclose", "zc"},
+    {"tag", "Ctrl-]"},
+    {"pop", "Ctrl-T"},
+    {"file", "Ctrl-G"},
+    {"redraw", "Ctrl-L"},
+    {"nohlsearch", ""},
+});
+
+[[nodiscard]] std::string_view looked_up(
+    std::span<const std::pair<std::string_view, std::string_view>> table, std::string_view key) {
+    const auto at = std::ranges::find(table, key, [](const auto& p) { return p.first; });
+    return at != table.end() ? at->second : std::string_view{};
+}
+
+/// A row's button: `icon` and `text`, flat to the left.
+[[nodiscard]] std::unique_ptr<sq::gui::Button> icon_button(sq::Stage& stage, std::string text,
+                                                           std::string_view icon,
+                                                           std::function<void()> tap) {
+    auto button = std::make_unique<sq::gui::Button>(std::move(text), std::move(tap));
+    if (!icon.empty()) {
+        if (sq::gui::DrawablePtr drawn = icon_for(&stage, icon)) {
+            button->set_icon(std::move(drawn));
+        }
+    }
+    return button;
+}
+
+}  // namespace
+
+CommandsPane::CommandsPane(sq::Stage& stage, ExLine& ex, std::vector<std::string> own,
+                           std::function<void()> before)
+    : stage_(stage), ex_(ex), own_(std::move(own)), before_(std::move(before)) {
+    auto top = std::make_unique<sq::gui::Table>();
+    top->add(std::make_unique<sq::gui::Label>(":")).pad(4.0F);
+    auto line = std::make_unique<sq::gui::TextField>();
+    line_ = line.get();
+    top->add(std::move(line)).fill_x().grow_x().pad(4.0F);
+    top->add(icon_button(stage_, "Run", "md-play",
+                         [this] {
+                             const std::string typed = line_->text();
+                             if (typed.find_first_not_of(" :") != std::string::npos) {
+                                 run(typed);
+                             }
+                         }))
+        .pad(4.0F);
+    top_ = &static_cast<sq::gui::Table&>(add_actor(std::move(top)));
+    scroller_ = &static_cast<Scroller&>(add_actor(std::make_unique<Scroller>(Scroller::Axis::y)));
     fill();
-    tree_->set_model(this);
 }
 
-CommandTree::~CommandTree() { tree_->set_model(nullptr); }
-
-sq::gui::Size CommandTree::preferred_size(sq::gui::Painter& painter,
-                                          const sq::gui::Skin& skin) const {
-    // The pane: as tall as a sheet gives (it grows), its rows scrolled in it.
-    const sq::gui::Size rows = tree_->preferred_size(painter, skin);
-    return {rows.width, std::max(rows.height, most_height)};
+sq::gui::Size CommandsPane::preferred_size(sq::gui::Painter& painter,
+                                           const sq::gui::Skin& skin) const {
+    // As wide as it can be up to its width (the drawer gives at most its
+    // share), as tall as the drawer: its rows scroll.
+    const sq::gui::Size line = top_->preferred_size(painter, skin);
+    return {std::max(line.width, pane_width), line.height};
 }
 
-void CommandTree::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
-    tree_->set_bounds(0.0F, 0.0F, width(), height());
-    tree_->invalidate_layout();
-    tree_->validate_layout(painter, skin);
+void CommandsPane::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
+    const float line = top_->preferred_size(painter, skin).height;
+    top_->set_bounds(0.0F, 0.0F, width(), line);
+    scroller_->set_bounds(0.0F, line, width(), std::max(0.0F, height() - line));
+    for (sq::gui::Widget* part :
+         {static_cast<sq::gui::Widget*>(top_), static_cast<sq::gui::Widget*>(scroller_)}) {
+        part->invalidate_layout();
+        part->validate_layout(painter, skin);
+    }
 }
 
-void CommandTree::act(double delta_seconds) {
-    // nvim's commands, asked once; then one question at a time about a
-    // line with an argument (a fast typist queues none).
+void CommandsPane::act(double delta_seconds) {
+    // nvim's commands, asked until they come (nvim may start after the
+    // pane is made, or Vim keys be turned on), a second apart; then one
+    // question at a time about a line with an argument (a fast typist
+    // queues none).
+    retry_ += delta_seconds;
+    if (asked_all_ && nvim_.empty() && !asking_ && retry_ >= 1.0) {
+        asked_all_ = false;
+    }
     if (!asked_all_ && !asking_) {
+        retry_ = 0.0;
         asked_all_ = true;
         ex_.ask("");
         asking_ = true;
@@ -409,16 +513,17 @@ void CommandTree::act(double delta_seconds) {
             if (nvim_.empty() && asked_.empty()) {
                 nvim_ = std::move(*got);
                 std::erase_if(nvim_, [](const std::string& n) { return n.starts_with("Sq"); });
+                dirty_ = dirty_ || !nvim_.empty();  // none yet: nothing to show again
             } else {
                 matches_ = std::move(*got);
                 if (matches_.size() > most_matches) {
                     matches_.resize(most_matches);
                 }
+                dirty_ = true;
             }
-            dirty_ = true;
         }
     }
-    const std::string& now = line_.text();
+    const std::string& now = line_->text();
     if (!asking_ && has_argument(now) && now != asked_) {
         asked_ = now;
         matches_.clear();
@@ -428,205 +533,272 @@ void CommandTree::act(double delta_seconds) {
     if (now != shown_ || preferences_generation() != generation_) {
         dirty_ = true;
     }
+    // Made again here, never inside a row's own tap: the row would go
+    // while it is being told.
     if (dirty_) {
         fill();
-        tree_->reload();
     }
     sq::gui::Widget::act(delta_seconds);
 }
 
-std::uint64_t CommandTree::group(std::string title, std::uint64_t parent,
-                                 const std::vector<std::string>& names, bool open) {
-    // Each word of the search in the command's name or a group over it.
-    const std::vector<std::string_view> words = words_of(shown_);
-    // Copies: nodes_ grows below, and the title moves into it.
-    std::vector<std::string> over{title};
-    for (std::uint64_t up = parent; up != root; up = nodes_[up - 1].parent) {
-        over.push_back(nodes_[up - 1].text);
-    }
-    const auto passes = [&](std::string_view name) {
-        return std::ranges::all_of(words, [&](std::string_view word) {
-            return has(name, word) ||
-                   std::ranges::any_of(over, [&](const std::string& g) { return has(g, word); });
-        });
-    };
-    const std::size_t at = nodes_.size();
-    nodes_.push_back({.text = std::move(title), .parent = parent, .branch = true,
-                      .open = open || !words.empty()});
-    const std::uint64_t id = at + 1;
-    bool any = false;
-    for (const std::string& name : names) {
-        if (passes(name)) {
-            nodes_.push_back({.text = name, .parent = id, .line = name});
-            any = true;
-        }
-    }
-    if (!any) {
-        nodes_.resize(at);
-        return root;
-    }
-    return id;
+bool CommandsPane::is_open(const std::string& key) const {
+    return std::ranges::find(opened_, key) != opened_.end();
 }
 
-void CommandTree::fill() {
+void CommandsPane::run(std::string line) {
+    if (before_) {
+        before_();  // the drawer closes, then it runs
+    }
+    ex_.run(line);
+}
+
+void CommandsPane::add_header(sq::gui::Table& rows, const std::string& key,
+                              const std::string& title, std::string_view icon, std::size_t count,
+                              bool open, int depth) {
+    // Tapped: open or shut (made again next frame).
+    const auto toggle = [this, key] {
+        if (const auto at = std::ranges::find(opened_, key); at != opened_.end()) {
+            opened_.erase(at);
+        } else {
+            opened_.push_back(key);
+        }
+        dirty_ = true;
+    };
+    auto row = std::make_unique<sq::gui::Table>();
+    row->add(icon_button(stage_, title, icon, toggle)).fill_x().grow_x();
+    auto counted = std::make_unique<sq::gui::Label>(std::to_string(count));
+    counted->set_muted(true);
+    row->add(std::move(counted)).pad(sq::gui::Insets{.left = 6.0F, .right = 6.0F});
+    row->add(icon_button(stage_, {}, open ? "md-chevron_down" : "md-chevron_right", toggle));
+    rows.add(std::move(row))
+        .fill_x()
+        .grow_x()
+        .pad(sq::gui::Insets{
+            .left = 4.0F + (16.0F * static_cast<float>(depth)), .top = 4.0F, .right = 4.0F});
+    rows.row();
+}
+
+void CommandsPane::add_command(sq::gui::Table& rows, const std::string& line, std::string_view icon,
+                               int depth, bool pinned) {
+    const std::string_view name = name_of(line);
+    auto row = std::make_unique<sq::gui::Table>();
+    // Its box: pinned or not (the pins are made again next frame).
+    auto box = std::make_unique<sq::gui::CheckBox>(std::string(), pinned);
+    box->set_on_change([line](bool on) {
+        std::vector<std::string> pins = pinned_lines();
+        const auto at = std::ranges::find(pins, line);
+        if (on && at == pins.end()) {
+            pins.push_back(line);
+        } else if (!on && at != pins.end()) {
+            pins.erase(at);
+        }
+        pin_lines(pins);
+    });
+    row->add(std::move(box));
+    const std::string_view own_icon = looked_up(command_icons, name);
+    auto button = std::make_unique<Held<sq::gui::Button>>(
+        [this, line](float x, float y) { open_quickref(*this, stage_, line, x, y); }, ":" + line,
+        [this, line] {
+            // Into the line: Run runs it; an argument can be typed after it.
+            line_->set_text(line);
+            shown_ = line;  // the rows stay as they are: a choice, not a search
+        });
+    if (sq::gui::DrawablePtr drawn = icon_for(&stage_, own_icon.empty() ? icon : own_icon)) {
+        button->set_icon(std::move(drawn));
+    }
+    row->add(std::move(button)).fill_x().grow_x();
+    if (const std::string_view keys = looked_up(command_keys, name); !keys.empty()) {
+        auto shown = std::make_unique<sq::gui::Label>(std::string(keys));
+        shown->set_muted(true);
+        row->add(std::move(shown)).pad(sq::gui::Insets{.left = 6.0F, .right = 6.0F});
+    }
+    rows.add(std::move(row))
+        .fill_x()
+        .grow_x()
+        .pad(sq::gui::Insets{
+            .left = 12.0F + (16.0F * static_cast<float>(depth)), .top = 1.0F, .right = 4.0F});
+    rows.row();
+}
+
+void CommandsPane::add_pin(sq::gui::Table& rows, std::size_t index) {
+    const std::string line = pins_[index];
+    auto row = std::make_unique<sq::gui::Table>();
+    auto box = std::make_unique<sq::gui::CheckBox>(std::string(), true);
+    box->set_on_change([index](bool /*on*/) {
+        for (QuickrefAction& unpin : pin_actions(index)) {
+            unpin.run();  // the first: Unpin
+            break;
+        }
+    });
+    row->add(std::move(box));
+    std::string_view icon = looked_up(command_icons, name_of(line));
+    auto button = std::make_unique<Held<sq::gui::Button>>(
+        [this, index, line](float x, float y) {
+            open_quickref(*this, stage_, line, x, y, pin_actions(index));
+        },
+        ":" + line, [this, line] { run(line); });
+    if (sq::gui::DrawablePtr drawn = icon_for(&stage_, icon.empty() ? "md-pin" : icon)) {
+        button->set_icon(std::move(drawn));
+    }
+    row->add(std::move(button)).fill_x().grow_x();
+    // Up and down: the order the pins have.
+    const auto move = [index](bool up) {
+        return [index, up] {
+            std::vector<std::string> pins = pinned_lines();
+            const std::size_t other = up ? index - 1 : index + 1;
+            if (index < pins.size() && other < pins.size()) {
+                std::swap(pins[index], pins[other]);
+                pin_lines(pins);
+            }
+        };
+    };
+    auto up = icon_button(stage_, {}, "md-chevron_up", move(true));
+    up->set_enabled(index > 0);
+    row->add(std::move(up));
+    auto down = icon_button(stage_, {}, "md-chevron_down", move(false));
+    down->set_enabled(index + 1 < pins_.size());
+    row->add(std::move(down));
+    rows.add(std::move(row))
+        .fill_x()
+        .grow_x()
+        .pad(sq::gui::Insets{.left = 12.0F, .top = 1.0F, .right = 4.0F});
+    rows.row();
+}
+
+void CommandsPane::fill() {
     dirty_ = false;
     generation_ = preferences_generation();
-    shown_ = line_.text();
-    nodes_.clear();
+    shown_ = line_->text();
+    pins_ = pinned_lines();
+    const float scrolled = scroller_->scroll();
+    auto rows = std::make_unique<sq::gui::Table>();
+    const std::vector<std::string_view> words = words_of(shown_);
+    const bool searching = !words.empty();
+    // Each word of the search in the command's name or its section's.
+    const auto passing = [&](const std::vector<std::string>& names,
+                             std::initializer_list<std::string_view> over) {
+        std::vector<std::string> out;
+        for (const std::string& name : names) {
+            if (std::ranges::all_of(words, [&](std::string_view word) {
+                    return has(name, word) || std::ranges::any_of(over, [&](std::string_view g) {
+                               return has(g, word);
+                           });
+                })) {
+                out.push_back(name);
+            }
+        }
+        return out;
+    };
+    // The pins, always open, unless the search leaves none.
+    if (!pins_.empty() && !has_argument(shown_)) {
+        std::vector<std::size_t> shown_pins;
+        for (std::size_t i = 0; i < pins_.size(); ++i) {
+            if (!passing({pins_[i]}, {"Pinned"}).empty()) {
+                shown_pins.push_back(i);
+            }
+        }
+        if (!shown_pins.empty()) {
+            add_header(*rows, "Pinned", "Pinned", "md-pin", shown_pins.size(), true, 0);
+            for (const std::size_t i : shown_pins) {
+                add_pin(*rows, i);
+            }
+        }
+    }
+    const auto section = [&](const std::string& key, const std::string& title,
+                             std::string_view icon, const std::vector<std::string>& names,
+                             std::size_t total, int depth) {
+        if (names.empty()) {
+            return;
+        }
+        const bool open = searching || is_open(key);
+        add_header(*rows, key, title, icon, searching ? names.size() : total, open, depth);
+        if (!open) {
+            return;
+        }
+        const std::size_t shown = std::min(names.size(), most_matches);
+        for (std::size_t i = 0; i < shown; ++i) {
+            add_command(*rows, names[i], icon, depth + 1,
+                        std::ranges::find(pins_, names[i]) != pins_.end());
+        }
+        if (names.size() > shown) {
+            auto more = std::make_unique<sq::gui::Label>(std::to_string(names.size() - shown) +
+                                                         " more: type to narrow them");
+            more->set_muted(true);
+            rows->add(std::move(more))
+                .align(sq::gui::Alignment::start)
+                .pad(sq::gui::Insets{.left = 28.0F + (16.0F * static_cast<float>(depth)),
+                                     .top = 2.0F});
+            rows->row();
+        }
+    };
     if (has_argument(shown_)) {
         // What the line completes to: a match tapped is put into the line.
+        std::vector<std::string> lines;
+        lines.reserve(matches_.size());
         for (const std::string& match : matches_) {
-            nodes_.push_back({.text = match, .line = sq::code::completed_line(shown_, match)});
+            lines.push_back(sq::code::completed_line(shown_, match));
         }
-        return;
-    }
-    const bool searching = !words_of(shown_).empty();
-    // The pins first, open: each its line.
-    const std::vector<std::string> pins = pinned_lines();
-    if (!pins.empty()) {
-        const std::size_t first = nodes_.size();
-        if (group("Pinned", root, pins, true) != root) {
-            for (std::size_t i = first + 1; i < nodes_.size(); ++i) {
-                const auto at = std::ranges::find(pins, nodes_[i].line);
-                nodes_[i].text = ":" + nodes_[i].line;
-                nodes_[i].pin = static_cast<std::size_t>(at - pins.begin()) + 1;
+        if (!lines.empty()) {
+            add_header(*rows, "Completions", "Completions", "md-format_list_bulleted", lines.size(),
+                       true, 0);
+            for (const std::string& l : lines) {
+                add_command(*rows, l, "md-format_list_bulleted", 1,
+                            std::ranges::find(pins_, l) != pins_.end());
             }
         }
-    }
-    for (const std::string_view title : own_order) {
-        std::vector<std::string> names;
-        for (const auto& [name, in] : own_groups) {
-            if (in == title && std::ranges::find(own_, name) != own_.end() &&
-                std::ranges::find(names, name) == names.end()) {
-                names.emplace_back(name);
-            }
-        }
-        if (title == "App") {
-            for (const std::string& name : own_) {
-                if (std::ranges::find(own_groups, name, [](const auto& p) {
-                        return p.first;
-                    }) == own_groups.end()) {
-                    names.push_back(name);  // not placed yet
-                }
-            }
-        }
-        static_cast<void>(group(std::string(title), root, names, false));
-    }
-    if (!nvim_.empty()) {
-        const std::size_t at = nodes_.size();
-        nodes_.push_back({.text = "Neovim", .branch = true, .open = searching});
-        const std::uint64_t id = at + 1;
-        for (const NvimGroup& kind : nvim_groups) {
+    } else {
+        for (const std::string_view title : own_order) {
             std::vector<std::string> names;
-            for (const std::string_view name : kind.names) {
-                if (!name.empty() && std::ranges::find(nvim_, name) != nvim_.end()) {
+            for (const auto& [name, in] : own_groups) {
+                if (in == title && std::ranges::find(own_, name) != own_.end() &&
+                    std::ranges::find(names, name) == names.end()) {
                     names.emplace_back(name);
                 }
             }
-            static_cast<void>(group(std::string(kind.title), id, names, false));
-        }
-        static_cast<void>(group("All", id, nvim_, false));
-        if (nodes_.size() == at + 1) {
-            nodes_.resize(at);  // nothing of Neovim's passes
-        }
-    }
-}
-
-void CommandTree::children(sq::gui::Tree& /*tree*/, std::uint64_t parent,
-                           sq::gui::TreeChildren& out) {
-    for (std::size_t i = 0; i < nodes_.size(); ++i) {
-        const Node& node = nodes_[i];
-        if (node.parent == parent) {
-            out.add(i + 1, node.text, {.branch = node.branch, .open = node.open});
-        }
-    }
-}
-
-void CommandTree::activated(sq::gui::Tree& /*tree*/, std::uint64_t id) {
-    if (id == root || id > nodes_.size() || nodes_[id - 1].branch) {
-        return;
-    }
-    // Into the line: Run runs it, Pin keeps it; an argument can be typed.
-    const std::string line = nodes_[id - 1].line;
-    line_.set_text(line);
-    shown_ = line;  // the tree stays as it is: a choice, not a search
-}
-
-void CommandTree::held(sq::gui::Tree& /*tree*/, std::uint64_t id, float x, float y) {
-    if (id == root || id > nodes_.size() || nodes_[id - 1].branch) {
-        return;
-    }
-    // Its quickref, where the finger is; a pin's actions with it.
-    const Node& node = nodes_[id - 1];
-    const sq::gui::Rectangle at = sq::gui::root_bounds(*tree_);
-    open_quickref(*tree_, stage_, node.line.empty() ? node.text : node.line, at.x + x, at.y + y,
-                  node.pin != 0 ? pin_actions(node.pin - 1) : std::vector<QuickrefAction>{});
-}
-
-PinnedPanel::PinnedPanel(sq::Stage& stage, ExLine& ex, std::function<void()> before)
-    : stage_(stage), ex_(ex), before_(std::move(before)) {
-    scroller_ = &static_cast<Scroller&>(add_actor(std::make_unique<Scroller>(Scroller::Axis::y)));
-    fill();
-}
-
-sq::gui::Size PinnedPanel::preferred_size(sq::gui::Painter& painter,
-                                          const sq::gui::Skin& skin) const {
-    return rows_ != nullptr ? rows_->preferred_size(painter, skin) : sq::gui::Size{};
-}
-
-void PinnedPanel::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
-    scroller_->set_bounds(0.0F, 0.0F, width(), height());
-    scroller_->invalidate_layout();
-    scroller_->validate_layout(painter, skin);
-}
-
-void PinnedPanel::act(double delta_seconds) {
-    if (preferences_generation() != generation_) {
-        fill();
-    }
-    sq::gui::Widget::act(delta_seconds);
-}
-
-void PinnedPanel::fill() {
-    generation_ = preferences_generation();
-    std::vector<std::string> pins = pinned_lines();
-    if (rows_ != nullptr && pins == shown_) {
-        return;
-    }
-    shown_ = std::move(pins);
-    auto rows = std::make_unique<sq::gui::Table>();
-    const sq::gui::Insets side{.left = 16.0F, .top = 4.0F, .right = 16.0F, .bottom = 4.0F};
-    // A pin held: its quickref (`pin` is its index + 1).
-    const auto button = [&](std::string label, std::function<void()> then, std::size_t pin) {
-        Held<sq::gui::Button>::Action held;
-        if (pin != 0) {
-            held = [this, pin](float x, float y) {
-                if (pin - 1 < shown_.size()) {
-                    open_quickref(*this, stage_, shown_[pin - 1], x, y, pin_actions(pin - 1));
+            if (title == "App") {
+                for (const std::string& name : own_) {
+                    if (std::ranges::find(own_groups, name, [](const auto& p) {
+                            return p.first;
+                        }) == own_groups.end()) {
+                        names.push_back(name);  // not placed yet
+                    }
                 }
-            };
+            }
+            const std::string t(title);
+            section(t, t, looked_up(section_icons, title), passing(names, {title}), names.size(),
+                    0);
         }
-        rows->add(std::make_unique<Held<sq::gui::Button>>(
-                      std::move(held), std::move(label),
-                      [before = before_, then = std::move(then)] {
-                          const std::function<void()> act = then;
-                          if (before) {
-                              before();  // the drawer closes, then it runs
-                          }
-                          if (act) {
-                              act();
-                          }
-                      }))
-            .fill_x()
-            .grow_x()
-            .pad(side);
-        rows->row();
-    };
-    for (std::size_t i = 0; i < shown_.size(); ++i) {
-        button(":" + shown_[i], [&ex = ex_, pin = shown_[i]] { ex.run(pin); }, i + 1);
+        if (!nvim_.empty()) {
+            // Neovim's: a section of sections, its kinds then All.
+            std::vector<std::pair<std::string, std::vector<std::string>>> kinds;
+            std::size_t passing_count = 0;
+            for (const NvimGroup& kind : nvim_groups) {
+                std::vector<std::string> names;
+                for (const std::string_view name : kind.names) {
+                    if (!name.empty() && std::ranges::find(nvim_, name) != nvim_.end()) {
+                        names.emplace_back(name);
+                    }
+                }
+                kinds.emplace_back(std::string(kind.title), std::move(names));
+            }
+            std::vector<std::string> all = passing(nvim_, {"Neovim", "All"});
+            passing_count = all.size();
+            if (passing_count > 0) {
+                const bool open = searching || is_open("Neovim");
+                add_header(*rows, "Neovim", "Neovim", "custom-vim",
+                           searching ? passing_count : nvim_.size(), open, 0);
+                if (open) {
+                    for (const auto& [title, names] : kinds) {
+                        section("Neovim/" + title, title, "custom-vim",
+                                passing(names, {"Neovim", title}), names.size(), 1);
+                    }
+                    section("Neovim/All", "All", "custom-vim", all, nvim_.size(), 1);
+                }
+            }
+        }
     }
-    rows_ = rows.get();
     static_cast<void>(scroller_->set_content(std::move(rows)));
+    scroller_->set_scroll(scrolled);  // where it was (clamped to what is there)
     invalidate_layout();
 }
 

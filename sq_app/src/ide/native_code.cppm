@@ -166,8 +166,7 @@ private:
     /// it (`args`); false when there is none, or it takes no arguments and
     /// was given some.
     bool run_command(std::string_view name, std::string_view args = {});
-    /// The Commands sheet: a ':' line, its completions (or the pins while
-    /// it is empty), Run (Enter), Pin and Close.
+    /// The Commands pane: the right drawer, opened.
     void open_commands();
     /// The question about the grid view's nvims still running (`grid_`).
     void ask_grid();
@@ -359,8 +358,6 @@ private:
         breakpoint_action,
         next_action,
         previous_action,
-        run_line_action,
-        pin_line_action,
         preview_replace_action,
         apply_replace_action,
         preview_refactor_action,
@@ -418,7 +415,7 @@ private:
     Glyphs glyphs_;
     Drawers drawers_;
     std::vector<Command> commands_;
-    /// The Commands sheet's line: nvim's command line with Vim keys, else
+    /// The Commands pane's line: nvim's command line with Vim keys, else
     /// sqIDE's own commands alone.
     class Line final : public ExLine {
     public:
