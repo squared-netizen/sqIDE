@@ -144,8 +144,15 @@ Code → "Vim in the terminal-grid view", off).
   - the key row, as the grid view's, while the soft keyboard is up and the
     Settings key row is on: Esc, Tab, Ctrl (held for one key: an arrow for
     a word jump, or with Vim keys the next letter typed), the arrows and `:`.
-- **The left drawer:** the workspace's card, then its file tree: type icons;
-  a folder opens with a tap; held, a row opens squared's context menu where
+- **The left drawer:** the workspace's card, then its file tree, as cards
+  (since 2026-12-16; nvim-tree's tree, each file a card): a type icon and the
+  name top left, ls -l's line under it (permissions, size or a folder's
+  count, when it changed), an i at the top right that shows the full path,
+  the type from the file's first bytes (squared's `sq::files::sniff`, read
+  only when the i is tapped), the magic number and the extension. A folder
+  opens with a tap; a file's tap grows its buttons bottom right (Open, Copy
+  path, Rename, more: the menu), and a second tap opens it. Settings' Code
+  "Compact file list" shows the names alone until tapped. Held, a card opens squared's context menu where
   the finger is: New file, New folder, Import…, Copy path, Rename and Delete
   (Delete asks once more, in a second menu). A tap away closes a menu; its
   keys are the menu's own (j, k, Enter, an item's letter, Escape or q).
