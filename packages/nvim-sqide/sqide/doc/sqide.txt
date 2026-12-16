@@ -179,6 +179,17 @@ With lldb-dap.
                                                                      *:SqLine*
 :SqLine			Go to a line, by its number.
 
+                                                                    *:SqDepth*
+:SqDepth [{n}]		Show the shown file down to depth {n}: braces in C,
+			C++ and JSON, the indent in other files. Each run of
+			deeper lines folds after the line above it, which
+			ends with "⋯" and how many lines it hides; a tap
+			there opens it. The caret's line is never hidden.
+			With no {n}, every line. Each file keeps its own
+			depth, and the Depth button at the end of the tabs
+			sets it too.
+			Example: :SqDepth 1
+
                                                                      *:SqFind*
 :SqFind			Find in the shown file, and replace (Vim keys: nvim's
 			search, cgn and :s).

@@ -10,6 +10,7 @@
 :SqDebugProgram	sqide.txt	/*:SqDebugProgram*
 :SqDebugStop	sqide.txt	/*:SqDebugStop*
 :SqDefinition	sqide.txt	/*:SqDefinition*
+:SqDepth	sqide.txt	/*:SqDepth*
 :SqEnd	sqide.txt	/*:SqEnd*
 :SqFind	sqide.txt	/*:SqFind*
 :SqFindSymbol	sqide.txt	/*:SqFindSymbol*

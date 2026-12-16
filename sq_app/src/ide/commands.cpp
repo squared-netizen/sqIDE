@@ -94,6 +94,7 @@ constexpr auto own_groups = std::to_array<std::pair<std::string_view, std::strin
     {"SqGitCommit", "Git"},
     {"SqGitHistory", "Git"},
     {"SqLine", "Go to"},
+    {"SqDepth", "Go to"},
     {"SqFind", "Go to"},
     {"SqTop", "Go to"},
     {"SqEnd", "Go to"},

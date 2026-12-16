@@ -333,6 +333,8 @@ struct OpenFile {
     sq::gui::TextPosition caret{};
     float scroll_x = 0.0F;
     float scroll_y = 0.0F;
+    /// How deep it is seen (its view): every line, or down to a depth.
+    std::size_t depth = sq::code::CodeView::all_depths;
 };
 
 /// The most of nvim's completion menu listed (its keys reach the rest).
@@ -990,6 +992,9 @@ NativeCode::~NativeCode() {
         if (tab_menu_ != nullptr) {
             popups->close(*tab_menu_);
         }
+        if (depth_menu_ != nullptr) {
+            popups->close(*depth_menu_);
+        }
         if (unsaved_menu_ != nullptr) {
             popups->close(*unsaved_menu_);
         }
@@ -1095,6 +1100,7 @@ void NativeCode::show() {
         return;
     }
     view_->set_language(sq::code::language_for(file->path));
+    view_->set_depth(file->depth);
     view_->set_key_sink(nullptr);  // Vim's again once it follows this file (follow_vim)
     view_->set_caret_shape(sq::code::CaretShape::bar);
     if (files->line > 0) {
@@ -2958,6 +2964,25 @@ void NativeCode::make_commands() {
         {"SqGitCommit", [this] { ask_commit(); }},
         {"SqGitHistory", [this] { ask_git("log"); }},
         {"SqLine", [this] { go_to_line(); }},
+        {.name = "SqDepth",
+         .run = {},
+         .with_args =
+             [this](std::string_view line) {
+                 // A number: down to it; nothing or anything else: every line.
+                 const std::size_t from = line.find_first_not_of(" \t");
+                 const std::string_view word =
+                     from == std::string_view::npos
+                         ? std::string_view{}
+                         : line.substr(from, line.find_last_not_of(" \t") + 1 - from);
+                 std::size_t depth = sq::code::CodeView::all_depths;
+                 std::size_t n = 0;
+                 const auto [end, error] =
+                     std::from_chars(word.data(), word.data() + word.size(), n);
+                 if (!word.empty() && error == std::errc{} && end == word.data() + word.size()) {
+                     depth = n;
+                 }
+                 set_depth(depth);
+             }},
         {"SqFind", [this] { open_find(); }},
         {"SqReplace", [this] { ask_replace(); }},
         {.name = "SqRefactor",
@@ -4534,8 +4559,8 @@ void NativeCode::fill_tabs() {
     OpenFiles* files = current();
     const std::size_t count = files != nullptr ? files->files.size() : 0;
     bool same = tabs_valid_ && tabs_tree_ == tree_shown_ && tabs_files_ == files &&
-                tabs_generation_ == generation &&
-                tabs_modified_.size() == count && (files == nullptr || tabs_index_ == files->shown);
+                tabs_generation_ == generation && tabs_modified_.size() == count &&
+                (files == nullptr || tabs_index_ == files->shown);
     for (std::size_t i = 0; same && i < count; ++i) {
         same = tabs_modified_[i] == files->files[i].text->modified();
     }
@@ -4584,7 +4609,67 @@ void NativeCode::fill_tabs() {
         });
         row->add(std::move(tab)).pad(gap);
     }
+    // The shown file's depth, last: a tap chooses another.
+    if (const OpenFile* shown = shown_file(); shown != nullptr && !tree_shown_) {
+        const std::string depth = shown->depth == sq::code::CodeView::all_depths
+                                      ? std::string("all")
+                                      : std::to_string(shown->depth);
+        auto button = std::make_unique<sq::gui::Button>("Depth " + depth);
+        sq::gui::Button* made = button.get();
+        button->set_on_click([this, made] {
+            const sq::gui::Rectangle at = sq::gui::root_bounds(*made);
+            ask_depth(at.x, at.y + at.height);
+        });
+        row->add(std::move(button)).pad(gap);
+    }
     static_cast<void>(tabs_->set_content(std::move(row)));
+}
+
+namespace {
+
+/// The depths offered: every line, then the outermost few.
+constexpr std::uint32_t depth_all = 100;
+constexpr std::uint32_t most_offered_depth = 5;
+
+}  // namespace
+
+void NativeCode::set_depth(std::size_t depth) {
+    OpenFile* file = shown_file();
+    if (file == nullptr) {
+        return;
+    }
+    file->depth = depth;
+    view_->set_depth(depth);
+    tabs_valid_ = false;
+}
+
+void NativeCode::ask_depth(float root_x, float root_y) {
+    const OpenFile* file = shown_file();
+    if (file == nullptr) {
+        return;
+    }
+    auto menu = std::make_unique<sq::gui::ContextMenu>();
+    menu->set_title("Show lines down to depth");
+    menu->add(depth_all, "All lines", {},
+              {.disabled = file->depth == sq::code::CodeView::all_depths}, 'a');
+    for (std::uint32_t d = 0; d <= most_offered_depth; ++d) {
+        menu->add(d, std::to_string(d), {}, {.disabled = file->depth == d},
+                  static_cast<char>('0' + d));
+    }
+    menu->set_on_choose(&NativeCode::depth_chosen, this);
+    if (depth_menu_ != nullptr) {
+        depth_menu_->close();
+    }
+    const sq::gui::Rectangle at = sq::gui::root_bounds(*this);
+    depth_menu_ = sq::gui::ContextMenu::open(
+        std::move(menu), *this, root_x - at.x, root_y - at.y,
+        [](void* context) noexcept { static_cast<NativeCode*>(context)->depth_menu_ = nullptr; },
+        this);
+}
+
+void NativeCode::depth_chosen(void* context, std::uint32_t id) {
+    auto& self = *static_cast<NativeCode*>(context);
+    self.set_depth(id == depth_all ? sq::code::CodeView::all_depths : std::size_t{id});
 }
 
 void NativeCode::show_tree(bool shown) {
@@ -4597,9 +4682,7 @@ void NativeCode::show_tree(bool shown) {
                 static_cast<void>(open_native_file(stage_, shown_workspace, path, 0));
                 show_tree(false);
             },
-            [](const std::string& from, const std::string& to) {
-                follow_move(from, to, false);
-            })));
+            [](const std::string& from, const std::string& to) { follow_move(from, to, false); })));
     }
     tree_shown_ = shown && !shown_workspace.empty();
     files_pane_->set_visible(tree_shown_);
