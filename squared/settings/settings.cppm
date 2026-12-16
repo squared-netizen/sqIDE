@@ -160,20 +160,53 @@ struct SettingEntry final
         void *context = nullptr;
 };
 
-/** @brief A section of the screen: its title and its entries, in order. */
+/** @brief A look the Settings offers: its cartridge id and title. */
+struct LookName final
+{
+        std::string id;
+        std::string title;
+};
+
+/**
+ * @brief A section of the screen: its title and its entries, in order. A
+ * plugin's section names the plugin (`plugin`, its id: a-z, 0-9, '.', '-',
+ * '_'), and its keys are the plugin's: each under `plugin.<id>.`, and no
+ * other section's key is. The screen gives it a Reset of its own.
+ */
 struct SettingSection final
 {
         std::string_view title;
         std::span<const SettingEntry> entries;
+        std::string_view plugin{};
+
+        /** @brief Whether `key` is this section's to keep: under its plugin's prefix, or under none. */
+        [[nodiscard]] constexpr bool owns( std::string_view key ) const noexcept
+        {
+            constexpr std::string_view root = "plugin.";
+            if( plugin.empty() ) {
+                return !key.empty() && !key.starts_with( root );
+            }
+            for( const char c : plugin ) {
+                if( !( ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) || c == '.' ||
+                       c == '-' || c == '_' ) ) {
+                    return false;
+                }
+            }
+            return key.size() > root.size() + plugin.size() + 1 && key.starts_with( root ) &&
+                   key.substr( root.size() ).starts_with( plugin ) &&
+                   key[root.size() + plugin.size()] == '.';
+        }
 };
 
 /**
  * @brief The sections squared gives every app; an app keeps the ones it
  * wants (a game's canvas, which never zooms, leaves Zoom out).
  *
- * - **Look** (1.69.0): the look the interface is drawn in, one of the
- *   built-in looks (`ui.look`, kept by its cartridge id: `look.dark`,
- *   `look.motif-light`, `look.motif-dark`), applied at once.
+ * - **Look** (1.69.0): the look the interface is drawn in, applied at once
+ *   (`ui.look`, kept by its cartridge id): one of the built-in looks
+ *   (`look.dark`, `look.motif-light`, `look.motif-dark`), then the look
+ *   cartridges the person imported (Import a look..., kept in the
+ *   preferences' `tree/looks/<id>/`, since 2026-12-16).
  * - **Zoom**: the UI's zoom (the Stage's, kept as a pinch keeps it), Pinch
  *   to zoom (`ui.zoom.pinch`), and the range a pinch and the slider keep to,
  *   Least and Most (`ui.zoom.least`, `ui.zoom.most`).
@@ -230,6 +263,10 @@ class Settings final
         static constexpr std::string_view zoom_most = "ui.zoom.most";
         static constexpr std::string_view keyboard_on_start = "input.keyboard_on_start";
         static constexpr std::string_view look_key = "ui.look";
+        /** @brief The version of the app's settings the preferences were last kept by. */
+        static constexpr std::string_view version_key = "settings.version";
+        /** @brief The preferences' folder imported look cartridges are kept in. */
+        static constexpr std::string_view looks_folder = "looks";
 
         /**
          * @brief The settings of `stage`'s app, kept in `preferences`, with
@@ -258,8 +295,46 @@ class Settings final
         Settings( Settings && ) = delete;
         Settings &operator=( Settings && ) = delete;
 
-        /** @brief Add the app's section, after the ones before it; false when there are `max_sections`. */
+        /**
+         * @brief Add the app's section, after the ones before it; false when
+         * there are `max_sections`, or an entry's key is not the section's
+         * (`SettingSection::owns`: a plugin's keys under `plugin.<id>.`, and
+         * no other's there).
+         */
         bool add( SettingSection section ) noexcept;
+
+        /**
+         * @brief An app's step from an older version of its settings: the
+         * keys the preferences hold renamed, moved or dropped, `from` the
+         * version they were kept by (0 when none was). False when it could
+         * not, and the version stays.
+         */
+        using Migrate = bool ( * )( void *context, preferences::Preferences &preferences,
+                                    std::uint32_t from ) noexcept;
+
+        /**
+         * @brief The version of the app's settings (1 and up; 0, the
+         * default, keeps none) and its step from an older one. `migrate`
+         * runs it. Before `apply`.
+         */
+        void set_version( std::uint32_t version, Migrate migrate = nullptr,
+                          void *context = nullptr ) noexcept;
+
+        /**
+         * @brief Bring the preferences to the app's version: when they were
+         * kept by an older one, the app's step from it, then
+         * `version_key` set. A newer one's are left as they are (an older
+         * app reads what it knows). With no keys kept, the version is only
+         * set. At each start (`start_settings` does it) and after an import
+         * (the Settings does). False when the step failed.
+         */
+        bool migrate() noexcept;
+
+        /** @brief The version the preferences were kept by; 0 when none. */
+        [[nodiscard]] std::uint32_t kept_version() const noexcept;
+
+        /** @brief A plugin's settings back to their defaults: every key under `plugin.<id>.`. */
+        bool reset_plugin( std::string_view id ) noexcept;
 
         /**
          * @brief Apply the preferences squared's sections keep to the Stage:
@@ -282,11 +357,26 @@ class Settings final
         bool set_default_look( std::string_view id ) noexcept;
 
         /**
-         * @brief The look kept in `ui.look`: a built-in look's id, or the
-         * default's when it names none. The names sqIDE kept before 1.69.0
-         * still count: "Motif" is Motif light, "Dark" the dark look.
+         * @brief The look kept in `ui.look`: a built-in look, or one
+         * imported, or the default when it names neither. The names sqIDE
+         * kept before 1.69.0 still count: "Motif" is Motif light, "Dark" the
+         * dark look.
          */
-        [[nodiscard]] const gui::BuiltInLook &look() const noexcept;
+        [[nodiscard]] LookName look() const;
+
+        /** @brief The looks offered, in the Look box's order: the built-in ones, then the imported. */
+        [[nodiscard]] std::vector<LookName> looks() const;
+
+        /**
+         * @brief A look cartridge (kind `look`, its tokens in the file its
+         * manifest's `consumers.squared.look` names, `look.json` when none)
+         * kept in the preferences and chosen, as Import a look... does. Its
+         * tokens are read over the dark look's (`gui::parse_look`); one that
+         * does not read is refused and nothing is kept. A built-in look's id
+         * chooses the built-in one. The id, or why not.
+         */
+        errors::Result<std::string, preferences::PreferencesErrorCode>
+        import_look( const std::filesystem::path &cartridge );
 
         [[nodiscard]] StandardSettings standard() const noexcept { return standard_; }
         [[nodiscard]] std::span<const SettingSection> sections() const noexcept
@@ -335,6 +425,10 @@ class Settings final
 
     private:
         static void exported( void *context, std::string_view path ) noexcept;
+        static void look_picked( void *context, std::string_view path ) noexcept;
+        void look_dialog();
+        /// The tokens of the look `id` (built in or kept), or none when it does not read.
+        [[nodiscard]] std::optional<gui::Tokens> look_tokens( std::string_view id ) const;
         static void imported( void *context, std::string_view path ) noexcept;
         void transfer_dialog( bool exporting );
 
@@ -347,8 +441,11 @@ class Settings final
         Transfer import_from_ = nullptr;
         void *transfer_context_ = nullptr;
         const gui::BuiltInLook *default_look_ = nullptr;
-        /// The look the last apply set; null before one.
-        const gui::BuiltInLook *applied_look_ = nullptr;
+        std::uint32_t version_ = 0;
+        Migrate migrate_ = nullptr;
+        void *migrate_context_ = nullptr;
+        /// The id of the look the last apply set; empty before one.
+        std::string applied_look_;
         /// The preferences' generation at the last apply; none before one
         /// (and after a new default look).
         std::optional<std::uint64_t> applied_generation_;
