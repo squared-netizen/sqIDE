@@ -149,25 +149,30 @@ Code → "Vim in the terminal-grid view", off).
   the finger is: New file, New folder, Import…, Copy path, Rename and Delete
   (Delete asks once more, in a second menu). A tap away closes a menu; its
   keys are the menu's own (j, k, Enter, an item's letter, Escape or q).
-- **The right drawer:** blank but for what you pinned there: nothing is
-  pinned for you (Files and Depth too: `:SqFiles`, `:SqDepth`, since
-  2026-12-16). **Commands** is the first button of the bottom bar, before
-  the tabs, where the thumb is. It opens a sheet: a `:` line on top, a
-  search, and under it a full pane of every command in a tree by group:
-  Pinned, File, Edit, Code, Refactor, Build, Debug, Git, Go to, App, then
-  Neovim's own (Files, Buffers, Search and replace, Lists, Undo, Marks and
-  jumps, Help, Settings, Folds and views, and All, every Ex command nvim's
-  `getcompletion()` has). Typed, the line searches it: a command shows
-  when each word is in its name or its group's, so `git` shows Git's and
-  `neovim buf` Neovim's buffer commands. Once the line has an argument, the
-  pane is what nvim completes it to (options, paths, help tags), so the
-  sheet knows what `:` knows. A command tapped fills the line; Run (or
-  Enter) runs it as typed after `:`, so its messages and history are
-  nvim's. sqIDE's own commands are nvim user commands, `:SqBuild`,
-  `:SqSave`, `:SqProblems` and the rest, that tell sqIDE back
-  (`sq_command`): one name, typed or tapped. Pin keeps the line as a button
-  in the drawer (`code.pins`); a pin held in the pane offers Unpin, Move
-  up and Move down. With Vim keys off, the pane has only the `:Sq`
+- **The right drawer: the Commands pane** (since 2026-12-16). **Commands**,
+  the first button of the bottom bar where the thumb is, opens it, as its
+  tag does; it is put away in the drawer rather than over the code. At its
+  top a `:` line with Run; then Pinned, the pins in their order, each a row
+  that runs its line when tapped, its box unpinning it and its arrows
+  moving it; then every command in sections, each with its icon and how
+  many it holds, shut until tapped open: File, Edit, Code, Refactor, Build,
+  Debug, Git, Go to, App, then Neovim with its kinds (Files, Buffers, Search
+  and replace, Lists, Undo, Marks and jumps, Help, Settings, Folds and
+  views) and All, every Ex command nvim's `getcompletion()` has. Each
+  command is a row: its pin box, its icon and name, and its key in Normal
+  mode where it has one (`u`, `zo`). Nothing is pinned for you (Files and
+  Depth can be: `:SqFiles`, `:SqDepth`). Typed, the line searches: a
+  command shows when each word is in its name or its section's, so `git`
+  shows Git's and `neovim buf` Neovim's buffer commands, and every section
+  with one opens. Once the line has an argument, the rows are what nvim
+  completes it to (options, paths, help tags), so the pane knows what `:`
+  knows. A command tapped fills the line; Run runs it as typed after `:`,
+  so its messages and history are nvim's. sqIDE's own commands are nvim
+  user commands, `:SqBuild`, `:SqSave`, `:SqProblems` and the rest, that
+  tell sqIDE back (`sq_command`): one name, typed or tapped. A command held
+  opens its quickref; a pin's also offers Unpin, Move up and Move down.
+  Only open sections have rows, and All shows its first hundred until the
+  search narrows it. With Vim keys off, the pane has only the `:Sq`
   commands.
 - **Refactors:** `:SqReplace` changes a pattern in every file of the
   workspace; `:SqRefactor NAME ARGS` runs one of sqedit's recipes, refactors

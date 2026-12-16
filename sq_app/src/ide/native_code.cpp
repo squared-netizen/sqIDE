@@ -963,8 +963,14 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     make_key_row();
     make_debug_row();
     make_commands();
-    // The right drawer: the pins (Commands is on the bottom bar).
-    drawers_.set(screen_items(stage_), std::make_unique<PinnedPanel>(stage_, line_, [this] {
+    // The right drawer: the Commands pane (the bottom bar's Commands opens it).
+    std::vector<std::string> own;
+    own.reserve(commands_.size());
+    for (const Command& command : commands_) {
+        own.push_back(command.name);
+    }
+    drawers_.set(screen_items(stage_),
+                 std::make_unique<CommandsPane>(stage_, line_, std::move(own), [this] {
                      if (sq::gui::Drawer* right = drawers_.right()) {
                          right->close();
                      }
@@ -1890,25 +1896,6 @@ void NativeCode::sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t i
                 self.find_next(typed, id == previous_action, *self.find_said_);
             }
             return;
-        case run_line_action:
-            if (!typed.empty()) {
-                self.line_.run(typed);
-            }
-            return;
-        case pin_line_action: {
-            const std::size_t from = typed.find_first_not_of(' ');
-            if (from == std::string::npos || field == nullptr) {
-                return;
-            }
-            const std::string line = typed.substr(from, typed.find_last_not_of(' ') + 1 - from);
-            std::vector<std::string> pins = pinned_lines();
-            if (std::ranges::find(pins, line) == pins.end()) {
-                pins.push_back(line);
-                pin_lines(pins);
-            }
-            field->set_text("");  // the pins show again, the new one last
-            return;
-        }
     }
 }
 
@@ -4168,42 +4155,10 @@ void NativeCode::Line::run(std::string_view line) {
 }
 
 void NativeCode::open_commands() {
+    // The Commands pane: the right drawer's.
     if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
+        right->open();
     }
-    auto sheet = new_sheet("Commands");
-    sq::gui::Table& body = sheet->body();
-    // The line, after a ':' of its own.
-    auto line_row = std::make_unique<sq::gui::Table>();
-    line_row->add(std::make_unique<sq::gui::Label>(":")).pad(4.0F);
-    auto line = std::make_unique<sq::gui::TextField>();
-    sq::gui::TextField& field = *line;
-    line_row->add(std::move(line)).fill_x().grow_x().pad(4.0F);
-    body.add(std::move(line_row)).fill_x().grow_x();
-    body.row();
-    const bool vim = [] {
-        const OpenFiles* files = current();
-        return files != nullptr && files->vim != nullptr;
-    }();
-    auto hint = std::make_unique<sq::gui::Label>(
-        vim ? "Search by name or group. A command tapped fills the line; held, its quickref."
-            : "Vim keys are off: sqIDE's :Sq… commands only. A command tapped fills the line.");
-    hint->set_muted(true);
-    hint->set_overflow(sq::gui::TextOverflow::wrap);
-    body.add(std::move(hint)).fill_x().grow_x().pad(4.0F);
-    body.row();
-    std::vector<std::string> own;
-    own.reserve(commands_.size());
-    for (const Command& command : commands_) {
-        own.push_back(command.name);
-    }
-    body.add(std::make_unique<CommandTree>(stage_, line_, field, std::move(own)))
-        .fill()
-        .grow();  // the pane: what the sheet has left, when the keyboard is up too
-    sheet->add_action(run_line_action, "Run");
-    sheet->add_action(pin_line_action, "Pin", {.stays = true});
-    sheet->add_close();
-    show_sheet(std::move(sheet));
 }
 
 namespace {
