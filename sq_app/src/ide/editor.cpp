@@ -15,6 +15,8 @@ namespace sqide {
 
 namespace fs = std::filesystem;
 using sq::gui::Layout;
+using sq::gui::layout_parent;
+using sq::gui::layout_path;
 using sq::gui::LayoutNode;
 using sq::gui::NodeType;
 
@@ -211,6 +213,56 @@ std::string indexed(std::string_view list, std::size_t index) {
     return std::string(list) + "[" + std::to_string(index) + "]";
 }
 
+/// A table cell's row: "rows[1][0]" as "rows" and 1; nothing for a widget that
+/// is not in a table's row (a stack's, a scroll's, a flow's).
+std::optional<std::pair<std::string, std::size_t>> row_of(std::string_view path) {
+    const auto cell = split_index(path);
+    if (!cell) {
+        return std::nullopt;
+    }
+    auto row = split_index(cell->first);
+    if (!row || !row->first.ends_with("rows")) {
+        return std::nullopt;
+    }
+    return row;
+}
+
+/// `path` as it reads once `gone` (a place in a list) is taken out: an index
+/// in that list after it is one less.
+std::string removed(std::string_view path, std::string_view gone) {
+    const auto at = split_index(gone);
+    if (!at) {
+        return std::string(path);
+    }
+    const std::string open = at->first + "[";
+    if (!path.starts_with(open)) {
+        return std::string(path);
+    }
+    const char* const last = path.data() + path.size();
+    std::size_t n = 0;
+    const auto [end, error] = std::from_chars(path.data() + open.size(), last, n);
+    if (error != std::errc() || end == last || *end != ']' || n <= at->second) {
+        return std::string(path);
+    }
+    return indexed(at->first, n - 1) + std::string(end + 1, last);
+}
+
+/// `path` as it reads once a row goes in at `list`[`at`]: an index in that
+/// list from `at` on is one more.
+std::string shifted(std::string_view path, std::string_view list, std::size_t at) {
+    const std::string open = std::string(list) + "[";
+    if (!path.starts_with(open)) {
+        return std::string(path);
+    }
+    const char* const last = path.data() + path.size();
+    std::size_t n = 0;
+    const auto [end, error] = std::from_chars(path.data() + open.size(), last, n);
+    if (error != std::errc() || end == last || *end != ']' || n < at) {
+        return std::string(path);
+    }
+    return indexed(list, n + 1) + std::string(end + 1, last);
+}
+
 void publish_text(sq::messaging::Telegraph& t, const sq::messaging::SnapshotKey& key,
                   std::string_view text) {
     const std::span<std::byte> room = t.snapshot(key, text.size());
@@ -239,27 +291,6 @@ constexpr std::array<std::string_view, 3> class_names{"compact", "medium", "expa
 std::string editor_workspace;
 /// An address to show when the editor next acts (show_in_editor).
 std::string editor_show;
-
-std::optional<std::string> read_file(const fs::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return std::nullopt;
-    }
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
-void add_problem(sq::gui::FileProblems& problems, std::string where, std::string what) {
-    sq::gui::FileProblem problem;
-    problem.where = std::move(where);
-    problem.what = std::move(what);
-    problems.push_back(std::move(problem));
-}
-
-/// The node after `at` and everything inside it.
-[[nodiscard]] std::size_t after(Layout::Nodes nodes, std::size_t at) noexcept {
-    return at + 1 + nodes[at].inside;
-}
-
 
 std::string_view alignment_name(sq::gui::Alignment a) noexcept {
     switch (a) {
@@ -345,19 +376,10 @@ void surface(void* stage, sq::graphics::Context& graphics) noexcept {
     static_cast<void>(app_icons(*static_cast<sq::Stage*>(stage)).restore(graphics));
 }
 
-fs::path layouts_home(const std::string& workspace) {
-    // sq/layouts and sq/names.json; a workspace of the older shape keeps
-    // them in its app (sq_app/layouts, sq_app/names.json).
-    std::error_code error;
-    const fs::path sq = fs::path(workspace) / "sq";
-    return fs::is_directory(sq / "layouts", error) || fs::is_regular_file(sq / "names.json", error)
-               ? sq
-               : fs::path(workspace) / "sq_app";
-}
-
 bool has_layouts(const std::string& workspace) {
     std::error_code error;
-    return !workspace.empty() && fs::is_directory(layouts_home(workspace) / "layouts", error);
+    return !workspace.empty() &&
+           fs::is_directory(sq::gui::layouts_home(workspace) / "layouts", error);
 }
 
 // ---- the model's part: sqgui's edits ------------------------------------------------------------
@@ -552,249 +574,6 @@ void Editor::receive(sq::messaging::Telegraph& t, const sq::messaging::Received&
     publish_text(
         t, addresses::edited,
         "{\"status\": " + std::to_string(status) + ", \"output\": " + json_string(out) + "}");
-}
-
-// ---- paths in a layout ------------------------------------------------------------------------
-
-std::string path_of(const Layout& layout, std::size_t node) {
-    const Layout::Nodes nodes = layout.nodes();
-    if (node >= nodes.size()) {
-        return {};
-    }
-    std::string path;
-    std::size_t first = 0;
-    std::size_t end = nodes.size();
-    NodeType holder = NodeType::table;  // the file's own rows: a table's
-    for (;;) {
-        std::size_t row = 0;
-        std::size_t column = 0;
-        std::size_t index = 0;
-        for (std::size_t at = first; at < end; at = after(nodes, at), ++index) {
-            if (nodes[at].new_row && at != first) {
-                ++row;
-                column = 0;
-            }
-            if (node >= at && node < after(nodes, at)) {
-                std::string step;
-                switch (holder) {
-                    case NodeType::scroll:
-                        step = "node";
-                        break;
-                    case NodeType::stack:
-                        step = "nodes[" + std::to_string(index) + "]";
-                        break;
-                    case NodeType::list:
-                        step = "row";
-                        break;
-                    default:
-                        step = "rows[" + std::to_string(row) + "][" + std::to_string(column) + "]";
-                        break;
-                }
-                path += (path.empty() ? "" : ".") + step;
-                if (at == node) {
-                    return path;
-                }
-                holder = nodes[at].type;
-                first = at + 1;
-                end = after(nodes, at);
-                break;
-            }
-            ++column;
-        }
-    }
-}
-
-std::optional<std::size_t> parent_of(const Layout& layout, std::size_t node) {
-    const Layout::Nodes nodes = layout.nodes();
-    if (node >= nodes.size()) {
-        return std::nullopt;
-    }
-    // The nearest node before it whose range holds it.
-    for (std::size_t at = node; at-- > 0;) {
-        if (node < after(nodes, at)) {
-            return at;
-        }
-    }
-    return std::nullopt;
-}
-
-// ---- reading ------------------------------------------------------------------------------------
-
-void LayoutBook::read(const std::string& workspace) {
-    files_.clear();
-    schema_ = {};
-    targets_.clear();
-    read_problems_.clear();
-    problems_.clear();
-    const fs::path app = layouts_home(workspace);
-
-    // names.json: none is no problem (a layout that binds nothing needs none).
-    if (const std::optional<std::string> text = read_file(app / "names.json")) {
-        sq::data::JsonValue root;
-        if (sq::gui::read_json("names.json", *text, root, read_problems_)) {
-            static_cast<void>(sq::gui::read_names("names.json", root, schema_, read_problems_));
-        }
-    }
-
-    // Every layout, as far as its kind, so each knows the others it may go to.
-    std::vector<fs::path> paths;
-    std::error_code error;
-    for (const auto& entry : fs::directory_iterator(app / "layouts", error)) {
-        if (entry.is_regular_file(error) && entry.path().extension() == ".json") {
-            paths.push_back(entry.path());
-        }
-    }
-    std::ranges::sort(paths);
-    for (const fs::path& path : paths) {
-        const std::string file = path.filename().string();
-        const std::optional<std::string> text = read_file(path);
-        if (!text) {
-            add_problem(read_problems_, file, "could not be read");
-            continue;
-        }
-        File one;
-        one.name = path.stem().string();
-        if (!sq::gui::read_json(file, *text, one.root, read_problems_)) {
-            continue;
-        }
-        const std::size_t before = read_problems_.size();
-        one.kind = sq::gui::read_layout_kind(file, one.root, read_problems_);
-        if (read_problems_.size() != before) {
-            continue;
-        }
-        targets_.push_back({one.name, one.kind});
-        files_.push_back(std::move(one));
-    }
-    landing_ = read_landing(app / "src");
-}
-
-std::vector<LayoutBook::Exit> LayoutBook::exits(std::size_t i) const {
-    std::vector<Exit> out;
-    if (i >= files_.size()) {
-        return out;
-    }
-    // Every "tap" in the file, at any depth (a table's, a list's row's).
-    const auto walk = [&](this const auto& self, const sq::data::JsonValue& v) -> void {
-        if (const auto* object = v.object_if()) {
-            if (const auto tap = object->find("tap"); tap != object->end()) {
-                if (const std::string* words = tap->second.string_if()) {
-                    const std::size_t space = words->find(' ');
-                    const std::string verb = words->substr(0, space);
-                    if (space != std::string::npos &&
-                        (verb == "push" || verb == "replace" || verb == "open")) {
-                        Exit e{verb, words->substr(space + 1)};
-                        if (std::ranges::none_of(out, [&](const Exit& o) {
-                                return o.verb == e.verb && o.to == e.to;
-                            })) {
-                            out.push_back(std::move(e));
-                        }
-                    }
-                }
-            }
-            for (const auto& [key, child] : *object) {
-                self(child);
-            }
-        } else if (const auto* array = v.array_if()) {
-            for (const auto& child : *array) {
-                self(child);
-            }
-        }
-    };
-    if (const sq::data::JsonValue* rows = files_[i].root.find("rows")) {
-        walk(*rows);
-    }
-    return out;
-}
-
-std::vector<std::size_t> LayoutBook::flow() const {
-    std::vector<std::size_t> order;
-    std::vector<bool> seen(files_.size(), false);
-    const auto index_of = [&](std::string_view name) -> std::optional<std::size_t> {
-        for (std::size_t i = 0; i < files_.size(); ++i) {
-            if (files_[i].name == name) {
-                return i;
-            }
-        }
-        return std::nullopt;
-    };
-    if (const auto first = index_of(landing_)) {
-        order.push_back(*first);
-        seen[*first] = true;
-    }
-    for (std::size_t at = 0; at < order.size(); ++at) {
-        for (const Exit& e : exits(order[at])) {
-            if (const auto next = index_of(e.to); next && !seen[*next]) {
-                seen[*next] = true;
-                order.push_back(*next);
-            }
-        }
-    }
-    for (std::size_t i = 0; i < files_.size(); ++i) {
-        if (!seen[i]) {
-            order.push_back(i);
-        }
-    }
-    return order;
-}
-
-std::string LayoutBook::read_landing(const fs::path& src) {
-    // As `sqgui landing` reads it: the first push(layouts::NAME) in
-    // squared_main's body; nothing when it pushes a C++ screen, or none.
-    std::vector<fs::path> sources;
-    std::error_code error;
-    for (const auto& entry : fs::recursive_directory_iterator(src, error)) {
-        if (entry.path().extension() == ".cpp") {
-            sources.push_back(entry.path());
-        }
-    }
-    std::ranges::sort(sources);
-    static const std::regex definition(R"(squared_main\s*\([^)]*\)\s*\{)");
-    static const std::regex push(R"(\.\s*push\s*\(\s*layouts\s*::\s*(\w+))");
-    for (const fs::path& file : sources) {
-        const std::optional<std::string> text = read_file(file);
-        std::smatch head;
-        if (!text || !std::regex_search(*text, head, definition)) {
-            continue;
-        }
-        std::size_t close = static_cast<std::size_t>(head.position(0) + head.length(0));
-        const std::size_t open = close;
-        for (int depth = 1; close < text->size() && depth > 0; ++close) {
-            depth += (*text)[close] == '{' ? 1 : (*text)[close] == '}' ? -1 : 0;
-        }
-        const std::string body = text->substr(open, close - open);
-        std::smatch found;
-        return std::regex_search(body, found, push) ? found.str(1) : std::string();
-    }
-    return {};
-}
-
-std::optional<Layout> LayoutBook::compile(std::size_t i) {
-    problems_ = read_problems_;
-    if (i >= files_.size()) {
-        return std::nullopt;
-    }
-    // As large as a layout can be (its offsets are 16 bits); made once.
-    if (nodes_.empty()) {
-        nodes_.resize(65535 - 2);
-        text_.resize(65535);
-        numbers_.resize(65535);
-        extras_.resize(65535);
-        rules_.resize(65535);
-    }
-    const File& file = files_[i];
-    sq::gui::LayoutWriter writer(nodes_, text_, numbers_, extras_, rules_, file.name, file.kind);
-    if (!sq::gui::read_layout(file.name + ".json", file.root, schema_, targets_, writer,
-                              problems_)) {
-        return std::nullopt;
-    }
-    const Layout written = writer.layout();
-    if (const sq::gui::LayoutCheck checked = sq::gui::check(written); !checked.ok()) {
-        add_problem(problems_, file.name + ".json",
-                    "its table does not check (a bug): " +
-                        std::string(sq::gui::problem_text(checked.problem)));
-        return std::nullopt;
-    }
-    return written;
 }
 
 // ---- the screen's widgets ----------------------------------------------------------------------
@@ -1238,7 +1017,7 @@ EditorView::EditorView(sq::Stage& stage)
 EditorView::~EditorView() = default;
 
 void EditorView::read_again() {
-    book_.read(workspace_);
+    book_.read(sq::gui::LayoutBook::place_of(workspace_));
     palette_ = read_palette(workspace_);
     built_wide_.reset();  // the palette's buttons made again
     open(file_);
@@ -1265,7 +1044,7 @@ void EditorView::show_address(const std::string& address) {
             open(i);
         }
         if (const std::vector<std::size_t> users = users_of(address); !users.empty()) {
-            reselect_ = path_of(*layout_, users.front());
+            reselect_ = layout_path(*layout_, users.front());
             message_ = address + ": " + std::to_string(users.size()) + " widget" +
                        (users.size() == 1 ? "" : "s") + " in " + book_.name(file_);
             message_bad_ = false;
@@ -1313,7 +1092,7 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
         // After an edit: what it moved or put in, selected again.
         if (layout_ && !reselect_.empty()) {
             for (std::size_t i = 0; i < layout_->nodes().size(); ++i) {
-                if (path_of(*layout_, i) == reselect_) {
+                if (layout_path(*layout_, i) == reselect_) {
                     view_->select(i);
                     path_ = reselect_;
                     break;
@@ -1577,6 +1356,76 @@ void EditorView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
     paint_background(painter, skin, {stage_x, stage_y, width(), height()});
 }
 
+void EditorView::paint_gaps(sq::gui::Painter& painter, const sq::gui::Skin& skin, Drop at, float ox,
+                            float oy) const {
+    const sq::gui::Rectangle r = view_->bounds_of(at.node);
+    if (at.where == Drop::Where::onto) {
+        painter.stroke_rectangle({ox + r.x, oy + r.y, r.width, r.height}, skin.accent, 3.0F);
+        return;
+    }
+    // Every gap among the widget's neighbours, faint: between them and, in a
+    // table, between its rows; the one it would land in, in the accent.
+    const Layout::Nodes nodes = layout_->nodes();
+    const auto parent = layout_parent(*layout_, at.node);
+    const std::size_t first = parent ? *parent + 1 : 0;
+    const std::size_t last = parent ? *parent + 1 + nodes[*parent].inside : nodes.size();
+    const bool down = parent && nodes[*parent].type == NodeType::flow && nodes[*parent].vertical;
+    const bool table = row_of(layout_path(*layout_, at.node)).has_value();
+    const sq::gui::Rectangle around = parent
+                                          ? view_->bounds_of(*parent)
+                                          : sq::gui::Rectangle{0.0F, 0.0F, view_rect().width, 0.0F};
+    // A row's extent, its top and bottom, as it is walked.
+    float top = 0.0F;
+    float bottom = 0.0F;
+    bool in_row = false;
+    bool target_row = false;
+    const auto end_row = [&] {
+        if (!in_row) {
+            return;
+        }
+        const auto line = [&](float y, bool chosen) {
+            painter.fill_rectangle({ox + around.x, oy + y - (chosen ? 2.0F : 0.5F), around.width,
+                                    chosen ? 4.0F : 1.0F},
+                                   chosen ? skin.accent : skin.border);
+        };
+        line(top, target_row && at.where == Drop::Where::above);
+        line(bottom, target_row && at.where == Drop::Where::below);
+    };
+    for (std::size_t n = first; n < last; n = n + 1 + nodes[n].inside) {
+        const sq::gui::Rectangle b = view_->bounds_of(n);
+        if (table && (n == first || nodes[n].new_row)) {
+            end_row();
+            top = b.y;
+            bottom = b.y + b.height;
+            in_row = true;
+            target_row = false;
+        }
+        top = std::min(top, b.y);
+        bottom = std::max(bottom, b.y + b.height);
+        target_row = target_row || n == at.node;
+        const bool before = n == at.node && at.where == Drop::Where::before;
+        const bool after = n == at.node && at.where == Drop::Where::after;
+        if (down) {
+            painter.fill_rectangle(
+                {ox + b.x, oy + b.y - (before ? 2.0F : 0.5F), b.width, before ? 4.0F : 1.0F},
+                before ? skin.accent : skin.border);
+            if (after) {
+                painter.fill_rectangle({ox + b.x, oy + b.y + b.height - 2.0F, b.width, 4.0F},
+                                       skin.accent);
+            }
+        } else {
+            painter.fill_rectangle(
+                {ox + b.x - (before ? 2.0F : 0.5F), oy + b.y, before ? 4.0F : 1.0F, b.height},
+                before ? skin.accent : skin.border);
+            if (after) {
+                painter.fill_rectangle({ox + b.x + b.width - 2.0F, oy + b.y, 4.0F, b.height},
+                                       skin.accent);
+            }
+        }
+    }
+    end_row();
+}
+
 void EditorView::paint_overlay(sq::gui::Painter& painter, const sq::gui::Skin& skin,
                                float stage_x, float stage_y) const {
     const sq::gui::Rectangle preview = view_rect();
@@ -1587,17 +1436,7 @@ void EditorView::paint_overlay(sq::gui::Painter& painter, const sq::gui::Skin& s
         // Where it would go: the space it would take, or a bar on the side of
         // the widget it would go beside.
         if (const Drop at = drop_at(drag_x_, drag_y_); at.node != sq::gui::LayoutView::none) {
-            const sq::gui::Rectangle r = view_->bounds_of(at.node);
-            const float ox = stage_x + preview.x;
-            const float oy = stage_y + preview.y;
-            if (at.where == Drop::Where::onto) {
-                painter.stroke_rectangle({ox + r.x, oy + r.y, r.width, r.height}, skin.accent,
-                                         3.0F);
-            } else {
-                const float bar_x = at.where == Drop::Where::before ? r.x - 2.0F
-                                                                    : r.x + r.width - 2.0F;
-                painter.fill_rectangle({ox + bar_x, oy + r.y, 4.0F, r.height}, skin.accent);
-            }
+            paint_gaps(painter, skin, at, stage_x + preview.x, stage_y + preview.y);
         }
         // What is dragged, under the finger: above it, so the finger hides none.
         const sq::gui::Rectangle chip{0.0F, 0.0F, palette_width, button_height};
@@ -1779,7 +1618,7 @@ std::optional<std::size_t> EditorView::help_beside(std::size_t node) const {
     const Layout::Nodes nodes = layout_->nodes();
     const std::size_t next = node + 1 + nodes[node].inside;
     if (next < nodes.size() && nodes[next].type == NodeType::help && !nodes[next].new_row &&
-        parent_of(*layout_, next) == parent_of(*layout_, node)) {
+        layout_parent(*layout_, next) == layout_parent(*layout_, node)) {
         return next;
     }
     return std::nullopt;
@@ -2065,7 +1904,7 @@ void EditorView::save_properties() {
         }
         const std::size_t node = view_->selected();
         if (const auto marker = help_beside(node)) {
-            const std::string at = path_of(*layout_, *marker);
+            const std::string at = layout_path(*layout_, *marker);
             edits.push_back(f.value.empty()
                                 ? std::vector<std::string>{"remove", at}
                                 : std::vector<std::string>{"set", at + ".text", json_string(f.value)});
@@ -2121,7 +1960,7 @@ std::optional<EditorView::Grid> EditorView::grid() const {
     }
     Grid g{row->first, row->second, cell->second, {{}}};
     const Layout::Nodes nodes = layout_->nodes();
-    const std::optional<std::size_t> holder = parent_of(*layout_, node);
+    const std::optional<std::size_t> holder = layout_parent(*layout_, node);
     const std::size_t first = holder ? *holder + 1 : 0;
     const std::size_t end = holder ? *holder + 1 + nodes[*holder].inside : nodes.size();
     for (std::size_t i = first; i < end; i = i + 1 + nodes[i].inside) {
@@ -2505,9 +2344,9 @@ void EditorView::show_screens() {
     const std::vector<std::size_t> order = book_.flow();
     std::vector<bool> reached(book_.size(), false);
     for (std::size_t i = 0; i < book_.size(); ++i) {
-        for (const LayoutBook::Exit& e : book_.exits(i)) {
+        for (const sq::gui::LayoutTap& e : book_.exits(i)) {
             for (std::size_t j = 0; j < book_.size(); ++j) {
-                reached[j] = reached[j] || book_.name(j) == e.to;
+                reached[j] = reached[j] || book_.name(j) == e.target;
             }
         }
     }
@@ -2531,9 +2370,9 @@ void EditorView::show_screens() {
         // Where its taps go, a line each: "to settings, numbers", "opens quit".
         std::string to;
         std::string opens;
-        for (const LayoutBook::Exit& e : book_.exits(i)) {
+        for (const sq::gui::LayoutTap& e : book_.exits(i)) {
             std::string& list = e.verb == "open" ? opens : to;
-            list += (list.empty() ? "" : ", ") + e.to;
+            list += (list.empty() ? "" : ", ") + e.target;
         }
         std::vector<std::string> lines{std::move(what)};
         if (!to.empty()) {
@@ -2582,7 +2421,7 @@ void EditorView::show_screens() {
                 message_bad_ = true;
                 return;
             }
-            const std::string at = path_of(*layout_, node);
+            const std::string at = layout_path(*layout_, node);
             request_all({{"set", at + ".tap", json_string("push " + name)}}, at);
         });
         card->set_lines({"C++ screen  ·  tap: the selected button opens it"});
@@ -2636,7 +2475,7 @@ void EditorView::show_tree() {
         const Layout::Nodes nodes = layout_->nodes();
         for (std::size_t i = 0; i < nodes.size(); ++i) {
             std::size_t depth = 0;
-            for (auto up = parent_of(*layout_, i); up; up = parent_of(*layout_, *up)) {
+            for (auto up = layout_parent(*layout_, i); up; up = layout_parent(*layout_, *up)) {
                 ++depth;
             }
             std::string row = view_->selected() == i ? "> " : "";
@@ -2967,8 +2806,27 @@ EditorView::Drop EditorView::drop_at(float x, float y) const {
         at.where = Drop::Where::onto;
         return at;
     }
+    // In a table's row: the top and bottom quarters are a new row of its own,
+    // above or below; the rest is beside it. In a flow that runs down, beside
+    // is above or below it in the flow.
     const sq::gui::Rectangle r = view_->bounds_of(node);
-    at.where = local_x < r.x + (r.width * 0.5F) ? Drop::Where::before : Drop::Where::after;
+    const float local_y = y - preview.y;
+    if (row_of(layout_path(*layout_, node))) {
+        const float quarter = r.height * 0.25F;
+        if (local_y < r.y + quarter) {
+            at.where = Drop::Where::above;
+            return at;
+        }
+        if (local_y > r.y + r.height - quarter) {
+            at.where = Drop::Where::below;
+            return at;
+        }
+    }
+    const auto parent = layout_parent(*layout_, node);
+    const bool down = parent && layout_->nodes()[*parent].type == NodeType::flow &&
+                      layout_->nodes()[*parent].vertical;
+    const bool first = down ? local_y < r.y + (r.height * 0.5F) : local_x < r.x + (r.width * 0.5F);
+    at.where = first ? Drop::Where::before : Drop::Where::after;
     return at;
 }
 
@@ -2977,7 +2835,7 @@ void EditorView::drop(const Kind& kind, Drop at) {
         return;
     }
     const std::string path =
-        at.node == sq::gui::LayoutView::none ? std::string() : path_of(*layout_, at.node);
+        at.node == sq::gui::LayoutView::none ? std::string() : layout_path(*layout_, at.node);
     const auto split = split_index(path);
     if (at.where == Drop::Where::end || !split) {
         insert(kind, {});
@@ -2986,6 +2844,17 @@ void EditorView::drop(const Kind& kind, Drop at) {
     if (at.where == Drop::Where::onto) {
         // In the space's place, in one edit (one undo), with its cell's keys.
         request({"set", path, with_cell(kind.json, layout_->nodes()[at.node])}, path);
+        return;
+    }
+    if (at.where == Drop::Where::above || at.where == Drop::Where::below) {
+        // A row of its own: one cell, the widget.
+        const auto row = row_of(path);
+        if (!row) {
+            return;
+        }
+        const std::string to =
+            indexed(row->first, row->second + (at.where == Drop::Where::below ? 1 : 0));
+        request({"insert", to, "[" + std::string(kind.json) + "]"}, indexed(to, 0));
         return;
     }
     const std::string to = indexed(split->first, split->second +
@@ -3021,8 +2890,8 @@ void EditorView::move_to(std::size_t node, Drop at) {
         at.node == node) {
         return;
     }
-    const std::string from = path_of(*layout_, node);
-    const std::string target = path_of(*layout_, at.node);
+    const std::string from = layout_path(*layout_, node);
+    const std::string target = layout_path(*layout_, at.node);
     const auto source = split_index(from);
     const auto split = split_index(target);
     if (!source || !split) {
@@ -3053,6 +2922,10 @@ void EditorView::move_to(std::size_t node, Drop at) {
             target);
         return;
     }
+    if (at.where == Drop::Where::above || at.where == Drop::Where::below) {
+        move_to_row(from, target, at.where == Drop::Where::below);
+        return;
+    }
     // Beside a widget: sqgui's move reads where to as the file is with it
     // taken out, so a later place in its own list is one less.
     std::size_t to = split->second + (at.where == Drop::Where::after ? 1 : 0);
@@ -3066,6 +2939,41 @@ void EditorView::move_to(std::size_t node, Drop at) {
     }
     const std::string where = indexed(split->first, to);
     request({"move", from, where}, where);
+}
+
+void EditorView::move_to_row(const std::string& from, const std::string& target, bool below) {
+    const auto row = row_of(target);
+    if (!row || target.starts_with(from + ".") || target.starts_with(from + "[")) {
+        message_ = "a widget does not go inside itself";
+        message_bad_ = true;
+        return;
+    }
+    const std::size_t to = row->second + (below ? 1 : 0);
+    // Its row goes too when it held only this widget: no empty row stays.
+    std::string out = from;
+    if (const auto own = row_of(from)) {
+        const sq::data::JsonValue* cells = node_json(indexed(own->first, own->second));
+        if (cells != nullptr && cells->array_if() != nullptr && cells->array_if()->size() == 1) {
+            if (own->first == row->first && (to == own->second || to == own->second + 1)) {
+                return;  // a row of its own already, where it is
+            }
+            out = indexed(own->first, own->second);
+        }
+    }
+    const sq::data::JsonValue* object = node_json(from);
+    if (object == nullptr) {
+        return;
+    }
+    const sq::data::JsonWriteResult json = sq::data::write_json(*object);
+    if (!json.has_value()) {
+        return;
+    }
+    // In first, then out of where it was, which the new row may have moved
+    // down: one edit, one Undo.
+    const std::string where = indexed(row->first, to);
+    const std::string gone = shifted(out, row->first, to);
+    request_all({{"insert", where, "[" + *json + "]"}, {"remove", gone}},
+                indexed(removed(where, gone), 0));
 }
 
 void EditorView::set_preview(bool on) {
@@ -3243,7 +3151,7 @@ void EditorView::edited(std::string_view json) {
 void EditorView::selected(void* context, std::size_t node) noexcept {
     auto& self = *static_cast<EditorView*>(context);
     try {
-        self.path_ = self.layout_ ? path_of(*self.layout_, node) : std::string();
+        self.path_ = self.layout_ ? layout_path(*self.layout_, node) : std::string();
     } catch (...) {
         self.path_.clear();  // no room for the words: the path goes unsaid
     }
@@ -3295,7 +3203,7 @@ void EditorView::tapped(void* context, int taps) noexcept {
     if (node == sq::gui::LayoutView::none) {
         return;
     }
-    if (const std::optional<std::size_t> up = parent_of(*self.layout_, node)) {
+    if (const std::optional<std::size_t> up = layout_parent(*self.layout_, node)) {
         self.view_->select(*up);
         selected(context, *up);
     }
