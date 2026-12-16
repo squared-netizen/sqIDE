@@ -1,7 +1,13 @@
 // sqIDE: the open workspace's files, as Code's left drawer shows them: a
-// tree of rows, a folder's opened with a tap (kept open for the process),
-// each with its type's icon; a file tapped is opened in Code. Held, a row
-// opens squared's context menu where the finger is: New file, New folder,
+// tree of cards (nvim-tree's, as cards), a folder's opened with a tap (kept
+// open for the process), each with its type's icon, its name top left and
+// ls -l's line under it (permissions, size, when it changed). A file's card
+// tapped grows its buttons (Open, Copy path, Rename, more), and tapped again
+// opens the file in Code. The i at a card's top right shows what the file
+// is: its full path, its type from its first bytes (squared's sniff, read
+// only then), its magic number and its extension. Settings' "Compact file
+// list" shows each card as its name alone until tapped. Held, a card opens
+// squared's context menu where the finger is: New file, New folder,
 // Import… (a file from anywhere the app may read, copied in), Copy path,
 // Rename and Delete. A tap away closes it.
 //
@@ -17,6 +23,10 @@ import :ui;
 import :scroller;
 
 export namespace sqide {
+
+/// Files' cards as their names alone until tapped (off: each with its ls -l line).
+inline constexpr auto code_files_compact =
+    sq::SettingEntry::toggle("code.files_compact", "Compact file list (names alone)", false);
 
 /// A button that, held still for half a second, does `held` instead of its
 /// tap: told where the finger is, in the root's units (the screen's), for a
@@ -123,6 +133,15 @@ private:
     /// The rows made again from the folders (in act: never from inside a row's tap).
     void fill();
     void add_rows(sq::gui::Table& rows, const std::string& folder, int depth);
+    /// `entry`'s card: its name (`open`: a folder opened), its line, its i,
+    /// and its buttons when it is the file tapped.
+    [[nodiscard]] std::unique_ptr<sq::gui::Widget> card(
+        const std::filesystem::directory_entry& entry, bool folder, bool open);
+    /// A small button, its icon alone, that does `tap`.
+    [[nodiscard]] std::unique_ptr<sq::gui::Button> small(std::string_view icon,
+                                                         std::function<void()> tap);
+    /// Settings' Compact file list, when the preferences change: the cards made again.
+    void follow_settings();
     /// What to do with `path`: held at (`root_x`, `root_y`), the menu opened there.
     void ask(const std::string& path, bool folder, float root_x, float root_y);
     /// `menu` opened where the row was held.
@@ -152,6 +171,10 @@ private:
     float held_x_ = 0.0F;  ///< where it was held, in the tree's units
     float held_y_ = 0.0F;
     std::uint32_t chosen_ = sq::gui::ContextMenu::none;  ///< done in act
+    std::string expanded_;  ///< the file tapped: its card shows its buttons
+    std::string info_;      ///< whose i is open: its card shows what it is
+    bool compact_ = false;  ///< Settings' Compact file list
+    std::uint64_t settings_generation_ = ~std::uint64_t{0};
     bool dirty_ = true;
     std::uint64_t seen_changes_ = 0;  ///< an import's, from outside the tree
     std::string said_;                ///< what went wrong last, shown atop the tree
