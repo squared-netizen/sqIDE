@@ -379,6 +379,9 @@ public:
         return true;
     }
     void tapped(sq::gui::TextPosition at) override { vim_.tapped(at); }
+    void selected(sq::gui::TextPosition from, sq::gui::TextPosition to) override {
+        vim_.selected(from, to);  // nvim's visual mode over what a finger selected
+    }
     /// No keyboard from a tap on help or a list (a link, an entry): nvim says.
     [[nodiscard]] bool keyboard_on_tap() const noexcept override { return vim_.keyboard_on_tap(); }
     bool cut() override { return vim_.cut(); }
@@ -951,7 +954,7 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     make_commands();
     // The right drawer: Commands…, then the pins.
     drawers_.set(screen_items(stage_), std::make_unique<PinnedPanel>(
-                                           line_,
+                                           stage_, line_,
                                            [this] {
                                                if (sq::gui::Drawer* right = drawers_.right()) {
                                                    right->close();
@@ -4134,7 +4137,7 @@ void NativeCode::open_commands() {
         return files != nullptr && files->vim != nullptr;
     }();
     auto hint = std::make_unique<sq::gui::Label>(
-        vim ? "Search by name or group. A command tapped fills the line; hold a pin to move it."
+        vim ? "Search by name or group. A command tapped fills the line; held, its quickref."
             : "Vim keys are off: sqIDE's :Sq… commands only. A command tapped fills the line.");
     hint->set_muted(true);
     hint->set_overflow(sq::gui::TextOverflow::wrap);
@@ -4145,7 +4148,7 @@ void NativeCode::open_commands() {
     for (const Command& command : commands_) {
         own.push_back(command.name);
     }
-    body.add(std::make_unique<CommandTree>(line_, field, std::move(own)))
+    body.add(std::make_unique<CommandTree>(stage_, line_, field, std::move(own)))
         .fill()
         .grow();  // the pane: what the sheet has left, when the keyboard is up too
     sheet->add_action(run_line_action, "Run");
