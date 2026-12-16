@@ -362,9 +362,11 @@ public:
     explicit VimSink(sq::code::NvimMode& vim) noexcept : vim_(vim) {}
 
     bool key(sq::app::Key key, sq::app::KeyModifiers modifiers) override {
+        ++keys_;
         return vim_.key(key, modifiers);
     }
     bool text(std::string_view text, sq::app::KeyModifiers modifiers) override {
+        ++keys_;
         // The key row's Ctrl, held for the next key typed (Ctrl+W, Ctrl+O).
         if (characters(text) == 1 && take_native_ctrl()) {
             modifiers.control = true;
@@ -380,10 +382,16 @@ public:
                               sq::data::JsonValue(std::int64_t{-1})});
         return true;
     }
-    void tapped(sq::gui::TextPosition at) override { vim_.tapped(at); }
+    void tapped(sq::gui::TextPosition at) override {
+        ++keys_;
+        vim_.tapped(at);
+    }
     void selected(sq::gui::TextPosition from, sq::gui::TextPosition to) override {
+        ++keys_;
         vim_.selected(from, to);  // nvim's visual mode over what a finger selected
     }
+    /// Keys, text and taps sent so far: nvim's message shows until the next.
+    [[nodiscard]] std::uint32_t keys() const noexcept { return keys_; }
     /// No keyboard from a tap on help or a list (a link, an entry): nvim says.
     [[nodiscard]] bool keyboard_on_tap() const noexcept override { return vim_.keyboard_on_tap(); }
     bool cut() override { return vim_.cut(); }
@@ -396,6 +404,7 @@ private:
     }
 
     sq::code::NvimMode& vim_;
+    std::uint32_t keys_ = 0;
 };
 
 /// A workspace's open files, and the one shown. The process's.
@@ -954,15 +963,12 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     make_key_row();
     make_debug_row();
     make_commands();
-    // The right drawer: Commands…, then the pins.
-    drawers_.set(screen_items(stage_), std::make_unique<PinnedPanel>(
-                                           stage_, line_,
-                                           [this] {
-                                               if (sq::gui::Drawer* right = drawers_.right()) {
-                                                   right->close();
-                                               }
-                                           },
-                                           [this] { open_commands(); }));
+    // The right drawer: the pins (Commands is on the bottom bar).
+    drawers_.set(screen_items(stage_), std::make_unique<PinnedPanel>(stage_, line_, [this] {
+                     if (sq::gui::Drawer* right = drawers_.right()) {
+                         right->close();
+                     }
+                 }));
     // The left drawer: the workspace's files, after its card.
     drawers_.set_left_extra([this](sq::gui::Drawer& drawer) -> std::unique_ptr<sq::gui::Widget> {
         if (shown_workspace.empty()) {
@@ -2289,17 +2295,27 @@ void NativeCode::follow_vim() {
     // the mode's. Built only when one of them moved (or another line took
     // its place: show_status forgets it then).
     const sq::nvim::NvimGrid& grid = vim->grid();
+    // A message shows until the next key, text or tap after it (nvim keeps
+    // E490 and the like until something writes over them); one that waits
+    // for Enter stays.
+    const std::uint32_t keys = files->vim_sink != nullptr ? files->vim_sink->keys() : 0;
+    if (status_messages_ != grid.messages_version()) {
+        message_keys_ = keys;
+    }
     if (status_vim_ == vim && status_cmdline_ == grid.cmdline_version() &&
-        status_messages_ == grid.messages_version() && status_said_ == said_) {
+        status_messages_ == grid.messages_version() && status_said_ == said_ &&
+        status_keys_ == keys) {
         return;
     }
+    status_keys_ = keys;
     status_cmdline_ = grid.cmdline_version();
     status_messages_ = grid.messages_version();
     status_said_ = said_;
     std::string said;
     if (grid.cmdline().shown) {
         said = grid.cmdline().first + grid.cmdline().prompt + grid.cmdline().text;
-    } else if (!grid.messages().empty()) {
+    } else if (!grid.messages().empty() &&
+               (keys == message_keys_ || grid.messages().back().kind == "return_prompt")) {
         said = grid.messages().back().text;
     } else if (!said_.empty()) {
         said = said_;  // a save of the view's own that failed (a close's)
@@ -2964,12 +2980,20 @@ void NativeCode::make_commands() {
         {"SqGitCommit", [this] { ask_commit(); }},
         {"SqGitHistory", [this] { ask_git("log"); }},
         {"SqLine", [this] { go_to_line(); }},
+        // The workspace's files in the code's place; again, back to the code.
+        {"SqFiles", [this] { show_tree(!tree_shown_); }},
         {.name = "SqDepth",
          .run = {},
          .with_args =
              [this](std::string_view line) {
-                 // A number: down to it; nothing or anything else: every line.
+                 // A number: down to it; nothing: the menu of depths, over
+                 // the code's top; anything else: every line.
                  const std::size_t from = line.find_first_not_of(" \t");
+                 if (from == std::string_view::npos) {
+                     const sq::gui::Rectangle at = sq::gui::root_bounds(*view_);
+                     ask_depth(at.x + (at.width * 0.5F), at.y);
+                     return;
+                 }
                  const std::string_view word =
                      from == std::string_view::npos
                          ? std::string_view{}
@@ -4585,12 +4609,10 @@ void NativeCode::fill_tabs() {
     }
     auto row = std::make_unique<sq::gui::Table>();
     const sq::gui::Insets gap{.left = 2.0F, .top = 4.0F, .right = 2.0F, .bottom = 4.0F};
-    auto tree_tab = std::make_unique<sq::gui::ToggleButton>("Files", tree_shown_);
-    tree_tab->set_on_change([this](bool /*checked*/) {
-        show_tree(true);
-        tabs_valid_ = false;  // a tap on the chosen tab leaves it chosen
-    });
-    row->add(std::move(tree_tab)).pad(gap);
+    // Commands first, where the thumb is (Files and Depth are pins now).
+    auto commands = std::make_unique<sq::gui::Button>("Commands");
+    commands->set_on_click([this] { open_commands(); });
+    row->add(std::move(commands)).pad(gap);
     const std::size_t count_files = files != nullptr ? files->files.size() : 0;
     for (std::size_t i = 0; i < count_files; ++i) {
         const OpenFile& file = files->files[i];
@@ -4608,19 +4630,6 @@ void NativeCode::fill_tabs() {
             tabs_valid_ = false;
         });
         row->add(std::move(tab)).pad(gap);
-    }
-    // The shown file's depth, last: a tap chooses another.
-    if (const OpenFile* shown = shown_file(); shown != nullptr && !tree_shown_) {
-        const std::string depth = shown->depth == sq::code::CodeView::all_depths
-                                      ? std::string("all")
-                                      : std::to_string(shown->depth);
-        auto button = std::make_unique<sq::gui::Button>("Depth " + depth);
-        sq::gui::Button* made = button.get();
-        button->set_on_click([this, made] {
-            const sq::gui::Rectangle at = sq::gui::root_bounds(*made);
-            ask_depth(at.x, at.y + at.height);
-        });
-        row->add(std::move(button)).pad(gap);
     }
     static_cast<void>(tabs_->set_content(std::move(row)));
 }

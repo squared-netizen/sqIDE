@@ -585,6 +585,22 @@ void CodeEditor::messages_tapped() {
     invalidate_layout();
 }
 
+void CodeEditor::messages_on_key() {
+    // What nvim said before this key goes with it (nvim keeps E490 and the
+    // like until something writes over them); one that waits for Enter stays.
+    const Session* session = shown_session();
+    if (session == nullptr || !messages_->visible()) {
+        return;
+    }
+    const auto messages = session->nvim.grid().messages();
+    if (!messages.empty() && messages.back().kind == "return_prompt") {
+        return;
+    }
+    messages_away_ = true;
+    messages_->set_visible(false);
+    invalidate_layout();
+}
+
 sq::app::KeyModifiers CodeEditor::held(sq::app::KeyModifiers modifiers) noexcept {
     if (ctrl_ != nullptr && ctrl_->checked()) {
         modifiers.control = true;
@@ -595,12 +611,14 @@ sq::app::KeyModifiers CodeEditor::held(sq::app::KeyModifiers modifiers) noexcept
 
 void CodeEditor::press(sq::app::Key key) {
     if (Session* session = shown_session()) {
+        messages_on_key();
         session->nvim.input(sq::nvim::key_keys(key, held({})));
     }
 }
 
 void CodeEditor::press(std::string_view text) {
     if (Session* session = shown_session()) {
+        messages_on_key();
         session->nvim.input(sq::nvim::text_keys(text, held({})));
     }
 }
@@ -948,6 +966,7 @@ bool CodeEditor::key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) {
     if (session == nullptr || keys.empty()) {
         return false;
     }
+    messages_on_key();
     session->nvim.input(keys);
     return true;
 }
@@ -957,6 +976,7 @@ bool CodeEditor::text_input(std::string_view text) {
     if (session == nullptr || text.empty()) {
         return false;
     }
+    messages_on_key();
     session->nvim.input(sq::nvim::text_keys(text, held({})));
     return true;
 }
@@ -966,6 +986,7 @@ bool CodeEditor::key_text(std::string_view text, sq::app::KeyModifiers modifiers
     if (session == nullptr || text.empty()) {
         return false;
     }
+    messages_on_key();
     session->nvim.input(sq::nvim::text_keys(text, held(modifiers)));
     return true;
 }

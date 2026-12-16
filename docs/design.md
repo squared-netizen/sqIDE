@@ -134,8 +134,10 @@ Code → "Vim in the terminal-grid view", off).
     (`build/.code_size`);
   - colours from a lexer, in the look's code palette.
 - **Under it**, over the keyboard:
-  - nvim's status line (the command line, its messages, its mode);
-  - the open files' tabs (a dot on one with unsaved changes; held, squared's
+  - nvim's status line (the command line, its messages, its mode; a
+    message shows until the next key or tap, one that waits for Enter
+    until Enter);
+  - Commands, then the open files' tabs (a dot on one with unsaved changes; held, squared's
     context menu where the finger is: Close, Close others, Close all, in the
     danger colour when they would lose unsaved changes);
   - the symbol row (Esc, → = . '' "" () {} []; off by default);
@@ -147,8 +149,10 @@ Code → "Vim in the terminal-grid view", off).
   the finger is: New file, New folder, Import…, Copy path, Rename and Delete
   (Delete asks once more, in a second menu). A tap away closes a menu; its
   keys are the menu's own (j, k, Enter, an item's letter, Escape or q).
-- **The right drawer:** blank but for Commands… and what you pinned there:
-  nothing is pinned for you. Commands… is a sheet: a `:` line on top, a
+- **The right drawer:** blank but for what you pinned there: nothing is
+  pinned for you (Files and Depth too: `:SqFiles`, `:SqDepth`, since
+  2026-12-16). **Commands** is the first button of the bottom bar, before
+  the tabs, where the thumb is. It opens a sheet: a `:` line on top, a
   search, and under it a full pane of every command in a tree by group:
   Pinned, File, Edit, Code, Refactor, Build, Debug, Git, Go to, App, then
   Neovim's own (Files, Buffers, Search and replace, Lists, Undo, Marks and

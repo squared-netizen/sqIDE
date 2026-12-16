@@ -7,8 +7,9 @@
 // in a pin. With Vim keys off there is no nvim: the line completes and runs
 // sqIDE's own commands alone.
 //
-// The right drawer holds Commands… and the pins, nothing else; nothing is
-// pinned until it is. The pins are Ex lines, kept in the preferences
+// The Commands button is on the bottom bar, before the tabs; the right
+// drawer holds the pins, nothing else, and nothing is pinned until it is
+// (Files and Depth among them: :SqFiles, :SqDepth). The pins are Ex lines, kept in the preferences
 // (`code.pins`, one to a line, in order).
 //
 // Any command held, in the sheet or in the drawer, opens its quickref: its
@@ -148,14 +149,13 @@ private:
     bool dirty_ = true;
 };
 
-/// The right drawer's content: Commands… (the sheet), then the pins, each
-/// a button that runs its line, held: its quickref. Made again when the
-/// pins change.
+/// The right drawer's content: the pins, each a button that runs its line,
+/// held: its quickref (nothing until one is pinned; Commands is on the
+/// bottom bar). Made again when the pins change.
 class PinnedPanel final : public sq::gui::Widget {
 public:
-    /// `before`: what a button does first (the drawer closed); `sheet`: Commands….
-    PinnedPanel(sq::Stage& stage, ExLine& ex, std::function<void()> before,
-                std::function<void()> sheet);
+    /// `before`: what a button does first (the drawer closed).
+    PinnedPanel(sq::Stage& stage, ExLine& ex, std::function<void()> before);
 
     [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
                                                const sq::gui::Skin& skin) const override;
@@ -168,7 +168,6 @@ private:
     sq::Stage& stage_;
     ExLine& ex_;
     std::function<void()> before_;
-    std::function<void()> sheet_;
     Scroller* scroller_ = nullptr;
     sq::gui::Table* rows_ = nullptr;  ///< the scroller's content
     std::vector<std::string> shown_;  ///< the pins it was made from

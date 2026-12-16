@@ -23,6 +23,11 @@ Groups:
 ==============================================================================
 1. File                                                           *sqide-file*
 
+                                                                    *:SqFiles*
+:SqFiles		Show the workspace's files in the code's place; run
+			again, back to the code. Pin it to keep it in the
+			right drawer.
+
                                                                      *:SqSave*
 :SqSave			Save the shown file.
 
@@ -185,9 +190,8 @@ With lldb-dap.
 			deeper lines folds after the line above it, which
 			ends with "⋯" and how many lines it hides; a tap
 			there opens it. The caret's line is never hidden.
-			With no {n}, every line. Each file keeps its own
-			depth, and the Depth button at the end of the tabs
-			sets it too.
+			With no {n}, a menu of depths. Each file keeps its
+			own depth. Pin it to keep it in the right drawer.
 			Example: :SqDepth 1
 
                                                                      *:SqFind*
