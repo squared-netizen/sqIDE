@@ -61,6 +61,10 @@ constexpr std::array editor_entries{pad_size_setting, pointer_speed_setting, edg
 /// The camera pad's dead zone, a share of its radius: a press held still to
 /// lock it does not pan first.
 constexpr float camera_dead_zone = 0.35F;
+/// A cell handle's side, view units, at most (smaller on a small widget).
+constexpr float handle_side = 14.0F;
+/// How far past a handle a grab still takes it: a grab starts past the touch's slop.
+constexpr float handle_reach = 12.0F;
 /// The palette's and the tools' buttons: their height, and the gap between.
 constexpr float button_height = 40.0F;
 constexpr float gap = 6.0F;
@@ -1426,11 +1430,166 @@ void EditorView::paint_gaps(sq::gui::Painter& painter, const sq::gui::Skin& skin
     end_row();
 }
 
+std::array<sq::gui::Rectangle, 3> EditorView::handles_of(std::size_t node) const {
+    std::array<sq::gui::Rectangle, 3> h{};
+    if (!layout_ || node >= layout_->nodes().size() || !row_of(layout_path(*layout_, node))) {
+        return h;  // only a table cell's widget has a span, a grow and a fill
+    }
+    const sq::gui::Rectangle r = view_->bounds_of(node);
+    // Inside it, so a touch on one is on it; smaller on a small widget.
+    const float side = std::min(handle_side, std::min(r.width, r.height) / 3.0F);
+    if (side <= 0.0F) {
+        return h;
+    }
+    h[0] = {r.x + r.width - side, r.y + ((r.height - side) * 0.5F), side, side};  // span
+    h[1] = {r.x + ((r.width - side) * 0.5F), r.y + r.height - side, side, side};  // grow
+    h[2] = {r.x + r.width - side, r.y + r.height - side, side, side};             // fill
+    return h;
+}
+
+EditorView::Handle EditorView::handle_at(float x, float y) const {
+    const std::size_t node = view_->selected();
+    if (node == sq::gui::LayoutView::none) {
+        return Handle::none;
+    }
+    // A grab starts past the touch's slop: a touch near one is on it.
+    const auto h = handles_of(node);
+    Handle best = Handle::none;
+    float nearest = std::numeric_limits<float>::max();
+    for (std::size_t i = 0; i < h.size(); ++i) {
+        if (h[i].width <= 0.0F) {
+            continue;
+        }
+        const float d =
+            std::hypot(x - (h[i].x + (h[i].width * 0.5F)), y - (h[i].y + (h[i].height * 0.5F)));
+        if (d < h[i].width + handle_reach && d < nearest) {
+            nearest = d;
+            best = static_cast<Handle>(i + 1);
+        }
+    }
+    return best;
+}
+
+std::vector<std::size_t> EditorView::after_in_row(std::size_t node) const {
+    std::vector<std::size_t> after;
+    const Layout::Nodes nodes = layout_->nodes();
+    const auto parent = layout_parent(*layout_, node);
+    const std::size_t first = parent ? *parent + 1 : 0;
+    const std::size_t last = parent ? *parent + 1 + nodes[*parent].inside : nodes.size();
+    bool seen = false;
+    for (std::size_t n = first; n < last; n = n + 1 + nodes[n].inside) {
+        if (seen && nodes[n].new_row) {
+            break;
+        }
+        if (seen) {
+            after.push_back(n);
+        }
+        seen = seen || n == node;
+    }
+    return after;
+}
+
+std::string EditorView::handle_value(float x, float y) const {
+    const std::size_t node = view_->selected();
+    if (!layout_ || node == sq::gui::LayoutView::none) {
+        return {};
+    }
+    const LayoutNode& n = layout_->nodes()[node];
+    const sq::gui::Rectangle r = view_->bounds_of(node);
+    if (handle_ == Handle::span) {
+        // Right: one more for each cell after it whose middle it passes;
+        // left: one less for each column's width of its own it comes back.
+        const std::size_t span = std::max<std::size_t>(n.span, 1);
+        std::size_t to = span;
+        for (const std::size_t next : after_in_row(node)) {
+            const sq::gui::Rectangle b = view_->bounds_of(next);
+            if (x <= b.x + (b.width * 0.5F)) {
+                break;
+            }
+            to += std::max<std::size_t>(layout_->nodes()[next].span, 1);
+        }
+        if (to == span && x < r.x + r.width) {
+            const float column = r.width / static_cast<float>(span);
+            const auto back = static_cast<std::size_t>((r.x + r.width - x) / column + 0.5F);
+            to = span - std::min(back, span - 1);
+        }
+        return to <= 1 ? std::string() : std::to_string(to);
+    }
+    // Grow and fill: from how it is, dragged right turns across on and left
+    // off; down turns up and down on and up off. A handle's width snaps it.
+    const float snap = handle_side;
+    const bool was_x = handle_ == Handle::grow ? n.grow_x : n.fill_x;
+    const bool was_y = handle_ == Handle::grow ? n.grow_y : n.fill_y;
+    const float dx = x - handle_x_;
+    const float dy = y - handle_y_;
+    const bool on_x = dx > snap ? true : dx < -snap ? false : was_x;
+    const bool on_y = dy > snap ? true : dy < -snap ? false : was_y;
+    return on_x && on_y ? "both" : on_x ? "x" : on_y ? "y" : "";
+}
+
+void EditorView::paint_handles(sq::gui::Painter& painter, const sq::gui::Skin& skin, float ox,
+                               float oy) const {
+    const std::size_t node = view_->selected();
+    if (!layout_ || node == sq::gui::LayoutView::none || node >= layout_->nodes().size()) {
+        return;
+    }
+    const auto h = handles_of(node);
+    for (std::size_t i = 0; i < h.size(); ++i) {
+        if (h[i].width <= 0.0F) {
+            continue;
+        }
+        const bool held = static_cast<std::size_t>(handle_) == i + 1;
+        const sq::gui::Rectangle at{ox + h[i].x, oy + h[i].y, h[i].width, h[i].height};
+        painter.fill_rectangle(at, held ? skin.accent : skin.surface);
+        painter.stroke_rectangle(at, skin.accent, 1.5F);
+    }
+    if (handle_ == Handle::none) {
+        return;
+    }
+    const sq::gui::Rectangle preview = view_rect();
+    const float x = drag_x_ - preview.x;
+    const float y = drag_y_ - preview.y;
+    const std::string value = handle_value(x, y);
+    if (handle_ == Handle::span) {
+        // The columns it would take: to the right edge of the last cell taken.
+        const sq::gui::Rectangle r = view_->bounds_of(node);
+        float right = r.x + r.width;
+        std::size_t to = 1;
+        std::from_chars(value.data(), value.data() + value.size(), to);
+        const std::size_t span = std::max<std::size_t>(layout_->nodes()[node].span, 1);
+        std::size_t taken = span;
+        for (const std::size_t next : after_in_row(node)) {
+            if (taken >= to) {
+                break;
+            }
+            const sq::gui::Rectangle b = view_->bounds_of(next);
+            right = b.x + b.width;
+            taken += std::max<std::size_t>(layout_->nodes()[next].span, 1);
+        }
+        if (to < span) {
+            right = r.x + (r.width * static_cast<float>(to) / static_cast<float>(span));
+        }
+        painter.stroke_rectangle({ox + r.x, oy + r.y, right - r.x, r.height}, skin.accent, 2.0F);
+    }
+    static constexpr std::array<std::string_view, 4> names{"", "span", "grow", "fill"};
+    const std::string label = std::string(names[static_cast<std::size_t>(handle_)]) + ": " +
+                              (value.empty() ? (handle_ == Handle::span ? "1" : "none") : value);
+    const sq::gui::Size size = painter.measure_text(label);
+    const sq::gui::Rectangle chip{ox + x - (size.width * 0.5F) - margin,
+                                  oy + y - size.height - (margin * 3.0F),
+                                  size.width + (margin * 2.0F), size.height + margin};
+    painter.fill_rectangle(chip, skin.accent);
+    painter.draw_text(label, chip.x + margin, chip.y + (margin * 0.5F), skin.text);
+}
+
 void EditorView::paint_overlay(sq::gui::Painter& painter, const sq::gui::Skin& skin,
                                float stage_x, float stage_y) const {
     const sq::gui::Rectangle preview = view_rect();
     if (sizes_) {
         return;  // the three sizes: nothing of editing over them
+    }
+    if (!dragged_ && !grabbed_ && !preview_) {
+        paint_handles(painter, skin, stage_x + preview.x, stage_y + preview.y);
     }
     if (dragged_ || grabbed_) {
         // Where it would go: the space it would take, or a bar on the side of
@@ -1832,7 +1991,7 @@ void EditorView::save_properties() {
             continue;  // help: a marker of its own, last (below)
         }
         if (f.cell) {
-            auto made = cell_edits(f);
+            auto made = cell_edits(f, sheet_path_);
             if (!made) {
                 message_ = f.key + ": " + made.error();
                 message_bad_ = true;
@@ -2121,12 +2280,12 @@ const sq::data::JsonValue* EditorView::node_json(std::string_view path) const {
 }
 
 std::expected<std::vector<std::vector<std::string>>, std::string> EditorView::cell_edits(
-    const Field& f) const {
-    const sq::data::JsonValue* node = node_json(sheet_path_);
+    const Field& f, const std::string& path) const {
+    const sq::data::JsonValue* node = node_json(path);
     if (node == nullptr) {
         return std::unexpected("not found in its file: read it again");
     }
-    const std::string at = sheet_path_ + ".";
+    const std::string at = path + ".";
     std::vector<std::vector<std::string>> edits;
     const auto unset = [&](std::string_view key) {
         if (node->find(key) != nullptr) {
@@ -2870,6 +3029,35 @@ void EditorView::grabbed(void* context, sq::gui::LayoutView::GrabPhase phase, st
     const sq::gui::Rectangle preview = self.view_rect();
     self.drag_x_ = preview.x + x;
     self.drag_y_ = preview.y + y;
+    if (phase == Phase::begin) {
+        self.handle_ = self.handle_at(x, y);
+        self.handle_x_ = x;
+        self.handle_y_ = y;
+    }
+    if (self.handle_ != Handle::none) {
+        // A handle: the widget stays; the lift sets what it snapped to.
+        if (phase == Phase::drop && self.layout_) {
+            static constexpr std::array<std::string_view, 4> keys{"", "span", "grow", "fill"};
+            Field f;
+            f.key = std::string(keys[static_cast<std::size_t>(self.handle_)]);
+            f.value = self.handle_value(x, y);
+            const std::string path = layout_path(*self.layout_, node);
+            if (auto made = self.cell_edits(f, path); !made) {
+                self.message_ = f.key + ": " + made.error();
+                self.message_bad_ = true;
+            } else if (made->empty()) {
+                self.message_ = f.key + ": as it was";
+                self.message_bad_ = false;
+            } else {
+                self.request_all(std::move(*made), path);
+            }
+        }
+        if (phase == Phase::drop || phase == Phase::cancel) {
+            self.handle_ = Handle::none;
+        }
+        self.request_frame();
+        return;
+    }
     switch (phase) {
         case Phase::begin:
         case Phase::move:
@@ -3179,7 +3367,7 @@ void EditorView::moved(void* context, float dx, float dy) noexcept {
     const std::size_t chosen = self.view_->selected();
     if (!self.pointer_grab_ && !self.preview_ && self.since_tap_ < regrab &&
         chosen != sq::gui::LayoutView::none &&
-        self.view_->node_at(self.view_->pointer_x(), self.view_->pointer_y()) == chosen) {
+        inside(self.view_->bounds_of(chosen), self.view_->pointer_x(), self.view_->pointer_y())) {
         self.pointer_grab_ = true;
         grabbed(context, sq::gui::LayoutView::GrabPhase::begin, chosen, self.view_->pointer_x(),
                 self.view_->pointer_y());

@@ -173,9 +173,9 @@ private:
     using Field = PropertyField;
     /// The selected node's object in its file, as read; nullptr: none.
     [[nodiscard]] const sq::data::JsonValue* node_json(std::string_view path) const;
-    /// The edits a changed cell field makes, or why it cannot.
+    /// The edits a changed cell field of the widget at `path` makes, or why it cannot.
     [[nodiscard]] std::expected<std::vector<std::vector<std::string>>, std::string> cell_edits(
-        const Field& f) const;
+        const Field& f, const std::string& path) const;
     /// The properties sheet, over the preview: the selected widget's fields.
     void open_properties();
     void close_properties();
@@ -336,6 +336,25 @@ private:
     Palette palette_;
     /// A widget grabbed on the canvas: which, while it is.
     std::optional<std::size_t> grabbed_;
+    /// The selected table cell's handles, on its widget: its span (the right
+    /// edge's middle), its grow (the bottom's middle) and its fill (the
+    /// bottom right corner). A grab that starts on one drags it instead of
+    /// the widget; it snaps to a value, shown while it is dragged, and the
+    /// lift sets it (or unsets it: span 1, grow or fill none).
+    enum class Handle : std::uint8_t { none, span, grow, fill };
+    Handle handle_ = Handle::none;
+    float handle_x_ = 0.0F;  ///< where the handle's drag began, in view units
+    float handle_y_ = 0.0F;
+    /// The handles' places on node `node`, in view units; all zero when it has none.
+    [[nodiscard]] std::array<sq::gui::Rectangle, 3> handles_of(std::size_t node) const;
+    /// The handle at (`x`, `y`) in view units on the selected widget, or none.
+    [[nodiscard]] Handle handle_at(float x, float y) const;
+    /// What the dragged handle says with the finger at (`x`, `y`): "3", "x", "both", "".
+    [[nodiscard]] std::string handle_value(float x, float y) const;
+    /// The cells after `node` in its row, in order.
+    [[nodiscard]] std::vector<std::size_t> after_in_row(std::size_t node) const;
+    void paint_handles(sq::gui::Painter& painter, const sq::gui::Skin& skin, float ox,
+                       float oy) const;
     /// The pointer pad's drag, as a laptop's: a tap, then a touch that
     /// slides within `regrab` of it on the selected widget, grabs it; the
     /// finger lifted drops it where the pointer is.
