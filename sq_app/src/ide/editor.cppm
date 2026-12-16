@@ -100,82 +100,8 @@ void show_in_editor(sq::Stage& stage, std::string workspace, std::string address
 /// Code session's neovim (`code:PATH`) saying `show ADDRESS` (:SqShow).
 void app_message(sq::Stage& stage, std::string_view session, std::string_view text);
 
-/// Where a workspace keeps its layouts/ and names.json: sq/ (sq_app/ in the
-/// older shape).
-[[nodiscard]] std::filesystem::path layouts_home(const std::string& workspace);
 /// Whether a workspace has layouts for the editor (sq/layouts/).
 [[nodiscard]] bool has_layouts(const std::string& workspace);
-
-/// A widget's place in its layout file, as the build names it:
-/// `rows[1][0]`, then `.rows[r][c]` in a table, `.node` in a scroll,
-/// `.nodes[i]` in a stack, `.row` in a list. Empty for no such node.
-[[nodiscard]] std::string path_of(const sq::gui::Layout& layout, std::size_t node);
-
-/// The node holding `node` (a table, scroll, stack or list), or none (the
-/// file's own rows hold it, or there is no such node).
-[[nodiscard]] std::optional<std::size_t> parent_of(const sq::gui::Layout& layout, std::size_t node);
-
-/// The workspace's layouts, read as the build reads them. UI thread.
-class LayoutBook final {
-public:
-    /// Read sq/names.json and every sq/layouts/*.json under `workspace`.
-    void read(const std::string& workspace);
-
-    [[nodiscard]] std::size_t size() const noexcept { return files_.size(); }
-    [[nodiscard]] const std::string& name(std::size_t i) const { return files_[i].name; }
-    /// File `i`'s kind: a screen, pushed, or a pane, opened over one.
-    [[nodiscard]] sq::gui::LayoutKind kind(std::size_t i) const { return files_[i].kind; }
-    /// The layout squared_main pushes first (its C++, sq_app/src), as
-    /// `sqgui landing` reads it; empty when it pushes none.
-    [[nodiscard]] const std::string& landing() const noexcept { return landing_; }
-    /// Where file `i`'s taps go: each `push`, `replace` or `open` (the
-    /// verb, then the screen or pane), in the file's order, each once.
-    struct Exit {
-        std::string verb;
-        std::string to;
-    };
-    [[nodiscard]] std::vector<Exit> exits(std::size_t i) const;
-    /// The files in the flow's order: the landing first, then what each
-    /// one's taps reach, breadth first; then what no tap reaches.
-    [[nodiscard]] std::vector<std::size_t> flow() const;
-
-    /// Layout `i` written into this book's tables: the layout, or nothing
-    /// with the reasons in problems(). Valid until the next compile or read.
-    [[nodiscard]] std::optional<sq::gui::Layout> compile(std::size_t i);
-
-    /// What is wrong, in the build's words (`file: where: what`).
-    [[nodiscard]] const sq::gui::FileProblems& problems() const noexcept { return problems_; }
-
-    /// names.json, read: what a bind and a tap may name.
-    [[nodiscard]] const sq::gui::NameSchema& schema() const noexcept { return schema_; }
-    /// File `i` as JSON, as it was read.
-    [[nodiscard]] const sq::data::JsonValue& root(std::size_t i) const { return files_[i].root; }
-    /// Every layout read, with its kind: what a tap may push or open.
-    [[nodiscard]] const std::vector<sq::gui::LayoutTarget>& targets() const noexcept {
-        return targets_;
-    }
-
-private:
-    struct File {
-        std::string name;  ///< the file's stem: the layout's name
-        sq::gui::LayoutKind kind = sq::gui::LayoutKind::screen;
-        sq::data::JsonValue root;
-    };
-
-    [[nodiscard]] static std::string read_landing(const std::filesystem::path& src);
-
-    std::vector<File> files_;
-    std::string landing_;
-    sq::gui::NameSchema schema_;
-    std::vector<sq::gui::LayoutTarget> targets_;
-    sq::gui::FileProblems read_problems_;  ///< names.json's, and files that did not read
-    sq::gui::FileProblems problems_;
-    std::vector<sq::gui::LayoutNode> nodes_;
-    std::vector<char> text_;
-    std::vector<float> numbers_;
-    std::vector<sq::gui::NodeExtra> extras_;  ///< a node's tooltip, beside the nodes
-    std::vector<sq::gui::ClassRule> rules_;   ///< a node's cell per width class ("when")
-};
 
 /// The GUI editor's screen: a Table of squared's widgets (the file and
 /// path; the palette; the canvas; what is selected; the tools), the canvas
@@ -314,7 +240,9 @@ private:
     /// an empty cell (a space, which it takes the place of), before or after
     /// a widget (the half it is dropped on), or at the end (dropped on nothing).
     struct Drop {
-        enum class Where : std::uint8_t { end, onto, before, after };
+        /// At the end; on a space, in its place; before or after a widget in
+        /// its list; or in a new row of its own above or below the widget's row.
+        enum class Where : std::uint8_t { end, onto, before, after, above, below };
         Where where = Where::end;
         std::size_t node = sq::gui::LayoutView::none;
     };
@@ -340,6 +268,8 @@ private:
                         float x, float y) noexcept;
     /// Move node `node` to `at` (beside a widget, or in a space's place).
     void move_to(std::size_t node, Drop at);
+    /// The widget at `from` into a new row of its own, above or below the row of `target`.
+    void move_to_row(const std::string& from, const std::string& target, bool below);
     /// Preview: on, or back to editing.
     void set_preview(bool on);
     /// Sizes: the layout as the app shows it on a phone (compact), a small
@@ -366,6 +296,9 @@ private:
     /// none, at the end of the last row.
     void insert(const Kind& kind, std::string_view after);
     [[nodiscard]] Drop drop_at(float x, float y) const;
+    /// Where a drop can land among the widget's neighbours, and where `at` would.
+    void paint_gaps(sq::gui::Painter& painter, const sq::gui::Skin& skin, Drop at, float ox,
+                    float oy) const;
     void drop(const Kind& kind, Drop at);
     void use(Tool tool);
     /// The answer to the last edit, read: the file again, the selection.
@@ -379,7 +312,7 @@ private:
     sq::Stage& stage_;
     Drawers drawers_;
     std::string workspace_;
-    LayoutBook book_;
+    sq::gui::LayoutBook book_;  ///< the workspace's layouts, read as the build reads them
     std::size_t file_ = 0;
     std::optional<sq::gui::Layout> layout_;  ///< the open file's, in book_'s tables
     const sq::gui::Skin* skin_ = nullptr;    ///< the skin it was laid out in (findings)
