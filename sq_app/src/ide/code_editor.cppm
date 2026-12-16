@@ -96,6 +96,8 @@ private:
     void fill_messages();
     /// A tap on the strip: Enter for a press-Enter, else the strip put away.
     void messages_tapped();
+    /// A key, text or a tap sent: the messages shown before it go.
+    void messages_on_key();
     /// The bar, over the grid's foot.
     void paint_cmdline(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                        float stage_y) const;

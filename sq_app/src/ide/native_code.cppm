@@ -218,7 +218,7 @@ private:
     void follow_refactor();
     /// The tabs made again (in act: never from inside one of their own taps).
     void fill_tabs();
-    /// The Files tab chosen (`shown`) or left: the tree in the view's place.
+    /// Files shown (`shown`, :SqFiles) or left: the tree in the view's place.
     void show_tree(bool shown);
     /// The shown file seen down to `depth` (CodeView::set_depth), kept with it.
     void set_depth(std::size_t depth);
@@ -581,6 +581,10 @@ private:
     std::uint32_t status_cmdline_ = 0;
     std::uint32_t status_messages_ = 0;
     std::string status_said_;
+    /// The keys sent when the status line last looked, and when nvim's
+    /// messages last changed: a message shows until the next key.
+    std::uint32_t status_keys_ = 0;
+    std::uint32_t message_keys_ = 0;
     /// What nvim last printed in more than a line (`:ls`, `:!make`), as
     /// last shown: from which nvim, at which version.
     const void* output_vim_ = nullptr;

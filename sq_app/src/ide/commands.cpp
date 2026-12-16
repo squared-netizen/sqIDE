@@ -58,6 +58,7 @@ namespace {
 /// under App (a new one shows before it is placed).
 constexpr auto own_groups = std::to_array<std::pair<std::string_view, std::string_view>>({
     {"SqSave", "File"},
+    {"SqFiles", "File"},
     {"SqSaveAll", "File"},
     {"SqClose", "File"},
     {"SqCloseAll", "File"},
@@ -562,9 +563,8 @@ void CommandTree::held(sq::gui::Tree& /*tree*/, std::uint64_t id, float x, float
                   node.pin != 0 ? pin_actions(node.pin - 1) : std::vector<QuickrefAction>{});
 }
 
-PinnedPanel::PinnedPanel(sq::Stage& stage, ExLine& ex, std::function<void()> before,
-                         std::function<void()> sheet)
-    : stage_(stage), ex_(ex), before_(std::move(before)), sheet_(std::move(sheet)) {
+PinnedPanel::PinnedPanel(sq::Stage& stage, ExLine& ex, std::function<void()> before)
+    : stage_(stage), ex_(ex), before_(std::move(before)) {
     scroller_ = &static_cast<Scroller&>(add_actor(std::make_unique<Scroller>(Scroller::Axis::y)));
     fill();
 }
@@ -596,7 +596,7 @@ void PinnedPanel::fill() {
     shown_ = std::move(pins);
     auto rows = std::make_unique<sq::gui::Table>();
     const sq::gui::Insets side{.left = 16.0F, .top = 4.0F, .right = 16.0F, .bottom = 4.0F};
-    // A pin held: its quickref (`pin` is its index + 1; Commands… has none).
+    // A pin held: its quickref (`pin` is its index + 1).
     const auto button = [&](std::string label, std::function<void()> then, std::size_t pin) {
         Held<sq::gui::Button>::Action held;
         if (pin != 0) {
@@ -622,7 +622,6 @@ void PinnedPanel::fill() {
             .pad(side);
         rows->row();
     };
-    button("Commands…", sheet_, 0);
     for (std::size_t i = 0; i < shown_.size(); ++i) {
         button(":" + shown_[i], [&ex = ex_, pin = shown_[i]] { ex.run(pin); }, i + 1);
     }
