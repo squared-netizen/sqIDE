@@ -43,22 +43,33 @@ import sq.text;
 
 export namespace sqide {
 
+// Code's settings, each declared once: Settings' Code section shows these
+// entries, and Code reads each through its entry (get_bool, get_number), so
+// a default or a range is said in one place.
+
 /// Whether Code is nvim's (Vim keys, the default) or the native view.
-inline constexpr std::string_view code_vim_key = "code.vim";
+inline constexpr auto code_vim = sq::SettingEntry::toggle("code.vim", "Vim keys (neovim)", true);
 /// Vim keys shown in the terminal-grid view of before (off: the native view, nvim behind it).
-inline constexpr std::string_view code_grid_key = "code.grid";
+inline constexpr auto code_grid =
+    sq::SettingEntry::toggle("code.grid", "Vim in the terminal-grid view (as before)", false);
 /// Save two seconds after the typing stops (off: by hand).
-inline constexpr std::string_view code_autosave_key = "code.autosave";
+inline constexpr auto code_autosave =
+    sq::SettingEntry::toggle("code.autosave", "Autosave (native editor)", false);
 /// The symbol row under the tabs (off by default).
-inline constexpr std::string_view code_symbols_key = "code.symbols";
-/// Columns a tab takes (4 by default).
-inline constexpr std::string_view code_tab_width_key = "code.tab_width";
+inline constexpr auto code_symbols =
+    sq::SettingEntry::toggle("code.symbols", "Symbol row under the tabs (native editor)", false);
+/// Columns a tab takes (4 by default, 1 to 8).
+inline constexpr auto code_tab_width =
+    sq::SettingEntry::number("code.tab_width", "Tab width (native editor)", 1.0, 8.0, 1.0, 4.0);
 /// Tab and new indents put in tabs (off by default: spaces).
-inline constexpr std::string_view code_indent_tabs_key = "code.indent_tabs";
+inline constexpr auto code_indent_tabs =
+    sq::SettingEntry::toggle("code.indent_tabs", "Indent with tabs (native editor)", false);
 /// Typing an opening bracket or quote puts its closer after it (on by default).
-inline constexpr std::string_view code_auto_close_key = "code.auto_close";
+inline constexpr auto code_auto_close =
+    sq::SettingEntry::toggle("code.auto_close", "Close brackets and quotes (native editor)", true);
 /// Long lines wrapped at the view's edge (off by default: the view scrolls across).
-inline constexpr std::string_view code_wrap_key = "code.wrap";
+inline constexpr auto code_wrap =
+    sq::SettingEntry::toggle("code.wrap", "Wrap long lines (native editor)", false);
 
 /// Show `file` (a workspace's, relative to it or absolute; empty: the one
 /// shown, or the workspace's main.cpp) natively, at `line` (1-based; 0: where

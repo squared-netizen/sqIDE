@@ -30,26 +30,15 @@ std::uint64_t font_generation = 0;
 
 /// Code: the font's size, as the terminal's, and the key row.
 constexpr std::array code_entries{
-    sq::SettingEntry::number(code_font_key, "Font size (%)", 50.0, 300.0, 5.0, 100.0),
-    sq::SettingEntry::toggle(code_key_row_key, "Key row with the keyboard (Esc, Tab, arrows)",
-                             false),
-    sq::SettingEntry::toggle(code_vim_key, "Vim keys (neovim)", true),
-    sq::SettingEntry::toggle(code_grid_key, "Vim in the terminal-grid view (as before)", false),
-    sq::SettingEntry::toggle(code_autosave_key, "Autosave (native editor)", false),
-    sq::SettingEntry::toggle(code_symbols_key, "Symbol row under the tabs (native editor)", false),
-    sq::SettingEntry::number(code_tab_width_key, "Tab width (native editor)", 1.0, 8.0, 1.0, 4.0),
-    sq::SettingEntry::toggle(code_indent_tabs_key, "Indent with tabs (native editor)", false),
-    sq::SettingEntry::toggle(code_auto_close_key, "Close brackets and quotes (native editor)",
-                             true),
-    sq::SettingEntry::toggle(code_wrap_key, "Wrap long lines (native editor)", false),
+    code_font,    code_key_row,   code_vim,         code_grid,       code_autosave,
+    code_symbols, code_tab_width, code_indent_tabs, code_auto_close, code_wrap,
 };
 
 /// Code as nvim's terminal grid (Vim keys, and the grid view asked for);
 /// else the native view (nvim behind it with Vim keys).
 [[nodiscard]] bool grid_view() noexcept {
     const sq::preferences::Preferences* kept = sqterm::preferences();
-    return kept != nullptr && kept->get_bool(code_vim_key, true) &&
-           kept->get_bool(code_grid_key, false);
+    return code_vim.get_bool(kept) && code_grid.get_bool(kept);
 }
 
 [[nodiscard]] int to_font_step(float percent) noexcept {
@@ -59,8 +48,8 @@ constexpr std::array code_entries{
 
 [[nodiscard]] int read_font(sq::files::FileSystem& files) noexcept {
     sq::preferences::Preferences* kept = sqterm::preferences();
-    if (kept != nullptr && kept->find(code_font_key) != nullptr) {
-        return to_font_step(static_cast<float>(kept->get_number(code_font_key, 100.0)));
+    if (kept != nullptr && kept->find(code_font.key) != nullptr) {
+        return to_font_step(static_cast<float>(code_font.get_number(kept)));
     }
     int percent = 100;
     if (const sq::files::FileReadResult read =
@@ -72,7 +61,7 @@ constexpr std::array code_entries{
             percent = to_font_step(static_cast<float>(was));
         }
         if (kept != nullptr) {
-            static_cast<void>(kept->set(code_font_key, sq::data::JsonValue(std::int64_t{percent})));
+            static_cast<void>(code_font.set_number(*kept, percent));
             static_cast<void>(files.remove(sq::files::FileType::Local, old_font_file));
         }
     }
@@ -82,7 +71,7 @@ constexpr std::array code_entries{
 void keep_font(int percent) noexcept {
     // Quietly: not kept, the next start has the last kept size.
     if (sq::preferences::Preferences* kept = sqterm::preferences()) {
-        static_cast<void>(kept->set(code_font_key, sq::data::JsonValue(std::int64_t{percent})));
+        static_cast<void>(code_font.set_number(*kept, percent));
     }
 }
 
@@ -724,7 +713,7 @@ void CodeEditor::act(double delta_seconds) {
     const sq::preferences::Preferences* kept = sqterm::preferences();
     // Off unless Settings turns it on: a keyboard such as Clever Keys has
     // Esc, Tab and the arrows of its own.
-    const bool wanted = kept != nullptr && kept->get_bool(code_key_row_key, false);
+    const bool wanted = code_key_row.get_bool(kept);
     if (const bool shown = wanted && stage_.keyboard_shown(); shown != key_row_->visible()) {
         key_row_->set_visible(shown);
         invalidate_layout();  // the grid's height, again

@@ -473,7 +473,8 @@ void SettingsEditView::rebuild() {
                          entries.push_back({.type = "toggle",
                                             .key = key,
                                             .label = "New setting",
-                                            .fallback = "false"});
+                                            .fallback = "false",
+                                            .choices = {}});
                          save();
                          show();
                          edit_entry(s, entries.size() - 1);

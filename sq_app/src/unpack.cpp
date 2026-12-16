@@ -80,17 +80,6 @@ constexpr std::size_t out_bytes = std::size_t{128} * 1024;
     }
 }
 
-/// The file's canonical path, or nothing (not there, or not ours to read).
-[[nodiscard]] std::string real(const std::string& path) {
-    char* resolved = ::realpath(path.c_str(), nullptr);
-    if (resolved == nullptr) {
-        return {};
-    }
-    std::string out(resolved);
-    ::free(resolved);
-    return out;
-}
-
 /// Which folder a path names: its nearest existing folder's device and
 /// inode, and the rest of the path below that as it is. A prefix not made
 /// yet (the first start) compares too; and two names of one folder compare
