@@ -309,6 +309,10 @@ std::string quickref(sq::Stage& stage, std::string_view line) {
         }
     }
     if (entry.empty()) {
+        // A plugin's command: what it says of itself.
+        if (const std::optional<PluginCommand> plugin = PluginCatalog::the().find(name)) {
+            return plugin_quickref(*plugin);
+        }
         return "No entry for :" + name + " in the help.";
     }
     return entry;
@@ -469,6 +473,12 @@ CommandsPane::CommandsPane(sq::Stage& stage, ExLine& ex, std::vector<std::string
         .pad(4.0F);
     top_ = &static_cast<sq::gui::Table&>(add_actor(std::move(top)));
     scroller_ = &static_cast<Scroller&>(add_actor(std::make_unique<Scroller>(Scroller::Axis::y)));
+    fill();
+}
+
+void CommandsPane::set_plugins(
+    std::vector<std::pair<std::string, std::vector<std::string>>> groups) {
+    plugins_ = std::move(groups);
     fill();
 }
 
@@ -767,6 +777,10 @@ void CommandsPane::fill() {
             const std::string t(title);
             section(t, t, looked_up(section_icons, title), passing(names, {title}), names.size(),
                     0);
+        }
+        // The plugins', each under its title (Settings, Plugins).
+        for (const auto& [title, names] : plugins_) {
+            section(title, title, "md-puzzle", passing(names, {title}), names.size(), 0);
         }
         if (!nvim_.empty()) {
             // Neovim's: a section of sections, its kinds then All.

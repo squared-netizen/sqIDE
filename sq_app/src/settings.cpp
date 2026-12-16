@@ -33,13 +33,15 @@ bool add_settings(sq::SettingSection section) noexcept {
     return settings != nullptr && settings->add(section);
 }
 
-void start_settings(sq::Stage& stage, std::string_view app_id, std::string_view default_look) {
+void start_settings(sq::Stage& stage, std::string_view app_id, std::string_view default_look,
+                    sq::StandardSettings more) {
     // The Input section's keyboard on start: not the terminal's to read yet.
     // Look only for an app that gives a default look.
     sq::StandardSettings standard = sq::StandardSettings::zoom | sq::StandardSettings::preferences;
     if (!default_look.empty()) {
         standard = standard | sq::StandardSettings::look;
     }
+    standard = standard | more;  // an app's own (sqIDE's Plugins)
     // Null when the preferences did not open: the app runs with squared's defaults.
     static_cast<void>(sq::start_settings(
         stage, app_id,

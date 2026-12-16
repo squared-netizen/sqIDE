@@ -969,12 +969,13 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     for (const Command& command : commands_) {
         own.push_back(command.name);
     }
-    drawers_.set(screen_items(stage_),
-                 std::make_unique<CommandsPane>(stage_, line_, std::move(own), [this] {
-                     if (sq::gui::Drawer* right = drawers_.right()) {
-                         right->close();
-                     }
-                 }));
+    auto commands = std::make_unique<CommandsPane>(stage_, line_, std::move(own), [this] {
+        if (sq::gui::Drawer* right = drawers_.right()) {
+            right->close();
+        }
+    });
+    commands_pane_ = commands.get();
+    drawers_.set(screen_items(stage_), std::move(commands));
     // The left drawer: the workspace's files, after its card.
     drawers_.set_left_extra([this](sq::gui::Drawer& drawer) -> std::unique_ptr<sq::gui::Widget> {
         if (shown_workspace.empty()) {
@@ -3012,6 +3013,109 @@ void NativeCode::make_commands() {
         {"SqWorkspaces", [stage] { go_workspaces(*stage); }},
         {"SqSettings", [stage] { sqterm::show_settings(*stage); }},
     };
+    own_commands_ = commands_.size();
+}
+
+void NativeCode::follow_plugins() {
+    PluginCatalog& catalog = PluginCatalog::the();
+    static_cast<void>(catalog.follow());
+    if (catalog.asking()) {
+        request_frame_in(0.25);
+    }
+    if (plugins_seen_ == catalog.version()) {
+        return;
+    }
+    plugins_seen_ = catalog.version();
+    commands_.erase(commands_.begin() + static_cast<std::ptrdiff_t>(own_commands_),
+                    commands_.end());
+    std::vector<std::pair<std::string, std::vector<std::string>>> groups;
+    for (const PluginCommand& command : catalog.commands()) {
+        if (std::ranges::find(commands_, command.ex, &Command::name) != commands_.end()) {
+            continue;  // one of sqIDE's own has its name
+        }
+        if (command.arguments.empty()) {
+            commands_.push_back({.name = command.ex,
+                                 .run = [this, command] { run_plugin(command, {}); },
+                                 .with_args = {},
+                                 .first = {}});
+        } else {
+            commands_.push_back(
+                {.name = command.ex,
+                 .run = {},
+                 .with_args = [this, command](std::string_view line) { run_plugin(command, line); },
+                 .first = {}});
+        }
+        if (groups.empty() || groups.back().first != command.plugin) {
+            groups.emplace_back(command.plugin, std::vector<std::string>{});
+        }
+        groups.back().second.push_back(command.ex);
+    }
+    if (commands_pane_ != nullptr) {
+        commands_pane_->set_plugins(std::move(groups));
+    }
+    for (auto& [root, files] : opened) {
+        files.commands_given = false;  // nvim given the plugins' commands
+    }
+    if (const std::vector<std::string> failures = catalog.failures(); !failures.empty()) {
+        show_status(failures.front());
+    }
+}
+
+void NativeCode::run_plugin(const PluginCommand& command, std::string_view line) {
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->close();
+    }
+    std::string why;
+    std::optional<sq::data::JsonValue> args = plugin_arguments(command, line, why);
+    if (!args.has_value()) {
+        show_status(why);
+        return;
+    }
+    if (plugin_run_ != nullptr) {
+        show_status("A plugin's command is still running.");
+        return;
+    }
+    if (plugin_worker_.joinable()) {
+        plugin_worker_.join();
+    }
+    auto run = std::make_shared<PluginRun>();
+    run->title = ":" + command.ex;
+    plugin_run_ = run;
+    show_status(run->title + "...");
+    plugin_worker_ = std::jthread([run, command, args = std::move(*args)] {
+        const auto got =
+            sq::tool::call({.program = command.program, .command = command.command, .args = args});
+        if (!got.has_value()) {
+            run->text = got.error().code == sq::tool::ToolErrorCode::NotFound
+                            ? command.plugin + "'s program is not installed (Packages has it)."
+                            : command.plugin + ": " + got.error().what();
+        } else if (!got->ok) {
+            run->text = got->message.empty() ? command.plugin + ": " + got->code : got->message;
+        } else {
+            run->ok = true;
+            run->text = plugin_answer_text(got->result);
+        }
+        run->done = true;
+    });
+    request_frame_in(0.1);
+}
+
+void NativeCode::follow_plugin_run() {
+    if (plugin_run_ == nullptr) {
+        return;
+    }
+    if (!plugin_run_->done) {
+        request_frame_in(0.1);
+        return;
+    }
+    plugin_worker_.join();
+    const std::shared_ptr<PluginRun> run = std::exchange(plugin_run_, nullptr);
+    if (run->ok) {
+        show_status(run->title + " done");
+        show_note(run->title, run->text);
+    } else {
+        show_status(run->text);
+    }
 }
 
 bool NativeCode::run_command(std::string_view name, std::string_view args) {
@@ -4756,6 +4860,8 @@ void NativeCode::act(double delta_seconds) {
     follow_replace();
     follow_recipes();
     follow_refactor();
+    follow_plugins();
+    follow_plugin_run();
     if (OpenFiles* files = current()) {
         const OpenFile* file = shown_file();
         const auto debug = debugging.find(shown_workspace);

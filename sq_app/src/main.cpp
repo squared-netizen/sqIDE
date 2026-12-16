@@ -91,7 +91,12 @@ void squared_main(sq::App& app) {
     // Settings (squared's screen, sqterm's settings.cpp): in every drawer's
     // screens. squared's Look section (ui.look) too, Motif light until the
     // person chooses; a look kept before as "Motif" or "Dark" still counts.
-    sqterm::start_settings(app.stage, "dev.squared.sqide", sqide::default_look);
+    // And the Plugins section: each plugin's commands in Code (sqide:plugins).
+    sqterm::start_settings(app.stage, "dev.squared.sqide", sqide::default_look,
+                           sq::StandardSettings::plugins);
+    if (sq::Settings* settings = sq::Settings::current()) {
+        sqide::PluginCatalog::the().watch(*settings);
+    }
     if (sqterm::preferences() == nullptr) {
         // No preferences, so no Settings to apply one: the default look all the same.
         if (const sq::gui::BuiltInLook* look = sq::gui::find_built_in_look(sqide::default_look)) {
