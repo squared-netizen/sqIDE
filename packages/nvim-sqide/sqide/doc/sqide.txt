@@ -1,0 +1,207 @@
+*sqide.txt*	sqIDE's own commands
+
+sqIDE's Code screen adds these Ex commands to Neovim's, under the same
+groups as its Commands sheet. Hold any command, in the sheet or pinned
+in the right drawer, to read its entry here (Neovim's own commands show
+their entry from Neovim's help). With Vim keys off, the same names run
+after ':' in Code.
+
+This file is the one place they are described: edit it here and the
+sheet, the drawer and |:help| all read the change.
+
+Groups:
+	1. File        |sqide-file|
+	2. Edit        |sqide-edit|
+	3. Code        |sqide-code|
+	4. Refactor    |sqide-refactor|
+	5. Build       |sqide-build|
+	6. Debug       |sqide-debug|
+	7. Git         |sqide-git|
+	8. Go to       |sqide-go-to|
+	9. App         |sqide-app|
+
+==============================================================================
+1. File                                                           *sqide-file*
+
+                                                                     *:SqSave*
+:SqSave			Save the shown file.
+
+                                                                  *:SqSaveAll*
+:SqSaveAll		Save every open file of the workspace.
+
+                                                                    *:SqClose*
+:SqClose		Close the shown file's tab; one with unsaved changes
+			asks first.
+
+                                                                 *:SqCloseAll*
+:SqCloseAll		Close every file's tab; unsaved ones ask first.
+
+==============================================================================
+2. Edit                                                           *sqide-edit*
+
+                                                                     *:SqUndo*
+:SqUndo			Undo the last change (Vim keys: |u|).
+
+                                                                     *:SqRedo*
+:SqRedo			Redo the change undone (Vim keys: |CTRL-R|).
+
+                                                                *:SqSelectAll*
+:SqSelectAll		Select the whole file (Vim keys: ggVG).
+
+                                                                      *:SqCut*
+:SqCut			Cut the selection to the clipboard. Without a keyboard:
+			hold a word to select it, drag the handles, then Cut.
+
+                                                                     *:SqCopy*
+:SqCopy			Copy the selection to the clipboard. Works in a help
+			tab too: hold a word, drag the handles, then Copy.
+
+                                                                    *:SqPaste*
+:SqPaste		Put the clipboard in at the caret.
+
+                                                                 *:SqKeyboard*
+:SqKeyboard		Bring the keyboard up, or put it away. Two fingers
+			tapped do the same.
+
+==============================================================================
+3. Code                                                           *sqide-code*
+
+The Code commands are the language server's (clangd for C and C++).
+
+                                                               *:SqDefinition*
+:SqDefinition		Go to the definition of what is at the caret.
+
+                                                               *:SqReferences*
+:SqReferences		List every use of what is at the caret; a tap opens
+			one.
+
+                                                                  *:SqSymbols*
+:SqSymbols		The shown file's symbols in a sheet, nested ones
+			indented; a tap goes there.
+
+                                                               *:SqFindSymbol*
+:SqFindSymbol		Find a symbol in the workspace by name (the word at
+			the caret to start).
+
+                                                                     *:SqInfo*
+:SqInfo			Describe what is at the caret: its type, its
+			documentation.
+
+                                                            *:SqRestartServer*
+:SqRestartServer	Stop the language server and start it again.
+
+==============================================================================
+4. Refactor                                                   *sqide-refactor*
+
+                                                                  *:SqReplace*
+:SqReplace		Find and replace in every file of the workspace.
+			Preview shows each change; only then are they made.
+
+                                                                 *:SqRefactor*
+:SqRefactor {recipe} {args}
+			Run one of sqedit's recipes over the workspace, as
+			:SqReplace's changes are: planned, shown, then made.
+			Example: :SqRefactor module app.net app.network
+			With no {recipe}, a sheet lists them.
+
+                                                                   *:SqRename*
+:SqRename		Rename what is at the caret, in every file that uses
+			it (the language server's rename).
+
+                                                                   *:SqFormat*
+:SqFormat		Format the shown file (clang-format for C and C++).
+
+==============================================================================
+5. Build                                                         *sqide-build*
+
+With sqmake, in the workspace; every open file saved first.
+
+                                                                    *:SqBuild*
+:SqBuild		Build the workspace (sqmake build).
+
+                                                                      *:SqRun*
+:SqRun			Build and run it (sqmake run).
+
+                                                                     *:SqTest*
+:SqTest			Build and run its tests (sqmake test).
+
+                                                                  *:SqInstall*
+:SqInstall		Build and install it (sqmake install).
+
+                                                                 *:SqProblems*
+:SqProblems		Every problem the last build and the language server
+			reported, by file; a tap opens one at its line.
+
+==============================================================================
+6. Debug                                                         *sqide-debug*
+
+With lldb-dap.
+
+                                                                    *:SqDebug*
+:SqDebug		Start the workspace's program under the debugger,
+			stopping at the breakpoints.
+
+                                                             *:SqDebugProgram*
+:SqDebugProgram		Choose which built program to debug, and start it.
+
+                                                               *:SqBreakpoint*
+:SqBreakpoint		Set or clear a breakpoint at the caret's line (a tap
+			in the gutter does the same).
+
+                                                         *:SqBreakpointsClear*
+:SqBreakpointsClear	Clear every breakpoint in the workspace.
+
+                                                                *:SqVariables*
+:SqVariables		The stopped program's variables, in a sheet.
+
+                                                              *:SqDebugOutput*
+:SqDebugOutput		What the program has printed.
+
+                                                                *:SqDebugStop*
+:SqDebugStop		Stop debugging; the program ends.
+
+==============================================================================
+7. Git                                                             *sqide-git*
+
+                                                               *:SqGitChanges*
+:SqGitChanges		The workspace's changes (git status); a tap offers
+			what to do with one.
+
+                                                                *:SqGitCommit*
+:SqGitCommit		Commit the changes, with a message asked first.
+
+                                                               *:SqGitHistory*
+:SqGitHistory		The commits so far (git log).
+
+==============================================================================
+8. Go to                                                         *sqide-go-to*
+
+                                                                     *:SqLine*
+:SqLine			Go to a line, by its number.
+
+                                                                     *:SqFind*
+:SqFind			Find in the shown file, and replace (Vim keys: nvim's
+			search, cgn and :s).
+
+                                                                      *:SqTop*
+:SqTop			Go to the file's first line (Vim keys: gg).
+
+                                                                      *:SqEnd*
+:SqEnd			Go to the file's end (Vim keys: G$).
+
+==============================================================================
+9. App                                                             *sqide-app*
+
+                                                                     *:SqHome*
+:SqHome			Go to Home.
+
+                                                                 *:SqTerminal*
+:SqTerminal		Go to the Terminal, in the workspace.
+
+                                                               *:SqWorkspaces*
+:SqWorkspaces		Go to Workspaces.
+
+                                                                 *:SqSettings*
+:SqSettings		Go to Settings.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

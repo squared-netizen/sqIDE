@@ -172,23 +172,212 @@ constexpr std::array<NvimGroup, 9> nvim_groups{{
                std::string_view::npos;
 }
 
-enum PinChoice : std::uint32_t { unpin, move_up, move_down };
+/// The name `line` starts with: a ':' and blanks before it, and a '!' or
+/// an argument after it, left out (`SqBuild`, `write`, `w`).
+[[nodiscard]] std::string_view name_of(std::string_view line) {
+    const std::size_t from = std::min(line.find_first_not_of(" \t:"), line.size());
+    line.remove_prefix(from);
+    const auto end = std::ranges::find_if(line, [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) == 0 && c != '_';
+    });
+    return line.substr(0, static_cast<std::size_t>(end - line.begin()));
+}
+
+/// `path` (under the app's own files: `usr/…`) read in place; empty when
+/// it is not there.
+[[nodiscard]] sq::files::MappedFile mapped(sq::Stage& stage, const std::string& path) {
+    sq::files::FileSystem* files = stage.files();
+    if (files == nullptr) {
+        return {};
+    }
+    sq::files::MapResult got = files->map(sq::files::FileType::Local, path);
+    return got.has_value() ? std::move(*got) : sq::files::MappedFile{};
+}
+
+[[nodiscard]] std::string_view text_of(const sq::files::MappedFile& file) noexcept {
+    const std::span<const std::byte> bytes = file.bytes();
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+/// Where the help is: nvim-sqide's for sqIDE's own commands, Neovim's runtime's.
+constexpr std::string_view own_help = "usr/share/nvim/site/pack/sq/opt/nvim-sqide/doc/sqide.txt";
+constexpr std::string_view nvim_doc = "usr/share/nvim/runtime/doc/";
+
+/// The quickref pane: a command's help entry, under its name, in a card
+/// as wide as a help marker's (wider on a wide screen) and as tall as it
+/// needs, up to most of the screen (it scrolls past that); buttons under it.
+class QuickrefCard final : public sq::gui::Widget {
+public:
+    QuickrefCard(std::string title, std::string text, std::vector<QuickrefAction> actions,
+                 sq::gui::Size room) {
+        room_ = room;
+        auto rows = std::make_unique<sq::gui::Table>();
+        auto name = std::make_unique<sq::gui::Label>(std::move(title));
+        rows->add(std::move(name)).align(sq::gui::Alignment::start).pad(4.0F);
+        rows->row();
+        auto entry = std::make_unique<sq::gui::Label>(std::move(text));
+        entry->set_overflow(sq::gui::TextOverflow::wrap);
+        rows->add(std::move(entry)).fill_x().grow_x().pad(4.0F);
+        rows->row();
+        if (!actions.empty()) {
+            auto buttons = std::make_unique<sq::gui::Table>();
+            for (QuickrefAction& action : actions) {
+                buttons
+                    ->add(std::make_unique<sq::gui::Button>(
+                        std::move(action.label),
+                        [this, run = std::move(action.run)] {
+                            if (run) {
+                                run();
+                            }
+                            close();
+                        }))
+                    .pad(4.0F);
+            }
+            rows->add(std::move(buttons)).align(sq::gui::Alignment::start);
+            rows->row();
+        }
+        rows_ = rows.get();
+        back_ = &static_cast<sq::gui::Panel&>(
+            add_actor(std::make_unique<sq::gui::Panel>("tooltip")));
+        scroller_ =
+            &static_cast<Scroller&>(add_actor(std::make_unique<Scroller>(Scroller::Axis::y)));
+        static_cast<void>(scroller_->set_content(std::move(rows)));
+    }
+
+    /// Where it was opened, for a button to close it with.
+    void opened(sq::gui::Popups* popups) noexcept { popups_ = popups; }
+
+    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
+                                               const sq::gui::Skin& skin) const override {
+        const float wide = std::min(std::max(skin.help_marker_style("default").card_width, 360.0F),
+                                    std::max(160.0F, room_.width - 16.0F));
+        const float tall = rows_->height_for_width(painter, skin, wide - (pad * 2.0F));
+        return {wide, std::min(tall + (pad * 2.0F), std::max(120.0F, room_.height * 0.6F))};
+    }
+
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override {
+        back_->set_bounds(0.0F, 0.0F, width(), height());
+        scroller_->set_bounds(pad, pad, std::max(0.0F, width() - (pad * 2.0F)),
+                              std::max(0.0F, height() - (pad * 2.0F)));
+        for (sq::gui::Widget* part : {static_cast<sq::gui::Widget*>(back_),
+                                      static_cast<sq::gui::Widget*>(scroller_)}) {
+            part->invalidate_layout();
+            part->validate_layout(painter, skin);
+        }
+    }
+
+    /// A tap on the pane stays on it (one outside closes it).
+    bool pointer_event(const sq::gui::PointerEvent& event) override {
+        return contains(event.x, event.y);
+    }
+
+private:
+    static constexpr float pad = 8.0F;
+
+    void close() {
+        if (popups_ != nullptr) {
+            popups_->close(*this);  // after the tap is delivered
+        }
+    }
+
+    sq::gui::Size room_;
+    sq::gui::Panel* back_ = nullptr;
+    Scroller* scroller_ = nullptr;
+    sq::gui::Table* rows_ = nullptr;
+    sq::gui::Popups* popups_ = nullptr;
+};
 
 }  // namespace
 
-CommandTree::CommandTree(ExLine& ex, sq::gui::TextField& line, std::vector<std::string> own)
-    : ex_(ex), line_(line), own_(std::move(own)) {
+std::string quickref(sq::Stage& stage, std::string_view line) {
+    const std::string name(name_of(line));
+    if (name.empty()) {
+        return "Hold a command to read its entry in the help.";
+    }
+    const std::string tag = ":" + name;
+    std::string entry;
+    if (name.starts_with("Sq")) {
+        const sq::files::MappedFile help = mapped(stage, std::string(own_help));
+        entry = sq::nvim::help_entry(text_of(help), tag);
+    } else {
+        const sq::files::MappedFile tags = mapped(stage, std::string(nvim_doc) + "tags");
+        const std::string_view file = sq::nvim::help_file_of(text_of(tags), tag);
+        if (!file.empty()) {
+            const sq::files::MappedFile help =
+                mapped(stage, std::string(nvim_doc) + std::string(file));
+            entry = sq::nvim::help_entry(text_of(help), tag);
+        }
+    }
+    if (entry.empty()) {
+        return "No entry for :" + name + " in the help.";
+    }
+    return entry;
+}
+
+void open_quickref(sq::gui::Widget& owner, sq::Stage& stage, std::string_view line, float root_x,
+                   float root_y, std::vector<QuickrefAction> actions) {
+    sq::gui::Popups* popups = sq::gui::popups_of(owner);
+    if (popups == nullptr) {
+        return;
+    }
+    // The room the screen has: the root's, from the owner up.
+    const sq::gui::Actor* top = &owner;
+    while (top->parent() != nullptr) {
+        top = top->parent();
+    }
+    const sq::gui::Rectangle screen = sq::gui::root_bounds(*top);
+    const std::string_view name = name_of(line);
+    auto card = std::make_unique<QuickrefCard>(":" + std::string(name), quickref(stage, line),
+                                               std::move(actions),
+                                               sq::gui::Size{screen.width, screen.height});
+    QuickrefCard& made = *card;
+    if (popups->open(owner, std::move(card), sq::gui::Rectangle{root_x, root_y, 1.0F, 1.0F},
+                     sq::gui::PopupPlace::below) != nullptr) {
+        made.opened(popups);
+    }
+}
+
+std::vector<QuickrefAction> pin_actions(std::size_t index) {
+    const std::size_t count = pinned_lines().size();
+    if (index >= count) {
+        return {};
+    }
+    // Each acts on the pins as they are when it is pressed.
+    const auto change = [index](auto how) {
+        return [index, how] {
+            std::vector<std::string> pins = pinned_lines();
+            if (index < pins.size()) {
+                how(pins);
+                pin_lines(pins);  // the tree and the drawer are made again
+            }
+        };
+    };
+    std::vector<QuickrefAction> out;
+    out.push_back({"Unpin", change([index](std::vector<std::string>& pins) {
+                       pins.erase(pins.begin() + static_cast<std::ptrdiff_t>(index));
+                   })});
+    if (index > 0) {
+        out.push_back({"Move up", change([index](std::vector<std::string>& pins) {
+                           std::swap(pins[index], pins[index - 1]);
+                       })});
+    }
+    if (index + 1 < count) {
+        out.push_back({"Move down", change([index](std::vector<std::string>& pins) {
+                           std::swap(pins[index], pins[index + 1]);
+                       })});
+    }
+    return out;
+}
+
+CommandTree::CommandTree(sq::Stage& stage, ExLine& ex, sq::gui::TextField& line,
+                         std::vector<std::string> own)
+    : stage_(stage), ex_(ex), line_(line), own_(std::move(own)) {
     tree_ = &static_cast<sq::gui::Tree&>(add_actor(std::make_unique<sq::gui::Tree>()));
     fill();
     tree_->set_model(this);
 }
 
-CommandTree::~CommandTree() {
-    if (pin_menu_ != nullptr) {
-        pin_menu_->close();
-    }
-    tree_->set_model(nullptr);
-}
+CommandTree::~CommandTree() { tree_->set_model(nullptr); }
 
 sq::gui::Size CommandTree::preferred_size(sq::gui::Painter& painter,
                                           const sq::gui::Skin& skin) const {
@@ -362,47 +551,19 @@ void CommandTree::activated(sq::gui::Tree& /*tree*/, std::uint64_t id) {
 }
 
 void CommandTree::held(sq::gui::Tree& /*tree*/, std::uint64_t id, float x, float y) {
-    if (id == root || id > nodes_.size() || nodes_[id - 1].pin == 0) {
+    if (id == root || id > nodes_.size() || nodes_[id - 1].branch) {
         return;
     }
-    held_pin_ = nodes_[id - 1].pin;
-    const std::size_t count = pinned_lines().size();
-    auto menu = std::make_unique<sq::gui::ContextMenu>();
-    menu->set_title(nodes_[id - 1].text);
-    menu->add(unpin, "Unpin", {}, {}, 'u');
-    menu->add(move_up, "Move up", {}, {.disabled = held_pin_ <= 1}, 'k');
-    menu->add(move_down, "Move down", {}, {.disabled = held_pin_ >= count}, 'j');
-    menu->set_on_choose(&CommandTree::pin_chosen, this);
-    if (pin_menu_ != nullptr) {
-        pin_menu_->close();
-    }
-    pin_menu_ = sq::gui::ContextMenu::open(
-        std::move(menu), *tree_, x, y,
-        [](void* context) noexcept { static_cast<CommandTree*>(context)->pin_menu_ = nullptr; },
-        this);
+    // Its quickref, where the finger is; a pin's actions with it.
+    const Node& node = nodes_[id - 1];
+    const sq::gui::Rectangle at = sq::gui::root_bounds(*tree_);
+    open_quickref(*tree_, stage_, node.line.empty() ? node.text : node.line, at.x + x, at.y + y,
+                  node.pin != 0 ? pin_actions(node.pin - 1) : std::vector<QuickrefAction>{});
 }
 
-void CommandTree::pin_chosen(void* context, std::uint32_t choice) {
-    auto& self = *static_cast<CommandTree*>(context);
-    std::vector<std::string> pins = pinned_lines();
-    const std::size_t at = self.held_pin_ - 1;
-    if (self.held_pin_ == 0 || at >= pins.size()) {
-        return;
-    }
-    if (choice == unpin) {
-        pins.erase(pins.begin() + static_cast<std::ptrdiff_t>(at));
-    } else if (choice == move_up && at > 0) {
-        std::swap(pins[at], pins[at - 1]);
-    } else if (choice == move_down && at + 1 < pins.size()) {
-        std::swap(pins[at], pins[at + 1]);
-    } else {
-        return;
-    }
-    pin_lines(pins);  // the tree is made again (the preferences moved)
-}
-
-PinnedPanel::PinnedPanel(ExLine& ex, std::function<void()> before, std::function<void()> sheet)
-    : ex_(ex), before_(std::move(before)), sheet_(std::move(sheet)) {
+PinnedPanel::PinnedPanel(sq::Stage& stage, ExLine& ex, std::function<void()> before,
+                         std::function<void()> sheet)
+    : stage_(stage), ex_(ex), before_(std::move(before)), sheet_(std::move(sheet)) {
     scroller_ = &static_cast<Scroller&>(add_actor(std::make_unique<Scroller>(Scroller::Axis::y)));
     fill();
 }
@@ -434,9 +595,18 @@ void PinnedPanel::fill() {
     shown_ = std::move(pins);
     auto rows = std::make_unique<sq::gui::Table>();
     const sq::gui::Insets side{.left = 16.0F, .top = 4.0F, .right = 16.0F, .bottom = 4.0F};
-    const auto button = [&](std::string label, std::function<void()> then) {
-        rows->add(std::make_unique<sq::gui::Button>(
-                      std::move(label),
+    // A pin held: its quickref (`pin` is its index + 1; Commands… has none).
+    const auto button = [&](std::string label, std::function<void()> then, std::size_t pin) {
+        Held<sq::gui::Button>::Action held;
+        if (pin != 0) {
+            held = [this, pin](float x, float y) {
+                if (pin - 1 < shown_.size()) {
+                    open_quickref(*this, stage_, shown_[pin - 1], x, y, pin_actions(pin - 1));
+                }
+            };
+        }
+        rows->add(std::make_unique<Held<sq::gui::Button>>(
+                      std::move(held), std::move(label),
                       [before = before_, then = std::move(then)] {
                           const std::function<void()> act = then;
                           if (before) {
@@ -451,9 +621,9 @@ void PinnedPanel::fill() {
             .pad(side);
         rows->row();
     };
-    button("Commands…", sheet_);
-    for (const std::string& pin : shown_) {
-        button(":" + pin, [&ex = ex_, pin] { ex.run(pin); });
+    button("Commands…", sheet_, 0);
+    for (std::size_t i = 0; i < shown_.size(); ++i) {
+        button(":" + shown_[i], [&ex = ex_, pin = shown_[i]] { ex.run(pin); }, i + 1);
     }
     rows_ = rows.get();
     static_cast<void>(scroller_->set_content(std::move(rows)));
