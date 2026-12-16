@@ -333,6 +333,8 @@ struct OpenFile {
     sq::gui::TextPosition caret{};
     float scroll_x = 0.0F;
     float scroll_y = 0.0F;
+    /// How deep it is seen (its view): every line, or down to a depth.
+    std::size_t depth = sq::code::CodeView::all_depths;
 };
 
 /// The most of nvim's completion menu listed (its keys reach the rest).
@@ -379,6 +381,9 @@ public:
         return true;
     }
     void tapped(sq::gui::TextPosition at) override { vim_.tapped(at); }
+    void selected(sq::gui::TextPosition from, sq::gui::TextPosition to) override {
+        vim_.selected(from, to);  // nvim's visual mode over what a finger selected
+    }
     /// No keyboard from a tap on help or a list (a link, an entry): nvim says.
     [[nodiscard]] bool keyboard_on_tap() const noexcept override { return vim_.keyboard_on_tap(); }
     bool cut() override { return vim_.cut(); }
@@ -934,6 +939,9 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
         this);
     view->set_clipboard(stage_.clipboard());
     view_ = &static_cast<sq::code::CodeView&>(add_actor(std::move(view)));
+    auto pane = std::make_unique<sq::gui::MarginContainer>();
+    pane->set_visible(false);
+    files_pane_ = &static_cast<sq::gui::MarginContainer&>(add_actor(std::move(pane)));
     auto strip = std::make_unique<Scroller>(Scroller::Axis::x);
     tabs_ = &static_cast<Scroller&>(add_actor(std::move(strip)));
     auto list = std::make_unique<Scroller>(Scroller::Axis::y);
@@ -948,7 +956,7 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     make_commands();
     // The right drawer: Commands…, then the pins.
     drawers_.set(screen_items(stage_), std::make_unique<PinnedPanel>(
-                                           line_,
+                                           stage_, line_,
                                            [this] {
                                                if (sq::gui::Drawer* right = drawers_.right()) {
                                                    right->close();
@@ -983,6 +991,9 @@ NativeCode::~NativeCode() {
     if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
         if (tab_menu_ != nullptr) {
             popups->close(*tab_menu_);
+        }
+        if (depth_menu_ != nullptr) {
+            popups->close(*depth_menu_);
         }
         if (unsaved_menu_ != nullptr) {
             popups->close(*unsaved_menu_);
@@ -1089,6 +1100,7 @@ void NativeCode::show() {
         return;
     }
     view_->set_language(sq::code::language_for(file->path));
+    view_->set_depth(file->depth);
     view_->set_key_sink(nullptr);  // Vim's again once it follows this file (follow_vim)
     view_->set_caret_shape(sq::code::CaretShape::bar);
     if (files->line > 0) {
@@ -2952,6 +2964,25 @@ void NativeCode::make_commands() {
         {"SqGitCommit", [this] { ask_commit(); }},
         {"SqGitHistory", [this] { ask_git("log"); }},
         {"SqLine", [this] { go_to_line(); }},
+        {.name = "SqDepth",
+         .run = {},
+         .with_args =
+             [this](std::string_view line) {
+                 // A number: down to it; nothing or anything else: every line.
+                 const std::size_t from = line.find_first_not_of(" \t");
+                 const std::string_view word =
+                     from == std::string_view::npos
+                         ? std::string_view{}
+                         : line.substr(from, line.find_last_not_of(" \t") + 1 - from);
+                 std::size_t depth = sq::code::CodeView::all_depths;
+                 std::size_t n = 0;
+                 const auto [end, error] =
+                     std::from_chars(word.data(), word.data() + word.size(), n);
+                 if (!word.empty() && error == std::errc{} && end == word.data() + word.size()) {
+                     depth = n;
+                 }
+                 set_depth(depth);
+             }},
         {"SqFind", [this] { open_find(); }},
         {"SqReplace", [this] { ask_replace(); }},
         {.name = "SqRefactor",
@@ -4131,7 +4162,7 @@ void NativeCode::open_commands() {
         return files != nullptr && files->vim != nullptr;
     }();
     auto hint = std::make_unique<sq::gui::Label>(
-        vim ? "Search by name or group. A command tapped fills the line; hold a pin to move it."
+        vim ? "Search by name or group. A command tapped fills the line; held, its quickref."
             : "Vim keys are off: sqIDE's :Sq… commands only. A command tapped fills the line.");
     hint->set_muted(true);
     hint->set_overflow(sq::gui::TextOverflow::wrap);
@@ -4142,7 +4173,7 @@ void NativeCode::open_commands() {
     for (const Command& command : commands_) {
         own.push_back(command.name);
     }
-    body.add(std::make_unique<CommandTree>(line_, field, std::move(own)))
+    body.add(std::make_unique<CommandTree>(stage_, line_, field, std::move(own)))
         .fill()
         .grow();  // the pane: what the sheet has left, when the keyboard is up too
     sheet->add_action(run_line_action, "Run");
@@ -4527,8 +4558,9 @@ void NativeCode::disk_chosen(void* context, std::uint32_t id) {
 void NativeCode::fill_tabs() {
     OpenFiles* files = current();
     const std::size_t count = files != nullptr ? files->files.size() : 0;
-    bool same = tabs_valid_ && tabs_files_ == files && tabs_generation_ == generation &&
-                tabs_modified_.size() == count && (files == nullptr || tabs_index_ == files->shown);
+    bool same = tabs_valid_ && tabs_tree_ == tree_shown_ && tabs_files_ == files &&
+                tabs_generation_ == generation && tabs_modified_.size() == count &&
+                (files == nullptr || tabs_index_ == files->shown);
     for (std::size_t i = 0; same && i < count; ++i) {
         same = tabs_modified_[i] == files->files[i].text->modified();
     }
@@ -4543,7 +4575,9 @@ void NativeCode::fill_tabs() {
     for (std::size_t i = 0; i < count; ++i) {
         tabs_modified_[i] = files->files[i].text->modified();
     }
-    const bool any = files != nullptr && !files->files.empty();
+    tabs_tree_ = tree_shown_;
+    // Files first, whenever a workspace is shown: its tree in the view's place.
+    const bool any = !shown_workspace.empty();
     tabs_->set_visible(any);
     invalidate_layout();
     if (!any) {
@@ -4551,22 +4585,109 @@ void NativeCode::fill_tabs() {
     }
     auto row = std::make_unique<sq::gui::Table>();
     const sq::gui::Insets gap{.left = 2.0F, .top = 4.0F, .right = 2.0F, .bottom = 4.0F};
-    for (std::size_t i = 0; i < files->files.size(); ++i) {
+    auto tree_tab = std::make_unique<sq::gui::ToggleButton>("Files", tree_shown_);
+    tree_tab->set_on_change([this](bool /*checked*/) {
+        show_tree(true);
+        tabs_valid_ = false;  // a tap on the chosen tab leaves it chosen
+    });
+    row->add(std::move(tree_tab)).pad(gap);
+    const std::size_t count_files = files != nullptr ? files->files.size() : 0;
+    for (std::size_t i = 0; i < count_files; ++i) {
         const OpenFile& file = files->files[i];
         // Its name, a dot while it has unsaved changes.
         std::string label = tab_name(file) + (file.text->modified() ? " ●" : "");
         auto tab = std::make_unique<Held<sq::gui::ToggleButton>>(
             [this, i](float x, float y) { ask_close(i, x, y); }, std::move(label),
-            i == files->shown);
-        tab->set_on_change([i](bool /*checked*/) {
+            !tree_shown_ && i == files->shown);
+        tab->set_on_change([this, i](bool /*checked*/) {
+            show_tree(false);
             if (OpenFiles* open = current(); open != nullptr && i < open->files.size()) {
                 open->shown = i;
                 ++generation;
             }
+            tabs_valid_ = false;
         });
         row->add(std::move(tab)).pad(gap);
     }
+    // The shown file's depth, last: a tap chooses another.
+    if (const OpenFile* shown = shown_file(); shown != nullptr && !tree_shown_) {
+        const std::string depth = shown->depth == sq::code::CodeView::all_depths
+                                      ? std::string("all")
+                                      : std::to_string(shown->depth);
+        auto button = std::make_unique<sq::gui::Button>("Depth " + depth);
+        sq::gui::Button* made = button.get();
+        button->set_on_click([this, made] {
+            const sq::gui::Rectangle at = sq::gui::root_bounds(*made);
+            ask_depth(at.x, at.y + at.height);
+        });
+        row->add(std::move(button)).pad(gap);
+    }
     static_cast<void>(tabs_->set_content(std::move(row)));
+}
+
+namespace {
+
+/// The depths offered: every line, then the outermost few.
+constexpr std::uint32_t depth_all = 100;
+constexpr std::uint32_t most_offered_depth = 5;
+
+}  // namespace
+
+void NativeCode::set_depth(std::size_t depth) {
+    OpenFile* file = shown_file();
+    if (file == nullptr) {
+        return;
+    }
+    file->depth = depth;
+    view_->set_depth(depth);
+    tabs_valid_ = false;
+}
+
+void NativeCode::ask_depth(float root_x, float root_y) {
+    const OpenFile* file = shown_file();
+    if (file == nullptr) {
+        return;
+    }
+    auto menu = std::make_unique<sq::gui::ContextMenu>();
+    menu->set_title("Show lines down to depth");
+    menu->add(depth_all, "All lines", {},
+              {.disabled = file->depth == sq::code::CodeView::all_depths}, 'a');
+    for (std::uint32_t d = 0; d <= most_offered_depth; ++d) {
+        menu->add(d, std::to_string(d), {}, {.disabled = file->depth == d},
+                  static_cast<char>('0' + d));
+    }
+    menu->set_on_choose(&NativeCode::depth_chosen, this);
+    if (depth_menu_ != nullptr) {
+        depth_menu_->close();
+    }
+    const sq::gui::Rectangle at = sq::gui::root_bounds(*this);
+    depth_menu_ = sq::gui::ContextMenu::open(
+        std::move(menu), *this, root_x - at.x, root_y - at.y,
+        [](void* context) noexcept { static_cast<NativeCode*>(context)->depth_menu_ = nullptr; },
+        this);
+}
+
+void NativeCode::depth_chosen(void* context, std::uint32_t id) {
+    auto& self = *static_cast<NativeCode*>(context);
+    self.set_depth(id == depth_all ? sq::code::CodeView::all_depths : std::size_t{id});
+}
+
+void NativeCode::show_tree(bool shown) {
+    if (shown && tree_root_ != shown_workspace) {
+        // Made for this workspace; another's tree goes with it.
+        tree_root_ = shown_workspace;
+        static_cast<void>(files_pane_->set_content(std::make_unique<FileTree>(
+            stage_, shown_workspace,
+            [this](const std::string& path) {
+                static_cast<void>(open_native_file(stage_, shown_workspace, path, 0));
+                show_tree(false);
+            },
+            [](const std::string& from, const std::string& to) { follow_move(from, to, false); })));
+    }
+    tree_shown_ = shown && !shown_workspace.empty();
+    files_pane_->set_visible(tree_shown_);
+    view_->set_visible(!tree_shown_);
+    invalidate_layout();
 }
 
 sq::gui::Size NativeCode::preferred_size(sq::gui::Painter& /*painter*/,
@@ -4636,6 +4757,9 @@ void NativeCode::act(double delta_seconds) {
         shown_ = generation;
         show();
         tabs_valid_ = false;  // checked as the files have it, not as a tap left it
+        if (tree_shown_ && tree_root_ != shown_workspace) {
+            show_tree(true);  // another workspace's files: its tree
+        }
     }
     fill_tabs();
     if (grid_.running) {
@@ -4733,6 +4857,11 @@ void NativeCode::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
         strip->validate_layout(painter, skin);
     }
     view_->set_bounds(0.0F, 0.0F, width(), foot);
+    if (files_pane_->visible()) {
+        files_pane_->set_bounds(0.0F, 0.0F, width(), foot);
+        files_pane_->invalidate_layout();
+        files_pane_->validate_layout(painter, skin);
+    }
     // The completion list under the caret (above it when there is no room below).
     if (completions_->visible()) {
         const sq::gui::Size wanted = completions_->preferred_size(painter, skin);

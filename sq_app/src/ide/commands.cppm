@@ -11,6 +11,13 @@
 // pinned until it is. The pins are Ex lines, kept in the preferences
 // (`code.pins`, one to a line, in order).
 //
+// Any command held, in the sheet or in the drawer, opens its quickref: its
+// entry in the help, in a pane under the finger (a pin's also offers
+// Unpin, Move up and Move down there). sqIDE's own commands are described
+// in one place, packages/nvim-sqide/sqide/doc/sqide.txt, in Neovim's help
+// format, so `:help :SqBuild` reads the same entry; Neovim's own come from
+// Neovim's help.
+//
 // This file is sqIDE's own (sqterm has none of it).
 
 export module sqide:commands;
@@ -18,6 +25,7 @@ export module sqide:commands;
 import sqterm;
 import :ui;
 import :scroller;
+import :file_tree;
 
 export namespace sqide {
 
@@ -33,6 +41,27 @@ struct Command {
     std::function<void(std::string_view)> with_args{};
     std::vector<std::string> first{};
 };
+
+/// What a quickref pane offers under its entry: a pin's Unpin, Move up, Move down.
+struct QuickrefAction {
+    std::string label;
+    std::function<void()> run;
+};
+
+/// A command's quickref: its help entry, for the name `line` starts with
+/// (`SqBuild`, `write`, `w`; a ':' before it, an argument after it, are
+/// left out). Said so when there is none.
+[[nodiscard]] std::string quickref(sq::Stage& stage, std::string_view line);
+
+/// The quickref pane for `line`, opened for `owner` at (`root_x`, `root_y`),
+/// in the root's units (where the finger is); `actions` as buttons under it.
+/// A tap away closes it.
+void open_quickref(sq::gui::Widget& owner, sq::Stage& stage, std::string_view line, float root_x,
+                   float root_y, std::vector<QuickrefAction> actions = {});
+
+/// The pin at `index`'s actions in a quickref pane: Unpin, then Move up and
+/// Move down where it can move.
+[[nodiscard]] std::vector<QuickrefAction> pin_actions(std::size_t index);
 
 /// The pins, Ex lines, in their order.
 [[nodiscard]] std::vector<std::string> pinned_lines();
@@ -64,11 +93,12 @@ public:
 /// is in its name or its group's, so "git" shows Git's commands and
 /// "neovim buf" Neovim's buffer ones. Once the line has an argument, the
 /// tree is what the line completes to. A command tapped is put into the
-/// line, Run runs it; a pin held offers Unpin, Move up and Move down.
+/// line, Run runs it; a command held opens its quickref.
 class CommandTree final : public sq::gui::Widget, private sq::gui::TreeModel {
 public:
     /// `own`: sqIDE's own commands' names (`SqBuild`), each under its group.
-    CommandTree(ExLine& ex, sq::gui::TextField& line, std::vector<std::string> own);
+    CommandTree(sq::Stage& stage, ExLine& ex, sq::gui::TextField& line,
+                std::vector<std::string> own);
     ~CommandTree() override;
     CommandTree(const CommandTree&) = delete;
     CommandTree& operator=(const CommandTree&) = delete;
@@ -95,7 +125,6 @@ private:
     void children(sq::gui::Tree& tree, std::uint64_t parent, sq::gui::TreeChildren& out) override;
     void activated(sq::gui::Tree& tree, std::uint64_t id) override;
     void held(sq::gui::Tree& tree, std::uint64_t id, float x, float y) override;
-    static void pin_chosen(void* context, std::uint32_t choice);
 
     void fill();
     /// Add a group under `parent` (0: the top) with `names`, those that pass
@@ -103,6 +132,7 @@ private:
     std::uint64_t group(std::string title, std::uint64_t parent,
                         const std::vector<std::string>& names, bool open);
 
+    sq::Stage& stage_;
     ExLine& ex_;
     sq::gui::TextField& line_;
     std::vector<std::string> own_;
@@ -116,16 +146,16 @@ private:
     std::vector<std::string> matches_;  ///< what the line with an argument completes to
     std::uint64_t generation_ = 0;      ///< the preferences', as the pins were shown
     bool dirty_ = true;
-    std::size_t held_pin_ = 0;                   ///< the pin held (its index + 1)
-    sq::gui::ContextMenu* pin_menu_ = nullptr;  ///< open while a pin is held
 };
 
 /// The right drawer's content: Commands… (the sheet), then the pins, each
-/// a button that runs its line. Made again when the pins change.
+/// a button that runs its line, held: its quickref. Made again when the
+/// pins change.
 class PinnedPanel final : public sq::gui::Widget {
 public:
     /// `before`: what a button does first (the drawer closed); `sheet`: Commands….
-    PinnedPanel(ExLine& ex, std::function<void()> before, std::function<void()> sheet);
+    PinnedPanel(sq::Stage& stage, ExLine& ex, std::function<void()> before,
+                std::function<void()> sheet);
 
     [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
                                                const sq::gui::Skin& skin) const override;
@@ -135,6 +165,7 @@ public:
 private:
     void fill();
 
+    sq::Stage& stage_;
     ExLine& ex_;
     std::function<void()> before_;
     std::function<void()> sheet_;

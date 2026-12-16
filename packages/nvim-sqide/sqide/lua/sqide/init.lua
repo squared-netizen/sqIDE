@@ -581,8 +581,25 @@ local function on_swap_exists()
   end
 end
 
+--- :help for sqIDE's own commands (doc/sqide.txt, the one place they are
+--- described): its tags made when there are none, or older than the file.
+function M.help_tags()
+  local file = vim.api.nvim_get_runtime_file("doc/sqide.txt", false)[1]
+  if not file then
+    return false
+  end
+  local doc = vim.fs.dirname(file)
+  local uv = vim.uv or vim.loop
+  local made, written = uv.fs_stat(doc .. "/tags"), uv.fs_stat(file)
+  if made == nil or (written ~= nil and made.mtime.sec < written.mtime.sec) then
+    pcall(vim.cmd.helptags, vim.fn.fnameescape(doc)) -- a folder it may not write: no help
+  end
+  return true
+end
+
 function M.setup(options)
   M.options = vim.tbl_extend("force", M.options, options or {})
+  M.help_tags()
   if M.options.tabline == "top" then
     vim.o.showtabline = 2
   elseif M.options.tabline then

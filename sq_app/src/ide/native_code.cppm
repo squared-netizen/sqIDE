@@ -218,6 +218,13 @@ private:
     void follow_refactor();
     /// The tabs made again (in act: never from inside one of their own taps).
     void fill_tabs();
+    /// The Files tab chosen (`shown`) or left: the tree in the view's place.
+    void show_tree(bool shown);
+    /// The shown file seen down to `depth` (CodeView::set_depth), kept with it.
+    void set_depth(std::size_t depth);
+    /// Which depth: a menu under (`root_x`, `root_y`), a choice there set_depth's.
+    void ask_depth(float root_x, float root_y);
+    static void depth_chosen(void* context, std::uint32_t id);
     /// Tab `index` held at (`root_x`, `root_y`): what to close, in a context menu there.
     void ask_close(std::size_t index, float root_x, float root_y);
     /// A close chosen in that menu, for the file held.
@@ -429,6 +436,12 @@ private:
     };
     Line line_{*this};
     sq::code::CodeView* view_ = nullptr;
+    /// In the view's place while the Files tab is chosen: the workspace's
+    /// tree (`tree_root_`'s), made when first shown and again for another
+    /// workspace.
+    sq::gui::MarginContainer* files_pane_ = nullptr;
+    std::string tree_root_;
+    bool tree_shown_ = false;
     Scroller* tabs_ = nullptr;
     Scroller* symbols_ = nullptr;
     sq::gui::Table* key_row_ = nullptr;
@@ -506,10 +519,11 @@ private:
     };
     std::shared_ptr<RefactorMade> refactor_made_;
     std::jthread refactor_worker_;
-    std::jthread replace_worker_;               ///< planning (joined, stopped, when Code goes)
-    sq::gui::ContextMenu* tab_menu_ = nullptr;  ///< a tab's context menu, while open
-    std::string tab_held_;                      ///< the file whose tab was held
-    float held_x_ = 0.0F;                       ///< where it was held, in this widget
+    std::jthread replace_worker_;                 ///< planning (joined, stopped, when Code goes)
+    sq::gui::ContextMenu* tab_menu_ = nullptr;    ///< a tab's context menu, while open
+    sq::gui::ContextMenu* depth_menu_ = nullptr;  ///< the depth's menu, while open
+    std::string tab_held_;                        ///< the file whose tab was held
+    float held_x_ = 0.0F;                         ///< where it was held, in this widget
     float held_y_ = 0.0F;
     GridNvims grid_;                      ///< the grid view's nvims, asked about once
     double grid_wait_ = 0.0;              ///< till they are asked about (their quit takes a moment)
@@ -532,6 +546,7 @@ private:
     std::size_t tabs_index_ = 0;
     std::vector<bool> tabs_modified_;
     bool tabs_valid_ = false;
+    bool tabs_tree_ = false;  ///< the Files tab chosen, as the tabs show it
     /// The files' generation the view shows (opening, closing move it on).
     std::uint64_t shown_ = 0;
     /// The density the view was given its glyphs at.
