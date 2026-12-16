@@ -21,9 +21,7 @@ std::optional<sq::preferences::Preferences> the_preferences;
 std::optional<sq::Settings> the_settings;
 
 /// Terminal: the font's size, from half to three times, in steps of 5%.
-constexpr std::array terminal_entries{
-    sq::SettingEntry::number(terminal_font_key, "Font size (%)", 50.0, 300.0, 5.0, 100.0),
-};
+constexpr std::array terminal_entries{terminal_font};
 
 }  // namespace
 

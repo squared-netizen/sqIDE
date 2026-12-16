@@ -41,18 +41,20 @@ constexpr float edge_speed = 360.0F;
 /// The pointer pad's own speed: the pointer moves this many times the finger.
 constexpr float pointer_speed = 1.5F;
 
-/// Settings' GUI editor: the pads' size, the pointer pad's speed, and the
-/// speed at its edges.
-constexpr std::array editor_entries{
-    sq::SettingEntry::number(pad_size_key, "Pad size", 80.0, 220.0, 10.0, pad_small),
-    sq::SettingEntry::number(pointer_speed_key, "Pointer speed", 0.5, 4.0, 0.1, pointer_speed),
-    sq::SettingEntry::number(edge_speed_key, "Edge speed", 100.0, 1200.0, 20.0, edge_speed),
-};
+/// Settings' GUI editor: the pads' side in the UI's units, the pointer pad's
+/// speed (times the finger), and the pointer's speed at the pad's edges.
+constexpr auto pad_size_setting =
+    sq::SettingEntry::number("editor.pad_size", "Pad size", 80.0, 220.0, 10.0, pad_small);
+constexpr auto pointer_speed_setting =
+    sq::SettingEntry::number("editor.pointer_speed", "Pointer speed", 0.5, 4.0, 0.1, pointer_speed);
+constexpr auto edge_speed_setting =
+    sq::SettingEntry::number("editor.edge_speed", "Edge speed", 100.0, 1200.0, 20.0, edge_speed);
+constexpr std::array editor_entries{pad_size_setting, pointer_speed_setting, edge_speed_setting};
 
-/// A number of Settings', or `fallback` without preferences.
-[[nodiscard]] float setting(std::string_view key, float fallback) noexcept {
-    const sq::preferences::Preferences* kept = sqterm::preferences();
-    return kept != nullptr ? static_cast<float>(kept->get_number(key, fallback)) : fallback;
+/// A number of Settings', read through its entry (its default without
+/// preferences, and never outside its range).
+[[nodiscard]] float setting(const sq::SettingEntry& entry) noexcept {
+    return static_cast<float>(entry.get_number(sqterm::preferences()));
 }
 /// The camera pad's dead zone, a share of its radius: a press held still to
 /// lock it does not pan first.
@@ -831,7 +833,7 @@ public:
         // Pixel Studio's): the camera's on the left, Lock and Zoom beside
         // it, the pointer's on the right. Nothing over the preview. The pads
         // are the same in the UI's units at any zoom: the preview has the rest.
-        const float side = std::min(setting(pad_size_key, pad_small), height() * 0.4F);
+        const float side = std::min(setting(pad_size_setting), height() * 0.4F);
         const float strip = side + (2.0F * gap);
         const sq::gui::Size room{width(), std::max(0.0F, height() - strip)};
         o.view_->set_bounds(0.0F, 0.0F, room.width, room.height);
@@ -1372,7 +1374,7 @@ void EditorView::act(double delta_seconds) {
     if (const sq::preferences::Preferences* kept = sqterm::preferences();
         kept != nullptr && kept->generation() != settings_seen_) {
         settings_seen_ = kept->generation();
-        pad_->set_speed(setting(pointer_speed_key, pointer_speed));
+        pad_->set_speed(setting(pointer_speed_setting));
         invalidate_layout();
     }
     since_tap_ += delta_seconds;
@@ -1463,8 +1465,7 @@ void EditorView::act_pads(double seconds) {
             // The same speed into a corner as along an edge.
             const float across =
                 px != 0.0F && py != 0.0F ? std::numbers::sqrt2_v<float> * 0.5F : 1.0F;
-            const float step =
-                setting(edge_speed_key, edge_speed) * across * static_cast<float>(seconds);
+            const float step = setting(edge_speed_setting) * across * static_cast<float>(seconds);
             moved(this, px * step, py * step);
             request_frame();  // the pointer goes on while the finger stays
         }

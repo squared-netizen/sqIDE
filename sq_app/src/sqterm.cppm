@@ -166,7 +166,8 @@ void show_settings(sq::Stage& stage);
 bool add_settings(sq::SettingSection section) noexcept;
 /// The terminal's font, in percent of its size at 100 (terminal.font): what
 /// a pinch on it keeps, and Settings' Terminal shows.
-inline constexpr std::string_view terminal_font_key = "terminal.font";
+inline constexpr auto terminal_font =
+    sq::SettingEntry::number("terminal.font", "Font size (%)", 50.0, 300.0, 5.0, 100.0);
 
 struct Places {
     /// The app's name, as the terminal says it ("[sqterm: unpacking zsh]"):

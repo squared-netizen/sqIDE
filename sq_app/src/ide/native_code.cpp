@@ -4589,8 +4589,7 @@ void NativeCode::follow_font(double delta_seconds) {
         zoom_wait_ = -1.0;
         const auto steps = std::lround(zoom_size_ * 100.0F / font_units_ / 5.0F);
         font_percent_ = std::clamp(static_cast<int>(steps) * 5, 50, 300);
-        static_cast<void>(
-            kept->set(code_font_key, sq::data::JsonValue(std::int64_t{font_percent_})));
+        static_cast<void>(code_font.set_number(*kept, font_percent_));
         font_generation_ = kept->generation();
         return;
     }
@@ -4599,7 +4598,7 @@ void NativeCode::follow_font(double delta_seconds) {
     }
     // The preferences changed (Settings, maybe its font size): read again.
     font_generation_ = kept->generation();
-    const auto percent = static_cast<int>(std::lround(kept->get_number(code_font_key, 100.0)));
+    const auto percent = static_cast<int>(std::lround(code_font.get_number(kept)));
     if (percent != font_percent_ && percent > 0) {
         font_percent_ = percent;
         view_->set_font_size(font_units_ * static_cast<float>(font_percent_) / 100.0F);
@@ -4612,15 +4611,14 @@ void NativeCode::follow_editing() {
         return;
     }
     editing_generation_ = kept->generation();
-    const double width = std::clamp(kept->get_number(code_tab_width_key, 4.0), 1.0, 8.0);
-    view_->set_tab_width(static_cast<std::uint8_t>(std::lround(width)));
-    view_->set_indent_tabs(kept->get_bool(code_indent_tabs_key, false));
-    view_->set_auto_close(kept->get_bool(code_auto_close_key, true));
-    view_->set_wrap(kept->get_bool(code_wrap_key, false));
-    vim_on_ = kept->get_bool(code_vim_key, true);
-    symbols_on_ = kept->get_bool(code_symbols_key, false);
-    key_row_on_ = kept->get_bool(code_key_row_key, false);
-    autosave_on_ = kept->get_bool(code_autosave_key, false);
+    view_->set_tab_width(static_cast<std::uint8_t>(std::lround(code_tab_width.get_number(kept))));
+    view_->set_indent_tabs(code_indent_tabs.get_bool(kept));
+    view_->set_auto_close(code_auto_close.get_bool(kept));
+    view_->set_wrap(code_wrap.get_bool(kept));
+    vim_on_ = code_vim.get_bool(kept);
+    symbols_on_ = code_symbols.get_bool(kept);
+    key_row_on_ = code_key_row.get_bool(kept);
+    autosave_on_ = code_autosave.get_bool(kept);
 }
 
 void NativeCode::act(double delta_seconds) {

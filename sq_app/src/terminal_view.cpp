@@ -47,7 +47,7 @@ constexpr float font_units = 20.0F;
 
 /// The font's size in percent of that: what a pinch makes it, from the least
 /// to the most, in steps (Settings' Terminal shows the same range); kept in
-/// the app's preferences (terminal_font_key).
+/// the app's preferences (terminal_font).
 constexpr int least_font = 50;
 constexpr int most_font = 300;
 constexpr int font_step = 5;
@@ -68,8 +68,8 @@ std::uint64_t font_generation = 0;
 /// The kept size, or 100 when there is none (the first launch).
 [[nodiscard]] int read_font(sq::files::FileSystem& files) noexcept {
     sq::preferences::Preferences* kept = preferences();
-    if (kept != nullptr && kept->find(terminal_font_key) != nullptr) {
-        return to_font_step(static_cast<float>(kept->get_number(terminal_font_key, 100.0)));
+    if (kept != nullptr && kept->find(terminal_font.key) != nullptr) {
+        return to_font_step(static_cast<float>(terminal_font.get_number(kept)));
     }
     int percent = 100;
     if (const sq::files::FileReadResult read =
@@ -82,8 +82,7 @@ std::uint64_t font_generation = 0;
         }
         if (kept != nullptr) {
             // Moved into the preferences: the old file goes.
-            static_cast<void>(
-                kept->set(terminal_font_key, sq::data::JsonValue(std::int64_t{percent})));
+            static_cast<void>(terminal_font.set_number(*kept, percent));
             static_cast<void>(files.remove(sq::files::FileType::Local, old_font_file));
         }
     }
@@ -92,7 +91,7 @@ std::uint64_t font_generation = 0;
 
 void keep_font(int percent) noexcept {
     if (sq::preferences::Preferences* kept = preferences()) {
-        if (!kept->set(terminal_font_key, sq::data::JsonValue(std::int64_t{percent})).has_value()) {
+        if (!terminal_font.set_number(*kept, percent).has_value()) {
             std::fprintf(stderr, "sqterm: the font size could not be kept\n");
         }
     }

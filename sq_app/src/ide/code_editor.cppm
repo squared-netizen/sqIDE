@@ -160,10 +160,12 @@ struct CodeScreen {
 std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage);
 
 /// Code's font size, in percent (as the terminal's terminal.font).
-inline constexpr std::string_view code_font_key = "code.font";
+inline constexpr auto code_font =
+    sq::SettingEntry::number("code.font", "Font size (%)", 50.0, 300.0, 5.0, 100.0);
 /// Whether the key row (Esc, Tab, Ctrl, the arrows) comes up with the
 /// keyboard: off for a keyboard that has them (Clever Keys, a plugged-in one).
-inline constexpr std::string_view code_key_row_key = "code.key_row";
+inline constexpr auto code_key_row =
+    sq::SettingEntry::toggle("code.key_row", "Key row with the keyboard (Esc, Tab, arrows)", false);
 /// Settings' Code section: its font's size and the key row (sqterm::add_settings).
 [[nodiscard]] sq::SettingSection code_settings() noexcept;
 
