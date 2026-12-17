@@ -36,6 +36,7 @@ import :ui;
 import :scroller;
 import :file_tree;
 import :commands;
+import :plugins;
 import sq.code;
 import sq.data;
 import sq.nvim;
@@ -212,6 +213,13 @@ private:
     /// :SqRefactor's first argument completes from their names.
     void ask_recipes();
     void follow_recipes();
+    /// The plugins' commands taken in when they change: in commands_ after
+    /// sqIDE's own, in the Commands sheet, and given to nvim again.
+    void follow_plugins();
+    /// A plugin's command run with a line's words as its arguments, off the UI thread.
+    void run_plugin(const PluginCommand& command, std::string_view line);
+    /// Its answer shown once it is in: a note, or why not on the status line.
+    void follow_plugin_run();
     /// sqedit's replace.apply, done: the moved files' tabs follow, and what
     /// was made is said.
     void follow_refactor();
@@ -507,6 +515,20 @@ private:
     std::string recipes_failed_;
     std::string recipes_root_;  ///< the workspace they were asked for
     std::jthread recipe_worker_;
+    /// How many of commands_ are sqIDE's own (the plugins' come after).
+    std::size_t own_commands_ = 0;
+    /// The plugin catalog's version the commands were last taken from.
+    std::uint64_t plugins_seen_ = 0;
+    CommandsPane* commands_pane_ = nullptr;  ///< the right drawer's, which the drawers own
+    /// A plugin command being run: its answer, or why there is none.
+    struct PluginRun {
+        std::string title;  ///< `:SqgameMapOpen`
+        bool ok = false;
+        std::string text;  ///< the answer, or why not
+        std::atomic<bool> done = false;
+    };
+    std::shared_ptr<PluginRun> plugin_run_;
+    std::jthread plugin_worker_;
     /// A refactor being made (replace.apply): the moves to follow once done.
     struct RefactorMade {
         std::vector<std::pair<std::string, std::string>> moves;

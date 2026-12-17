@@ -112,6 +112,10 @@ public:
     void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
     void act(double delta_seconds) override;
 
+    /// The plugins' commands, each plugin's under its title, after sqIDE's
+    /// own sections; the rows made again.
+    void set_plugins(std::vector<std::pair<std::string, std::vector<std::string>>> groups);
+
     /// The most rows a section shows before the search narrows it.
     static constexpr std::size_t most_matches = 100;
 
@@ -139,6 +143,7 @@ private:
     sq::Stage& stage_;
     ExLine& ex_;
     std::vector<std::string> own_;
+    std::vector<std::pair<std::string, std::vector<std::string>>> plugins_;
     std::function<void()> before_;
     sq::gui::Table* top_ = nullptr;  ///< the line and Run
     sq::gui::TextField* line_ = nullptr;

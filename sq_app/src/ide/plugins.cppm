@@ -1,0 +1,105 @@
+// sqIDE: the plugins the person imported (Settings, Plugins: Import a
+// plugin...), and what each offers. A plugin is a cartridge that names a
+// program on PATH (squared's sq.settings keeps it); the program is an SDK
+// tool, asked what it offers (`describe`) and run (`call`) as sqedit is,
+// through squared's sq.tool. Each of its commands is an Ex command of
+// sqIDE's (`map.open` of sqgame is :SqgameMapOpen), in the Commands sheet
+// under the plugin's title, after ':' in the code and in a pin alike.
+//
+// The plugins are asked on a thread of their own, at the start and after
+// an import or a Remove; Code takes the answer on the UI thread when it is
+// in (follow()). A thread asked for an answer no longer wanted ends on its
+// own, its answer dropped: nothing waits for it. All else is the UI thread's.
+//
+// This file is sqIDE's own (sqterm has none of it).
+
+export module sqide:plugins;
+
+import std;
+import sq.data;
+import sq.settings;
+import sq.tool;
+
+export namespace sqide {
+
+/// One command a plugin offers, as sqIDE runs it.
+struct PluginCommand {
+    /// Its Ex name (`SqgameMapOpen`): the tool's and the command's words, each capitalised.
+    std::string ex;
+    /// The tool's own name for it (`map.open`), and its line for people.
+    std::string command;
+    std::string summary;
+    /// In the order a line gives them: the required first, then the rest, each by name.
+    std::vector<sq::tool::ToolArgument> arguments;
+    /// The program called, and the plugin's title (its section in the Commands sheet).
+    std::string program;
+    std::string plugin;
+};
+
+/// What the imported plugins offer, asked off the UI thread.
+class PluginCatalog {
+public:
+    /// The one for the app.
+    [[nodiscard]] static PluginCatalog& the();
+
+    PluginCatalog() = default;
+    ~PluginCatalog() = default;
+    PluginCatalog(const PluginCatalog&) = delete;
+    PluginCatalog& operator=(const PluginCatalog&) = delete;
+    PluginCatalog(PluginCatalog&&) = delete;
+    PluginCatalog& operator=(PluginCatalog&&) = delete;
+
+    /// Asked again whenever `settings`' plugins change, and now. On the UI thread.
+    void watch(sq::Settings& settings);
+
+    /// Each of `plugins` asked what it offers, in place of the last answer
+    /// (one still being asked for is dropped when it comes).
+    void ask(std::vector<sq::PluginName> plugins);
+
+    /// The answer taken when it is in: true when it was (version() moved).
+    bool follow();
+    /// Moves each time a new answer is taken.
+    [[nodiscard]] std::uint64_t version() const noexcept { return version_; }
+    /// Whether an answer is still being asked for.
+    [[nodiscard]] bool asking() const noexcept { return pending_ != nullptr; }
+
+    /// The commands of the last answer, by plugin then by name.
+    [[nodiscard]] std::vector<PluginCommand> commands() const;
+    /// Why a plugin offers nothing ("sqgame: no such tool..."), one line each.
+    [[nodiscard]] std::vector<std::string> failures() const;
+    /// The command whose Ex name is `ex`, or none.
+    [[nodiscard]] std::optional<PluginCommand> find(std::string_view ex) const;
+
+private:
+    /// An answer being asked for: the worker's until `done`, then the UI thread's.
+    struct Answer {
+        std::atomic<bool> done{false};
+        std::vector<PluginCommand> commands;
+        std::vector<std::string> failures;
+    };
+
+    std::vector<PluginCommand> commands_;
+    std::vector<std::string> failures_;
+    std::uint64_t version_ = 0;
+    std::shared_ptr<Answer> pending_;
+};
+
+/// `tool` and `command`'s Ex name: each word capitalised, what is not a
+/// letter or a digit dropped (`sqgame`, `map.open`: `SqgameMapOpen`).
+[[nodiscard]] std::string plugin_ex_name(std::string_view tool, std::string_view command);
+
+/// A line's words as `command`'s arguments, in its order (the required
+/// first), each read as its type says (a number, true or false, or the word
+/// as text); empty, with `why` said, when a required one is missing or a
+/// word does not read.
+[[nodiscard]] std::optional<sq::data::JsonValue> plugin_arguments(const PluginCommand& command,
+                                                                  std::string_view line,
+                                                                  std::string& why);
+
+/// A command's answer as text to show: a string as it is, anything else as JSON.
+[[nodiscard]] std::string plugin_answer_text(const sq::data::JsonValue& result);
+
+/// A plugin command's entry for its quickref: its line, summary and arguments.
+[[nodiscard]] std::string plugin_quickref(const PluginCommand& command);
+
+}  // namespace sqide

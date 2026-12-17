@@ -17,6 +17,7 @@
 //   :file_tree   the open workspace's files, in Code's left drawer
 //   :commands    Code's commands: the Commands sheet, the right drawer's pins
 //   :native_code Code without Vim keys: squared's own code view (sq.code)
+//   :plugins     the plugins imported in Settings, and the commands each offers
 //
 // This file is sqIDE's own (sqterm has none of it).
 
@@ -35,6 +36,7 @@ export import :new_layout;
 export import :editor;
 export import :file_tree;
 export import :commands;
+export import :plugins;
 export import :native_code;
 export import :code_editor;
 export import :settings_edit;

@@ -153,7 +153,9 @@ void set_drawer(Drawer drawer);
 /// `default_look`, a built-in look's id (squared's Settings::set_default_look:
 /// "look.motif-light"), adds squared's Look section (`ui.look`) with that
 /// look until the person chooses one; empty (sqterm's), no Look section.
-void start_settings(sq::Stage& stage, std::string_view app_id, std::string_view default_look = {});
+/// `more`: squared's sections an app adds besides (sqIDE's Plugins).
+void start_settings(sq::Stage& stage, std::string_view app_id, std::string_view default_look = {},
+                    sq::StandardSettings more = sq::StandardSettings::none);
 /// The Settings screen shown: a drawer button's tap.
 void show_settings(sq::Stage& stage);
 /// The app's preferences (start_settings opened them); nullptr before, or
