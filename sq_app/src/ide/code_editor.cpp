@@ -976,6 +976,10 @@ bool CodeEditor::text_input(std::string_view text) {
     if (session == nullptr || text.empty()) {
         return false;
     }
+    // Typed text never passes input_capture (the Ui gives it to the
+    // focused widget alone): nvim's answer still needs the frames.
+    nvim_frames_.poked();
+    request_frame();
     messages_on_key();
     session->nvim.input(sq::nvim::text_keys(text, held({})));
     return true;
@@ -986,6 +990,8 @@ bool CodeEditor::key_text(std::string_view text, sq::app::KeyModifiers modifiers
     if (session == nullptr || text.empty()) {
         return false;
     }
+    nvim_frames_.poked();  // as text_input: no input_capture on the way
+    request_frame();
     messages_on_key();
     session->nvim.input(sq::nvim::text_keys(text, held(modifiers)));
     return true;

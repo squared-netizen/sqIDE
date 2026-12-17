@@ -352,6 +352,19 @@ sq::gui::ToggleButton* native_ctrl = nullptr;
     return true;
 }
 
+/// The native view, while there is one: a key or text sent to nvim wakes
+/// its frames (PipeFrames), for nvim's answer comes on a thread that wakes
+/// nothing. Typed text never passes input_capture (the Ui gives it to the
+/// focused widget alone), so the sink tells it.
+NativeCode* native_awake = nullptr;
+
+/// nvim was asked something: the frames that take its answer, from now.
+void wake_native() noexcept {
+    if (native_awake != nullptr) {
+        native_awake->woken();
+    }
+}
+
 /// Vim keys: what the view sends nvim. Keys, taps and typed text as nvim
 /// takes them (NvimMode), but text of more than one character with no
 /// modifier held is a paste (the view's Paste, Ctrl+V, a keyboard's clipboard
@@ -363,10 +376,12 @@ public:
 
     bool key(sq::app::Key key, sq::app::KeyModifiers modifiers) override {
         ++keys_;
+        wake_native();
         return vim_.key(key, modifiers);
     }
     bool text(std::string_view text, sq::app::KeyModifiers modifiers) override {
         ++keys_;
+        wake_native();
         // The key row's Ctrl, held for the next key typed (Ctrl+W, Ctrl+O).
         if (characters(text) == 1 && take_native_ctrl()) {
             modifiers.control = true;
@@ -384,10 +399,12 @@ public:
     }
     void tapped(sq::gui::TextPosition at) override {
         ++keys_;
+        wake_native();
         vim_.tapped(at);
     }
     void selected(sq::gui::TextPosition from, sq::gui::TextPosition to) override {
         ++keys_;
+        wake_native();
         vim_.selected(from, to);  // nvim's visual mode over what a finger selected
     }
     /// Keys, text and taps sent so far: nvim's message shows until the next.
@@ -991,10 +1008,14 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
             [](const std::string& from, const std::string& to) { follow_move(from, to, false); });
     });
     drawers_.attach(*this);
+    native_awake = this;
 }
 
 NativeCode::~NativeCode() {
     native_ctrl = nullptr;  // the key row goes with this widget
+    if (native_awake == this) {
+        native_awake = nullptr;
+    }
     // Where the shown file was left, for when it is shown again.
     if (OpenFile* file = shown_file(); file != nullptr && view_->text() == file->text.get()) {
         file->caret = view_->caret();
@@ -4895,6 +4916,11 @@ void NativeCode::act(double delta_seconds) {
         }
     }
     sq::gui::Widget::act(delta_seconds);
+}
+
+void NativeCode::woken() noexcept {
+    pipe_frames_.poked();
+    request_frame();
 }
 
 void NativeCode::input_capture(sq::gui::InputEvent& event) {

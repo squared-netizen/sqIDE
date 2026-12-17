@@ -38,7 +38,7 @@ constexpr float zoom_speed = 1.6F;
 /// The share of the pointer pad, from each edge, where a finger keeps the
 /// pointer going, at one speed (view units a second): steady, so it can be
 /// aimed (Settings' GUI editor: Edge speed; the pad's own is Pointer speed).
-constexpr float edge_band = 0.18F;
+constexpr float edge_band = 0.1F;
 constexpr float edge_speed = 360.0F;
 /// The pointer pad's own speed: the pointer moves this many times the finger.
 constexpr float pointer_speed = 1.5F;
@@ -1215,10 +1215,16 @@ void EditorView::watch_pad(const sq::gui::Widget& part, const sq::gui::PointerEv
     if (&part == pad_) {
         if (local.action == PointerAction::down && !pad_finger_) {
             pad_finger_ = local.pointer_id;
+            pad_down_x_ = local.x;
+            pad_down_y_ = local.y;
+            pad_dragged_ = false;
         }
         if (pad_finger_ && *pad_finger_ == local.pointer_id) {
             pad_finger_x_ = local.x;
             pad_finger_y_ = local.y;
+            pad_dragged_ =
+                pad_dragged_ || std::hypot(local.x - pad_down_x_, local.y - pad_down_y_) >
+                                    sq::gui::TrackPad::tap_slop;
             if (local.action != PointerAction::move && local.action != PointerAction::down) {
                 pad_finger_.reset();
             }
@@ -1227,9 +1233,11 @@ void EditorView::watch_pad(const sq::gui::Widget& part, const sq::gui::PointerEv
 }
 
 void EditorView::act_pads(double seconds) {
-    // A finger at the pointer pad's edge: the pointer keeps going that way,
-    // at one steady speed, as if the pad went on.
-    if (pad_finger_ && pad_->touched() && !preview_) {
+    // A finger dragged to the pointer pad's edge: the pointer keeps going
+    // that way, at one steady speed, as if the pad went on. Not a finger
+    // that went down there and has not moved: that is a tap on its way,
+    // and the pointer stays where the tap is meant.
+    if (pad_finger_ && pad_dragged_ && pad_->touched() && !preview_) {
         const float w = pad_->width();
         const float h = pad_->height();
         const auto push = [](float at, float side) {
@@ -1858,6 +1866,9 @@ void EditorView::new_make(void* context, std::string name, std::string_view kind
 
 void EditorView::ask_sqgui(const std::vector<std::string>& args) {
     if (workspace_.empty()) {
+        // Never a tap that does nothing: say why.
+        message_ = "open a workspace first: sqgui edits a workspace's app";
+        message_bad_ = true;
         return;
     }
     std::string list = "[";
