@@ -1,12 +1,12 @@
 # Plan: sqIDE's code editor
 
-Status: **draft, 2026-12-17.** The vision below is drafted from Jesse's
-words and waits for him to confirm or correct it. Nothing in this plan is
-built until it does. Process: squared `docs/guidelines/planning.md`.
+Status: **vision confirmed by Jesse, 2026-12-17**, with one change: the
+key row is optional. The questions at the end still decide sprints 5 and 6.
+Process: squared `docs/guidelines/planning.md`.
 
 Research: [../research/code-editor.md](../research/code-editor.md).
 
-## Vision (draft, for Jesse to confirm)
+## Vision (confirmed 2026-12-17)
 
 Jesse's words this draws on:
 
@@ -19,16 +19,19 @@ Jesse's words this draws on:
   neovim."
 - 2026-12-15: "no splits. Everything gets its own tab." The bottom tab bar
   is "reserved for file tabs".
+- 2026-12-17, confirming the draft: "The code editor vision is fine, but
+  the keyrow needs to be optional. I use cleverkeys and so i dont need it."
 
-Drafted vision:
+Vision:
 
 > sqIDE's Code screen is neovim's editing engine with a touch-first face.
 > Every Vim command works because neovim runs it; squared only draws the
 > text and takes the input, and it does both so fast that typing feels
 > instant on the phone, never slower than neovim in a terminal. Text is
 > never wrong: what is on screen is what neovim has, always. The screen is
-> as uncluttered as neovim: the text, a thin key row, file tabs at the
-> bottom, one file per tab, no splits. With Vim keys off it is a plain,
+> as uncluttered as neovim: the text and file tabs at the bottom, one file
+> per tab, no splits. A thin key row is there for those who want it and
+> off for those whose keyboard already has the keys. With Vim keys off it is a plain,
 > fast editor on the same view. Like Notepad++, it stays quick on large
 > files by doing only the work for what is shown.
 
@@ -48,7 +51,11 @@ Drafted vision:
   tree, marks, folds, `:help`, quickfix.
 - **Vim keys off**: a plain editor on the same view.
 - **Touch**: tap for the caret, long press to select with handles, drag
-  and fling, pinch zoom, a small key row (Esc, Tab, Ctrl, arrows, `:`).
+  and fling, pinch zoom.
+- **An optional key row** (Esc, Tab, Ctrl, arrows, `:`), off by a setting.
+  With it off, the screen takes nothing from a keyboard app that already
+  has these keys (Jesse uses CleverKeys), and Esc, Ctrl and the arrows from
+  that keyboard must work through every input route (Sprint 3).
 - **Large files**: mapped, lexed only near the view, a stated large-file
   mode that turns off costly features (as Notepad++ does).
 
@@ -59,7 +66,8 @@ Drafted vision:
 - **Search, matching bracket and visual block** shown.
 - **One language client**, not two (squared's `LspClient` or neovim's
   `vim.lsp`).
-- **Caret drag on the key row**, a **magnifier** while dragging a handle,
+- **Caret drag on the key row** when it is shown, a **magnifier** while
+  dragging a handle,
   **smooth scroll** for neovim's jumps.
 
 ### Could
@@ -113,8 +121,9 @@ and parse off the UI thread.
 
 Stop the Android platform layer delivering Enter, Tab, the arrows and
 Escape twice (as a key and as navigation), for every widget, not only
-CodeView. Make Back one event. Test every route: soft keyboard, hardware
-keyboard with numpad Enter, key row, paste of `"\r\n"`, desktop.
+CodeView. Make Back one event. Test every route: soft keyboard (CleverKeys
+included: its Esc, Ctrl and arrows), hardware keyboard with numpad Enter,
+key row, paste of `"\r\n"`, desktop.
 
 - Repos: squared (platform layer, `Ui`), sqIDE (tests).
 - Done when: each route has a test that types Enter, Backspace and an
@@ -165,7 +174,7 @@ screen; memory measured for a 50 MB file.
 - Move language features to one client once question 6 is answered.
 - Write the Code screen's component contract (squared
   `docs/guidelines/developer.md`, 7.5).
-- Add the key-row caret drag.
+- Add the setting that turns the key row off, and the caret drag for when it is on.
 - Record the latency numbers in this plan after each sprint.
 
 ## Questions for Jesse
