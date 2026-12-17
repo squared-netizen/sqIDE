@@ -458,6 +458,11 @@ private:
     std::optional<std::int64_t> pad_finger_;
     float pad_finger_x_ = 0.0F;
     float pad_finger_y_ = 0.0F;
+    /// Where the pad's finger went down, and whether it has moved further
+    /// than a tap's slop since: only a finger that moved pushes at the edge.
+    float pad_down_x_ = 0.0F;
+    float pad_down_y_ = 0.0F;
+    bool pad_dragged_ = false;
     /// What a finger on a pad does to the editor beside the pad's own work.
     void watch_pad(const sq::gui::Widget& part, const sq::gui::PointerEvent& local);
     void act_pads(double seconds);

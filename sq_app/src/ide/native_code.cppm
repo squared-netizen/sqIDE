@@ -107,6 +107,9 @@ void stop_native_helpers(const std::string& workspace);
 /// The widget: the file shown, its tabs, the screens' drawers.
 class NativeCode final : public sq::gui::Widget {
 public:
+    /// nvim was sent a key, text or a tap: every frame for a moment, so its
+    /// answer shows as soon as it comes (not at the next quarter second).
+    void woken() noexcept;
     /// At `percent` of `font_units` logical units: Settings' Code font size,
     /// which a pinch sets too (followed when Settings changes it).
     /// `grid`: the grid view's nvims (it was shown before), asked about a
