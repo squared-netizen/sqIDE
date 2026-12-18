@@ -1,0 +1,15 @@
+# sqIDE's plans
+
+Written as squared's `docs/guidelines/planning.md` says: Jesse's vision
+first, then research, an end goal, and sprints and tasks. A plan marked
+draft is not built from.
+
+| Plan | Where | Status |
+|---|---|---|
+| The code editor | [code-editor.md](code-editor.md) | vision confirmed 2026-12-17 |
+| The GUI editor (sqgui and sqIDE's screen) | sqgui `docs/plans/gui-editor.md` | draft |
+| Plugins (squared's extension facilities) | squared `docs/plans/extensions.md` | draft |
+| The sqgame plugin | sqgame `docs/plans/sqgame.md` | draft |
+| squared's GUI components | squared `docs/plans/gui-components.md` | draft |
+
+Research: [../research/](../research/code-editor.md).
