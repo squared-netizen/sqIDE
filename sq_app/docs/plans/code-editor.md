@@ -1,7 +1,8 @@
 # Plan: sqIDE's code editor
 
 Status: **vision confirmed by Jesse, 2026-12-17**, with one change: the
-key row is optional. The questions at the end still decide sprints 5 and 6.
+key row is optional. Jesse answered the seven questions at the end on
+2026-12-18.
 Process: squared `docs/guidelines/planning.md`.
 
 Research: [../research/code-editor.md](../research/code-editor.md).
@@ -40,7 +41,8 @@ Vision:
 ### Must
 
 - A **measured latency budget**: key event to the first frame that shows
-  it, p50 and p99, on the reference phone, recorded for each build.
+  it, p50 and p99, on the reference phone (Jesse's), recorded for each
+  build. The target is one frame, about 16 ms (Jesse, 2026-12-18).
 - **Wake on neovim's output**; idle Code sleeps; no polling timer.
 - **Text that cannot drift** from neovim's buffer: one origin when a file
   opens, `changedtick` checked, reloads handled, resync on any mismatch.
@@ -61,21 +63,32 @@ Vision:
 
 ### Should
 
-- **Local echo** in Insert mode: the letter shows in the same frame,
-  confirmed by neovim after.
-- **Search, matching bracket and visual block** shown.
-- **One language client**, not two (squared's `LspClient` or neovim's
-  `vim.lsp`).
+- **Local echo** in Insert mode (Jesse's choice, 2026-12-18): the letter
+  shows in the same frame, confirmed by neovim after; every key still goes
+  through neovim.
+- **Search highlight, matching bracket, visual block and gutter signs**
+  shown, each with a setting to turn it off (Jesse, 2026-12-18).
+- **One language client**, not two: whichever of squared's `LspClient`
+  and neovim's `vim.lsp` is faster with clangd on Jesse's phone, and can
+  be tuned for clang (Jesse, 2026-12-18). Accuracy comes from clangd
+  either way.
 - **Caret drag on the key row** when it is shown, a **magnifier** while
   dragging a handle,
   **smooth scroll** for neovim's jumps.
 
 ### Could
 
+- Virtual text and conceal, spelling and diff mode, each with a setting
+  (Jesse wants them all in time, 2026-12-18).
+- Inlay hints, a minimap or outline strip.
+
+### Not doing
+
 - An Android `InputConnection` for swipe typing (skipped by Jesse on
-  2026-12-14; see question 5).
-- `:terminal` and plugin windows drawn from neovim's grid.
-- Inlay hints and virtual text, a minimap or outline strip.
+  2026-12-14 and again on 2026-12-18).
+- `:terminal` in Code: terminals stay in sqterm (Jesse, 2026-12-18).
+- Plugins that draw (Telescope, gitsigns, floating windows): only
+  plugins that edit text work in Code (Jesse, 2026-12-18).
 
 ### Extension options
 
@@ -104,7 +117,7 @@ keyboard. Record neovim's RSS and Code's RSS with a large and a small file.
 
 - Repos: squared (the hook in `Ui` and `CodeView`), sqIDE.
 - Done when: p50 and p99 for each case are in this plan, with the build.
-- Waits on: question 7 (reference phone and target).
+- Target: one frame, about 16 ms, on Jesse's phone (question 7).
 
 ### Sprint 2: Wake on neovim
 
@@ -151,15 +164,15 @@ replace when neovim's change arrives.
 
 - Repos: squared (`sq.code`).
 - Done when: Sprint 1 shows the letter in the first frame after the key.
-- Waits on: Sprint 4, and question 2.
+- Waits on: Sprint 4. Local echo chosen (question 2).
 
 ### Sprint 6: What neovim shows, shown
 
-Bridge search highlights, matching bracket and visual block from neovim to
-CodeView as ranges; then the further features Jesse names.
+Bridge search highlights, matching bracket, visual block and gutter signs
+from neovim to CodeView as ranges, each with a setting (question 3); then
+virtual text, conceal, spelling and diff mode.
 
 - Repos: sqIDE (Lua), squared (`sq.code` ranges).
-- Waits on: question 3.
 
 ### Sprint 7: Large files
 
@@ -171,7 +184,9 @@ screen; memory measured for a 50 MB file.
 ## Tasks
 
 - Remove the `PipeFrames` polling once Sprint 2 lands.
-- Move language features to one client once question 6 is answered.
+- Measure squared's `LspClient` and neovim's `vim.lsp` with clangd on
+  Jesse's phone, keep the faster, and move language features to it
+  (question 6).
 - Write the Code screen's component contract (squared
   `docs/guidelines/developer.md`, 7.5).
 - Add the setting that turns the key row off, and the caret drag for when it is on.
@@ -184,16 +199,27 @@ Only those whose answers change the design.
 1. **neovim plugins:** must plugins that draw (Telescope, gitsigns,
    floating windows) work inside Code, or only plugins that edit text?
    Drawing everywhere means drawing neovim's grid instead of syncing text.
+   Answered 2026-12-18: text-editing plugins only.
 2. **Insert mode:** may squared draw a typed letter before neovim confirms
    it (local echo, every key still through neovim), or should Insert mode
    be squared's own (lowest latency, but Insert mappings and `.` behave
    differently)?
+   Answered 2026-12-18: local echo.
 3. **Which of neovim's display features must show:** search highlight,
    matching bracket, visual block, signs, virtual text, conceal, spelling,
    diff mode?
+   Answered 2026-12-18: "I like them all go with 1 and 4 for now. make
+   them adjustable." Read as the first four now (search highlight,
+   matching bracket, visual block, signs), the rest later, each a setting.
 4. **`:terminal` in Code:** needed, or does the terminal belong to sqterm?
+   Answered 2026-12-18: sqterm only.
 5. **Soft keyboard:** swipe typing and space-bar cursor moves need an
    Android `InputConnection`, which you chose to skip on Dec 14. Still skip?
+   Answered 2026-12-18: keep skipping.
 6. **Language client:** squared's `LspClient` or neovim's `vim.lsp`?
+   Answered 2026-12-18: "whichever is faster and more accurate. Also, one
+   we can tune to work with clang." Both are measured with clangd.
 7. **Target:** which phone and refresh rate is the reference, and what
    key-to-screen time is fast enough for you?
+   Answered 2026-12-17 and 2026-12-18: Jesse's phone; one frame (about
+   16 ms).
