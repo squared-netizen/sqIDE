@@ -980,19 +980,23 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     make_key_row();
     make_debug_row();
     make_commands();
-    // The right drawer: the Commands pane (the bottom bar's Commands opens it).
+    // The right drawer: the pins, and Commands at its foot, which opens the
+    // Commands pane in the code's place.
     std::vector<std::string> own;
     own.reserve(commands_.size());
     for (const Command& command : commands_) {
         own.push_back(command.name);
     }
-    auto commands = std::make_unique<CommandsPane>(stage_, line_, std::move(own), [this] {
-        if (sq::gui::Drawer* right = drawers_.right()) {
-            right->close();
-        }
-    });
-    commands_pane_ = commands.get();
-    drawers_.set(screen_items(stage_), std::move(commands));
+    const CommandUse use{
+        .run = [this](std::string line) { use_command(std::move(line)); },
+        .hold = [this](std::string line, float x, float y,
+                       std::optional<std::size_t> pin) { hold_command(line, x, y, pin); }};
+    auto commands = std::make_unique<CommandsPane>(stage_, line_, std::move(own), use,
+                                                   [this] { show_commands(false); });
+    commands->set_visible(false);
+    commands_pane_ = &static_cast<CommandsPane&>(add_actor(std::move(commands)));
+    drawers_.set(screen_items(stage_),
+                 std::make_unique<CommandsDrawer>(stage_, use, [this] { open_commands(); }));
     // The left drawer: the workspace's files, after its card.
     drawers_.set_left_extra([this](sq::gui::Drawer& drawer) -> std::unique_ptr<sq::gui::Widget> {
         if (shown_workspace.empty()) {
@@ -4280,10 +4284,73 @@ void NativeCode::Line::run(std::string_view line) {
 }
 
 void NativeCode::open_commands() {
-    // The Commands pane: the right drawer's.
     if (sq::gui::Drawer* right = drawers_.right()) {
-        right->open();
+        right->close();
     }
+    show_commands(true);
+}
+
+void NativeCode::show_commands(bool shown) {
+    if (shown) {
+        show_tree(false);  // one pane in the code's place at a time
+    }
+    commands_shown_ = shown;
+    commands_pane_->set_visible(shown);
+    view_->set_visible(!shown && !tree_shown_);
+    if (shown) {
+        commands_pane_->opened();
+    }
+    tabs_valid_ = false;
+    invalidate_layout();
+}
+
+bool NativeCode::takes_arguments(std::string_view name) const {
+    if (!name.starts_with("Sq")) {
+        return true;  // Neovim's: many do, and nvim says when one takes none
+    }
+    const auto at = std::ranges::find(commands_, name, &Command::name);
+    return at != commands_.end() && static_cast<bool>(at->with_args);
+}
+
+void NativeCode::use_command(std::string line) {
+    const std::string run = with_last_arguments(line);
+    const std::size_t from = run.find_first_not_of(" :");
+    const std::string_view rest = std::string_view(run).substr(std::min(from, run.size()));
+    const std::string_view name = rest.substr(0, std::min(rest.find(' '), rest.size()));
+    // One of sqIDE's that needs arguments, with none given or kept: its form.
+    if (name.starts_with("Sq") && rest.find(' ') == std::string_view::npos) {
+        const auto at = std::ranges::find(commands_, name, &Command::name);
+        if (at != commands_.end() && !at->run && at->with_args) {
+            const sq::gui::Rectangle here = sq::gui::root_bounds(*this);
+            hold_command(run, here.x + (here.width * 0.5F), here.y + (here.height * 0.3F),
+                         std::nullopt);
+            return;
+        }
+    }
+    if (sq::gui::Drawer* right = drawers_.right()) {
+        right->close();
+    }
+    if (commands_shown_) {
+        show_commands(false);
+    }
+    line_.run(run);
+}
+
+void NativeCode::hold_command(const std::string& line, float root_x, float root_y,
+                              std::optional<std::size_t> pin) {
+    const std::size_t from = line.find_first_not_of(" :");
+    const std::string_view rest = std::string_view(line).substr(std::min(from, line.size()));
+    const std::string name(rest.substr(0, std::min(rest.find(' '), rest.size())));
+    open_command(*this, stage_, line, root_x, root_y, pin, takes_arguments(name),
+                 [this](std::string run) {
+                     if (sq::gui::Drawer* right = drawers_.right()) {
+                         right->close();
+                     }
+                     if (commands_shown_) {
+                         show_commands(false);
+                     }
+                     line_.run(run);
+                 });
 }
 
 namespace {
@@ -4662,7 +4729,7 @@ void NativeCode::disk_chosen(void* context, std::uint32_t id) {
 void NativeCode::fill_tabs() {
     OpenFiles* files = current();
     const std::size_t count = files != nullptr ? files->files.size() : 0;
-    bool same = tabs_valid_ && tabs_tree_ == tree_shown_ && tabs_files_ == files &&
+    bool same = tabs_valid_ && tabs_tree_ == (tree_shown_ || commands_shown_) && tabs_files_ == files &&
                 tabs_generation_ == generation && tabs_modified_.size() == count &&
                 (files == nullptr || tabs_index_ == files->shown);
     for (std::size_t i = 0; same && i < count; ++i) {
@@ -4679,7 +4746,7 @@ void NativeCode::fill_tabs() {
     for (std::size_t i = 0; i < count; ++i) {
         tabs_modified_[i] = files->files[i].text->modified();
     }
-    tabs_tree_ = tree_shown_;
+    tabs_tree_ = tree_shown_ || commands_shown_;
     // Files first, whenever a workspace is shown: its tree in the view's place.
     const bool any = !shown_workspace.empty();
     tabs_->set_visible(any);
@@ -4689,10 +4756,7 @@ void NativeCode::fill_tabs() {
     }
     auto row = std::make_unique<sq::gui::Table>();
     const sq::gui::Insets gap{.left = 2.0F, .top = 4.0F, .right = 2.0F, .bottom = 4.0F};
-    // Commands first, where the thumb is (Files and Depth are pins now).
-    auto commands = std::make_unique<sq::gui::Button>("Commands");
-    commands->set_on_click([this] { open_commands(); });
-    row->add(std::move(commands)).pad(gap);
+    // File tabs alone: Commands is at the right drawer's foot.
     const std::size_t count_files = files != nullptr ? files->files.size() : 0;
     for (std::size_t i = 0; i < count_files; ++i) {
         const OpenFile& file = files->files[i];
@@ -4700,9 +4764,10 @@ void NativeCode::fill_tabs() {
         std::string label = tab_name(file) + (file.text->modified() ? " ●" : "");
         auto tab = std::make_unique<Held<sq::gui::ToggleButton>>(
             [this, i](float x, float y) { ask_close(i, x, y); }, std::move(label),
-            !tree_shown_ && i == files->shown);
+            !tree_shown_ && !commands_shown_ && i == files->shown);
         tab->set_on_change([this, i](bool /*checked*/) {
             show_tree(false);
+            show_commands(false);
             if (OpenFiles* open = current(); open != nullptr && i < open->files.size()) {
                 open->shown = i;
                 ++generation;
@@ -4774,8 +4839,12 @@ void NativeCode::show_tree(bool shown) {
             [](const std::string& from, const std::string& to) { follow_move(from, to, false); })));
     }
     tree_shown_ = shown && !shown_workspace.empty();
+    if (tree_shown_ && commands_shown_) {
+        commands_shown_ = false;  // one pane in the code's place at a time
+        commands_pane_->set_visible(false);
+    }
     files_pane_->set_visible(tree_shown_);
-    view_->set_visible(!tree_shown_);
+    view_->set_visible(!tree_shown_ && !commands_shown_);
     invalidate_layout();
 }
 
@@ -4953,10 +5022,13 @@ void NativeCode::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
         strip->validate_layout(painter, skin);
     }
     view_->set_bounds(0.0F, 0.0F, width(), foot);
-    if (files_pane_->visible()) {
-        files_pane_->set_bounds(0.0F, 0.0F, width(), foot);
-        files_pane_->invalidate_layout();
-        files_pane_->validate_layout(painter, skin);
+    for (sq::gui::Widget* pane : {static_cast<sq::gui::Widget*>(files_pane_),
+                                  static_cast<sq::gui::Widget*>(commands_pane_)}) {
+        if (pane->visible()) {
+            pane->set_bounds(0.0F, 0.0F, width(), foot);
+            pane->invalidate_layout();
+            pane->validate_layout(painter, skin);
+        }
     }
     // The completion list under the caret (above it when there is no room below).
     if (completions_->visible()) {

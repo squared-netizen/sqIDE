@@ -170,8 +170,19 @@ private:
     /// it (`args`); false when there is none, or it takes no arguments and
     /// was given some.
     bool run_command(std::string_view name, std::string_view args = {});
-    /// The Commands pane: the right drawer, opened.
+    /// The Commands pane, in the code's place (the right drawer closed).
     void open_commands();
+    /// The Commands pane shown (`shown`) in the code's place, or left.
+    void show_commands(bool shown);
+    /// A command tapped, in the drawer or the pane: run with its last
+    /// arguments; one that needs arguments and has none yet opens its form.
+    void use_command(std::string line);
+    /// A command held: its pane where the finger is (`pin`: its place among the pins).
+    void hold_command(const std::string& line, float root_x, float root_y,
+                      std::optional<std::size_t> pin);
+    /// Whether `name` (`SqRefactor`, `substitute`) is offered a form for
+    /// its arguments: sqIDE's own that take some, and Neovim's.
+    [[nodiscard]] bool takes_arguments(std::string_view name) const;
     /// The question about the grid view's nvims still running (`grid_`).
     void ask_grid();
     static void grid_chosen(void* context, std::uint32_t id);
@@ -522,7 +533,9 @@ private:
     std::size_t own_commands_ = 0;
     /// The plugin catalog's version the commands were last taken from.
     std::uint64_t plugins_seen_ = 0;
-    CommandsPane* commands_pane_ = nullptr;  ///< the right drawer's, which the drawers own
+    /// In the code's place while shown (Commands, at the right drawer's foot).
+    CommandsPane* commands_pane_ = nullptr;
+    bool commands_shown_ = false;
     /// A plugin command being run: its answer, or why there is none.
     struct PluginRun {
         std::string title;  ///< `:SqgameMapOpen`
