@@ -81,6 +81,11 @@ inline. Tests from recorded clangd JSON.
 - Repos: squared (`sq.code`).
 - Done when: the missing `;` in Jesse's screenshot arrives with its fix,
   "insert ';'", and its edit.
+- Built (squared PR 230): `LspFix`, `LspDiagnostic::fixes` through
+  clangd's `codeActionsInline`, and `LspClient::fixes_for`. "(fix
+  available)" comes off the message once the fix is kept. Checked both
+  ways against clangd 18. sqIDE's line sheet (a tap on a problem's mark)
+  offers each fix, made at once.
 
 ### Sprint 3: The fix popup and problems as text
 
