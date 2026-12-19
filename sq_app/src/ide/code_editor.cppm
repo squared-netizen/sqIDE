@@ -168,6 +168,12 @@ inline constexpr auto code_font =
 /// keyboard: off for a keyboard that has them (Clever Keys, a plugged-in one).
 inline constexpr auto code_key_row =
     sq::SettingEntry::toggle("code.key_row", "Key row with the keyboard (Esc, Tab, arrows)", false);
+/// Where the completions to pick from show: just above the keyboard, under
+/// the thumbs with the code left in view (the default), or under the caret.
+inline constexpr std::array<std::string_view, 2> completion_places{"Above the keyboard",
+                                                                   "Under the caret"};
+inline constexpr auto code_completion_place = sq::SettingEntry::choice(
+    "code.completion_place", "Completions", completion_places, completion_places[0]);
 /// Settings' Code section: its font's size and the key row (sqterm::add_settings).
 [[nodiscard]] sq::SettingSection code_settings() noexcept;
 

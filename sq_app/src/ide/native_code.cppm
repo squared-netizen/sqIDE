@@ -34,6 +34,7 @@ export module sqide:native_code;
 import sqterm;
 import :ui;
 import :scroller;
+import :completion_list;
 import :file_tree;
 import :commands;
 import :plugins;
@@ -316,6 +317,11 @@ private:
     void make_debug_row();
     /// The completion list made again for the word being typed (empty: away).
     void fill_completions();
+    /// The list's item `index` tapped: the server's put in, or nvim's chosen.
+    void pick_completion(std::size_t index);
+    /// `:SqComplete`: the server asked now, whatever was typed; what it gave
+    /// said when it gives nothing here.
+    void complete_now();
     /// Where the definition of what is at the caret is: asked of the server.
     void go_to_definition();
     /// The shown file formatted by the server (clang-format's style), with
@@ -624,12 +630,25 @@ private:
     /// last shown: from which nvim, at which version.
     const void* output_vim_ = nullptr;
     std::uint32_t output_seen_ = 0;
-    Scroller* completions_ = nullptr;
+    /// The completions to pick from: the server's, or nvim's own menu while
+    /// it is up. Above the keyboard or under the caret, as Settings has it.
+    CompletionList* completions_ = nullptr;
+    /// What each of the server's items shown puts in, and how much of the
+    /// word typed it replaces.
+    std::vector<std::string> completion_inserts_;
+    std::size_t completion_typed_ = 0;
+    /// Settings' place for the list: above the keyboard (else under the caret).
+    bool completions_above_keys_ = true;
     /// nvim's command line, its last message, or its mode's: over the tabs.
     sq::gui::Label* status_ = nullptr;
     std::int64_t completion_asked_ = 0;
     std::int64_t completion_shown_ = 0;
     std::string completion_word_;
+    /// The word at the caret is worth asking the server about (a name
+    /// begun, a member reached), as last filled.
+    bool completion_asks_ = false;
+    /// :SqComplete's request: what came of it said (0: none waiting).
+    std::int64_t completion_said_ = 0;
     /// nvim's menu shown in the completions list (the server's waits), and
     /// the menu's version last drawn.
     bool vim_popup_shown_ = false;

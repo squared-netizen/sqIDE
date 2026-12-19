@@ -21,6 +21,8 @@ namespace {
 constexpr double autosave_after = 2.0;
 /// A pause in typing this long asks the server for completions.
 constexpr double complete_after = 0.3;
+/// The server's completions shown at most, best first.
+constexpr std::size_t most_completions = 30;
 /// While git answers, looked at this often.
 constexpr double git_poll = 0.1;
 
@@ -970,9 +972,14 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     files_pane_ = &static_cast<sq::gui::MarginContainer&>(add_actor(std::move(pane)));
     auto strip = std::make_unique<Scroller>(Scroller::Axis::x);
     tabs_ = &static_cast<Scroller&>(add_actor(std::move(strip)));
-    auto list = std::make_unique<Scroller>(Scroller::Axis::y);
+    auto list = std::make_unique<CompletionList>();
     list->set_visible(false);
-    completions_ = &static_cast<Scroller&>(add_actor(std::move(list)));
+    list->set_on_pick(
+        [](void* context, std::size_t index) noexcept {
+            static_cast<NativeCode*>(context)->pick_completion(index);
+        },
+        this);
+    completions_ = &static_cast<CompletionList&>(add_actor(std::move(list)));
     auto status = std::make_unique<sq::gui::Label>();
     status->set_visible(false);
     status_ = &static_cast<sq::gui::Label&>(add_actor(std::move(status)));
@@ -1221,17 +1228,25 @@ void NativeCode::follow_server(double delta_seconds) {
             request_frame_in(complete_after - typed_);  // the pause's end, the screen still
         } else {
             typed_ = -1.0;
-            fill_completions();
-            if (completions_->visible() || !completion_word_.empty()) {
-                if (shown != nullptr && served(*shown)) {
-                    completion_asked_ = lsp->complete(shown->path, view_->caret());
-                }
+            // A name begun or a member reached (`app.`): the server asked,
+            // what it gave before matched against the word meanwhile.
+            if (fill_completions(); completion_asks_ && shown != nullptr && served(*shown)) {
+                completion_asked_ = lsp->complete(shown->path, view_->caret());
             }
         }
     }
     if (lsp->completed_id() == completion_asked_ && completion_asked_ != completion_shown_) {
         completion_shown_ = completion_asked_;
         fill_completions();
+        if (std::exchange(completion_said_, 0) == completion_shown_ && !completions_->visible()) {
+            // :SqComplete asked: why nothing shows, rather than nothing.
+            const std::string refused = lsp->refused();
+            said_ = !refused.empty() ? "clangd: " + refused
+                    : lsp->completions().empty()
+                        ? "clangd has no completions here"
+                        : "clangd's completions don't match \"" + completion_word_ + "\"";
+            show_status(said_);
+        }
     }
     if (definition_asked_ != 0 && lsp->defined_id() == definition_asked_) {
         definition_asked_ = 0;
@@ -2400,110 +2415,120 @@ void NativeCode::follow_vim_popup() {
     vim_popup_shown_ = true;
     typed_ = -1.0;
     completion_word_.clear();
-    auto list = std::make_unique<sq::gui::Table>();
+    completion_inserts_.clear();
+    std::vector<CompletionList::Item> items;
     const std::size_t count = std::min(popup->items.size(), most_vim_items);
+    items.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         const sq::nvim::NvimPopupItem& item = popup->items[i];
-        std::string label = item.word;
-        for (const std::string* more : {&item.kind, &item.menu}) {
-            if (!more->empty()) {
-                label += "  " + *more;
-            }
+        std::string detail = item.kind;
+        if (!item.menu.empty()) {
+            detail += (detail.empty() ? "" : "  ") + item.menu;
         }
-        const auto at = static_cast<std::int64_t>(i);
-        auto button =
-            std::make_unique<sq::gui::ToggleButton>(std::move(label), at == popup->selected);
-        button->set_on_change([this, at](bool /*checked*/) {
-            // Put in and the menu closed, as Ctrl-Y on that item.
-            if (OpenFiles* open = current(); open != nullptr && open->vim != nullptr) {
-                open->vim->client().select_popup_item(at, true, true);
-            }
-        });
-        list->add(std::move(button)).fill_x().grow_x().pad(1.0F);
-        list->row();
+        items.push_back({.label = item.word, .detail = std::move(detail)});
     }
-    static_cast<void>(completions_->set_content(std::move(list)));
+    completions_->set_items(std::move(items));
+    if (popup->selected >= 0 && static_cast<std::size_t>(popup->selected) < count) {
+        completions_->set_chosen(static_cast<std::size_t>(popup->selected));
+    }
     completions_->set_visible(count > 0);
     invalidate_layout();
 }
 
 void NativeCode::fill_completions() {
+    completion_asks_ = false;
     if (vim_popup_shown_) {
         return;  // nvim's own menu is up: the server's list waits for it to close
     }
-    // The name being typed: the word before the caret; after `.`, `->` or
-    // `::`, an empty one (every member).
+    // The name being typed, the word before the caret; after `.`, `->` or
+    // `::`, an empty one (every member). With Vim keys, only in Insert mode:
+    // other modes' keys are commands.
     const sq::gui::TextPosition caret = view_->caret();
     const sq::gui::TextModel* model = view_->model();
-    std::string word;
-    bool after_member = false;
-    // With Vim keys, only in Insert mode: other modes' keys are commands.
     const bool vim_typing =
         !vim_has(current(), *view_) || view_->caret_shape() == sq::code::CaretShape::bar;
+    sq::code::CompletionContext context;
     if (model != nullptr && view_->editable() && !view_->has_selection() && vim_typing) {
-        const std::string_view line = model->line(caret.line).substr(0, caret.column);
-        std::size_t start = line.size();
-        while (start > 0 && (std::isalnum(static_cast<unsigned char>(line[start - 1])) != 0 ||
-                             line[start - 1] == '_')) {
-            --start;
-        }
-        word = std::string(line.substr(start));
-        const std::string_view before = line.substr(0, start);
-        after_member = before.ends_with(".") || before.ends_with("->") || before.ends_with("::");
+        context = sq::code::completion_context(model->line(caret.line).substr(0, caret.column));
     }
-    completion_word_ = word;
+    completion_word_ = std::string(context.word);
+    completion_asks_ = context.asks();
     const OpenFiles* files = current();
     const sq::code::LspClient* lsp = files != nullptr ? files->lsp.get() : nullptr;
-    const bool wanted = lsp != nullptr && (word.size() >= 2 || after_member);
-    auto list = std::make_unique<sq::gui::Table>();
-    std::size_t count = 0;
-    if (wanted && lsp->completed_id() == completion_shown_) {
+    std::vector<CompletionList::Item> items;
+    std::vector<std::string> inserts;
+    if (lsp != nullptr && context.wanted() && lsp->completed_id() == completion_shown_) {
         for (const sq::code::LspCompletion& item : lsp->completions()) {
             // In clangd's rank; what was typed since it answered matched as
             // clangd matches (any case, in order, from the start).
-            if (!sq::code::completion_matches(word, item.matched()) || count == 30) {
-                continue;
+            if (items.size() == most_completions) {
+                break;
             }
-            ++count;
-            const std::size_t typed = word.size();
-            std::string insert = item.insert;
-            list
-                ->add(std::make_unique<sq::gui::Button>(
-                    item.label + (item.detail.empty() ? "" : "  " + item.detail),
-                    [this, typed, insert] {
-                        // The word typed so far replaced by the whole: with
-                        // Vim keys, backspaced and typed in Insert mode.
-                        if (OpenFiles* files = current(); vim_has(files, *view_)) {
-                            if (view_->caret_shape() == sq::code::CaretShape::bar) {
-                                std::string keys;
-                                for (std::size_t i = 0; i < typed; ++i) {
-                                    keys += "<BS>";
-                                }
-                                files->vim->client().input(keys + sq::nvim::text_keys(insert));
-                            }
-                        } else {
-                            const sq::gui::TextPosition at = view_->caret();
-                            view_->select({at.line, at.column - std::min(typed, at.column)}, at);
-                            view_->insert(insert);
-                        }
-                        typed_ = -1.0;
-                        completion_word_.clear();
-                        completions_->set_visible(false);
-                    }))
-                .fill_x()
-                .grow_x()
-                .pad(1.0F);
-            list->row();
+            if (sq::code::completion_matches(context.word, item.matched())) {
+                items.push_back({.label = item.label, .detail = item.detail});
+                inserts.push_back(item.insert);
+            }
         }
     }
-    const bool shown = count > 0;
+    const bool shown = !items.empty();
     if (shown) {
-        static_cast<void>(completions_->set_content(std::move(list)));
+        completion_inserts_ = std::move(inserts);
+        completion_typed_ = context.word.size();
+        completions_->set_items(std::move(items));
     }
     if (shown != completions_->visible()) {
         completions_->set_visible(shown);
     }
     invalidate_layout();
+}
+
+void NativeCode::pick_completion(std::size_t index) {
+    if (vim_popup_shown_) {
+        // Put in and the menu closed, as Ctrl-Y on that item.
+        if (OpenFiles* open = current(); open != nullptr && open->vim != nullptr) {
+            open->vim->client().select_popup_item(static_cast<std::int64_t>(index), true, true);
+        }
+        return;
+    }
+    if (index >= completion_inserts_.size()) {
+        return;
+    }
+    const std::string insert = completion_inserts_[index];
+    const std::size_t typed = completion_typed_;
+    // The word typed so far replaced by the whole: with Vim keys, backspaced
+    // and typed in Insert mode.
+    if (OpenFiles* files = current(); vim_has(files, *view_)) {
+        if (view_->caret_shape() == sq::code::CaretShape::bar) {
+            std::string keys;
+            for (std::size_t i = 0; i < typed; ++i) {
+                keys += "<BS>";
+            }
+            files->vim->client().input(keys + sq::nvim::text_keys(insert));
+        }
+    } else {
+        const sq::gui::TextPosition at = view_->caret();
+        view_->select({at.line, at.column - std::min(typed, at.column)}, at);
+        view_->insert(insert);
+    }
+    typed_ = -1.0;
+    completion_word_.clear();
+    completions_->set_visible(false);
+    invalidate_layout();
+}
+
+void NativeCode::complete_now() {
+    OpenFiles* files = current();
+    const OpenFile* shown = shown_file();
+    if (files == nullptr || files->lsp == nullptr || shown == nullptr || !served(*shown)) {
+        show_note("No completions here",
+                  shown == nullptr ? "No file is shown."
+                                   : "clangd isn't following this file: completion comes from "
+                                     "clangd, for C and C++ files it can open.");
+        return;
+    }
+    fill_completions();
+    completion_asked_ = files->lsp->complete(shown->path, view_->caret());
+    completion_said_ = completion_asked_;
 }
 
 void NativeCode::go_to_definition() {
@@ -3033,6 +3058,7 @@ void NativeCode::make_commands() {
         {"SqFormat", [this] { format_file(); }},
         {"SqRename", [this] { ask_rename(); }},
         {"SqRestartServer", [this] { restart_server(); }},
+        {"SqComplete", [this] { complete_now(); }},
         {"SqHome", [stage] { go_home(*stage); }},
         {"SqTerminal", [stage] { go_terminal(*stage, InWorkspace::first_time); }},
         {"SqWorkspaces", [stage] { go_workspaces(*stage); }},
@@ -4898,6 +4924,9 @@ void NativeCode::follow_editing() {
     symbols_on_ = code_symbols.get_bool(kept);
     key_row_on_ = code_key_row.get_bool(kept);
     autosave_on_ = code_autosave.get_bool(kept);
+    completions_above_keys_ = code_completion_place.get_choice(kept) == completion_places[0];
+    completions_->set_shape(completions_above_keys_ ? CompletionList::Shape::strip
+                                                    : CompletionList::Shape::column);
 }
 
 void NativeCode::act(double delta_seconds) {
@@ -5030,14 +5059,26 @@ void NativeCode::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
             pane->validate_layout(painter, skin);
         }
     }
-    // The completion list under the caret (above it when there is no room below).
     if (completions_->visible()) {
         const sq::gui::Size wanted = completions_->preferred_size(painter, skin);
-        const auto [cx, cy] = view_->caret_point();
-        const float w = std::min(std::max(wanted.width, 160.0F), width());
-        const float h = std::min(wanted.height, foot * 0.4F);
-        const float top = cy + h <= foot ? cy : std::max(0.0F, cy - view_->line_height() - h);
-        completions_->set_bounds(std::clamp(cx, 0.0F, std::max(0.0F, width() - w)), top, w, h);
+        if (completions_above_keys_) {
+            // A strip over the code's foot, just above the bottom strips
+            // (and so the keyboard): under the thumbs, the code not moved.
+            // Never over the caret's line: just above it then.
+            const float h = std::min(wanted.height, foot);
+            const float caret_bottom = view_->caret_point().second;
+            const float top = caret_bottom <= foot - h
+                                  ? foot - h
+                                  : std::max(0.0F, caret_bottom - view_->line_height() - h);
+            completions_->set_bounds(0.0F, top, width(), h);
+        } else {
+            // Under the caret (above it when there is no room below).
+            const auto [cx, cy] = view_->caret_point();
+            const float w = std::min(std::max(wanted.width, 160.0F), width());
+            const float h = std::min(wanted.height, foot * 0.4F);
+            const float top = cy + h <= foot ? cy : std::max(0.0F, cy - view_->line_height() - h);
+            completions_->set_bounds(std::clamp(cx, 0.0F, std::max(0.0F, width() - w)), top, w, h);
+        }
         completions_->invalidate_layout();
         completions_->validate_layout(painter, skin);
     }

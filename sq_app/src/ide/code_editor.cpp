@@ -30,8 +30,9 @@ std::uint64_t font_generation = 0;
 
 /// Code: the font's size, as the terminal's, and the key row.
 constexpr std::array code_entries{
-    code_font,      code_key_row,     code_vim,        code_grid, code_autosave,      code_symbols,
-    code_tab_width, code_indent_tabs, code_auto_close, code_wrap, code_files_compact,
+    code_font,       code_key_row, code_vim,           code_grid,
+    code_autosave,   code_symbols, code_tab_width,     code_indent_tabs,
+    code_auto_close, code_wrap,    code_files_compact, code_completion_place,
 };
 
 /// Code as nvim's terminal grid (Vim keys, and the grid view asked for);
