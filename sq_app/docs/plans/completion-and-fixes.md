@@ -1,6 +1,7 @@
 # Plan: completion, quick fixes and problems you can copy
 
-2026-12-18. Draft: built only once Jesse has answered the questions below.
+2026-12-18; Jesse answered its questions in the plan doc 2026-12-19
+(Decisions, below). Sprint 1 is being built.
 Research: [../research/completion-and-fixes.md](../research/completion-and-fixes.md).
 
 ## Vision
@@ -53,12 +54,22 @@ say), shown in the same list and popup.
 
 ### Sprint 1: Completion that shows
 
-Find why Jesse sees no list (the trigger with Vim keys, Neovim's own popup
-winning, or the place it is drawn), fix it, and test on the host with a
-real clangd: type `app.st` and see `stage`.
+Find why Jesse sees no list, fix it, and put the list where he chose:
 
-- Repos: sqIDE (and squared `sq.code` if the client is the cause).
+- squared `sq.code`: `completion_context(line_before_caret)`, the one
+  tested rule for when to ask and when to show (squared PR 229). sqIDE's
+  own copy never asked clangd after a bare `app.`.
+- sqIDE `CompletionList`: the items on a translucent ground that scrolls,
+  painted by the list itself (a button's ground is opaque). A strip in one
+  row just above the keyboard by default; a column under the caret as the
+  other choice (Settings, Code, Completions).
+- `:SqComplete` asks clangd now and says why nothing shows when nothing
+  does (clangd refused, gave nothing, or nothing matches the word).
+
+- Repos: squared (`sq.code`), sqIDE.
 - Done when: on the phone, `app.` lists `stage` and a tap inserts it.
+  Checked on the host: squared's client against a real clangd 18 answers
+  `app.` and `app.st` with `stage` and `start()`.
 
 ### Sprint 2: Fixes in squared's LSP client
 
@@ -73,30 +84,51 @@ inline. Tests from recorded clangd JSON.
 
 ### Sprint 3: The fix popup and problems as text
 
-A mark in the gutter on a line whose problem has a fix; tapping it opens a
-popup with the problem's message (selectable text) and its fixes, one row
-each; a tap applies one. The problems list becomes text rows with Go to and
-Fix beside each.
+No clutter: a small symbol beside a problem that has fixes, and nothing
+for one that has none. Tapping the symbol opens the popup: the message as
+selectable text, then its fixes, one row each; a tap applies one at once
+(`u` undoes it). Settings, Code, "Fixes": "On tap" (the default) or
+"Automatically", where the popup opens when the caret reaches the line.
 
-- Repos: sqIDE (squared's TextArea, read only, for selectable text).
-- Done when: the screenshot's error can be fixed in two taps, and its
-  message copied.
+The problems list becomes rows of selectable text, wrapped and never cut,
+with the symbol on a row that has fixes. It can be pinned to the tab bar as
+a tab of its own, as a choice (it is a sheet otherwise).
+
+- Repos: sqIDE (squared's read-only TextArea for selectable text).
+- Done when: the screenshot's error is fixed in two taps, and its message
+  copied.
+
+### Sprint 4: Completion as ghost text
+
+The third Completions choice Jesse raised: the best completion shown
+faint after the caret, put in with a key combination in Insert mode. Which
+combination is still to be asked (Alt with a key Clever Keys has).
+
+- Repos: sqIDE, and squared `sq.code`'s CodeView for the faint text.
+- Done when: typing `app.st` shows `age` faint after it, and the
+  combination puts it in.
 
 ## Tasks
 
 - The problems list stops cutting messages at 90 characters.
 - "(fix available)" leaves the message once fixes are offered as actions.
 
-## Questions for Jesse
+## Decisions
 
-Asked one at a time, each with a pick.
+Jesse's answers in the plan doc, 2026-12-19:
 
-1. Completion today: do you see any list at all while typing, or none?
-2. Where should completion show: under the caret, as now, or in a strip
-   just above the keyboard (Codea's choice: the code stays in view and it
-   is under the thumbs)?
-3. Should the fix popup open by itself when the caret reaches a line with a
-   fix, or only when you tap the line's mark or the problem?
-4. A problem row: selectable text with small Go to and Fix buttons beside
-   it, or tap the text to go and hold it to select?
-5. A fix: applied at once (`u` undoes it), or shown as a change first?
+1. Completion today: none shows.
+2. Placement: "both as options in settings. Try above keyboard by
+   default." Ghost text with an Alt combination is a third option (Sprint
+   4). The list scrolls, and its ground is somewhat translucent.
+3. The fix popup: both, as a setting (on tap, or automatically).
+4. Problems: "remember no clutter, a symbol should appear when a fix list
+   is needed"; the problems list pinnable to the tab bar as a window, as an
+   option.
+5. A fix applies at once.
+
+## Questions still open
+
+- How a problem row goes to its line without a button (my pick: a tap on
+  its `file:line` start; a hold anywhere selects).
+- The key combination for ghost text (Sprint 4).

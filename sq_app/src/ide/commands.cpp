@@ -119,6 +119,7 @@ constexpr auto own_groups = std::to_array<std::pair<std::string_view, std::strin
     {"SqFindSymbol", "Code"},
     {"SqInfo", "Code"},
     {"SqRestartServer", "Code"},
+    {"SqComplete", "Code"},
     {"SqReplace", "Refactor"},
     {"SqRefactor", "Refactor"},
     {"SqRename", "Refactor"},

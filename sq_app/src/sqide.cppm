@@ -11,6 +11,7 @@
 //   :palette     the GUI editor's palette: squared's widgets and hand-made ones
 //   :properties  the GUI editor's properties sheet, of squared's widgets
 //   :scroller    a widget that scrolls another, dragged from anywhere in it
+//   :completion_list  Code's completions to pick from, on a ground the code shows through
 //   :new_layout  the GUI editor's New sheet: a name, a kind and a shape
 //   :editor      the GUI editor: a workspace's layouts, shown, steered by two pads
 //   :code_editor Code: the workspace's nvim, embedded, painted as the terminal is
@@ -32,6 +33,7 @@ export import :git;
 export import :palette;
 export import :properties;
 export import :scroller;
+export import :completion_list;
 export import :new_layout;
 export import :editor;
 export import :file_tree;
