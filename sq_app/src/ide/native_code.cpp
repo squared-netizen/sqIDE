@@ -2558,6 +2558,20 @@ void NativeCode::show_problems(std::size_t line) {
         label->set_overflow(sq::gui::TextOverflow::wrap);
         sheet->body().add(std::move(label)).fill_x().grow_x().pad(4.0F);
         sheet->body().row();
+        // Its fixes, as clangd sent them: a tap makes one at once (u undoes it).
+        for (const sq::code::LspFix& fix : d.fixes) {
+            sheet->body()
+                .add(std::make_unique<sq::gui::Button>(
+                    "Fix: " + fix.title,
+                    [this, edits = fix.edits] {
+                        close_sheet();  // gone once this tap is done
+                        apply_edits(edits);
+                    }))
+                .fill_x()
+                .grow_x()
+                .pad(2.0F);
+            sheet->body().row();
+        }
     }
     // A tap on this line's number came here, not to a breakpoint: one is offered.
     const std::span<const std::uint32_t> marks = view_->breakpoints();
