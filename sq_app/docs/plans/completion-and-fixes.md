@@ -208,5 +208,8 @@ Jesse's answers in the plan doc, 2026-12-19:
      with which kind it is, in AIDE's (appfour) style: a scrolling box just
      below the caret listing the forms and the name completions.
   4. Your own forms in VS Code's JSON format in `~/.config/sqide/snippets`?
-     My pick: yes.
+     Answered 2026-12-20: yes, "as long as the format is fast. I dont want
+     latency when typing fast." The files are read once (again only when one
+     changes) and kept in memory by prefix; a keystroke does no file or JSON
+     work.
   5. In ghost text mode, a form shown as its first line, faint? My pick: yes.
