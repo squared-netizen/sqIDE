@@ -1768,12 +1768,12 @@ void NativeCode::show_all_problems() {
     }
     // A sheet shows a few of each: the rest counted.
     constexpr std::size_t most = 20;
-    constexpr std::size_t longest = 90;  // characters of a message on its button
     auto sheet = new_sheet({});
     sq::gui::Table* body = &sheet->body();
     const std::string inside = shown_workspace + "/";
+    problem_rows_.clear();
     const auto list = [&](const std::vector<sq::code::BuildProblem>& problems,
-                          std::string_view from) {
+                          std::string_view from, bool served_here) {
         if (problems.empty()) {
             return;
         }
@@ -1791,24 +1791,43 @@ void NativeCode::show_all_problems() {
             .grow_x()
             .align(sq::gui::Alignment::start);
         body->row();
+        const sq::code::LspClient* lsp =
+            current() != nullptr ? current()->lsp.get() : nullptr;
         for (std::size_t i = 0; i < problems.size() && i < most; ++i) {
             const sq::code::BuildProblem& p = problems[i];
             const std::string name =
                 p.path.starts_with(inside) ? p.path.substr(inside.size()) : p.path;
-            std::string text =
-                sq::gui::shortened(name + ":" + std::to_string(p.line) + "  " +
-                                       std::string(severity_name(p.severity)) + ": " + p.message,
-                                   longest);
-            body->add(std::make_unique<sq::gui::Button>(
-                          std::move(text),
-                          [this, path = p.path, line = p.line] {
-                              close_sheet();  // gone once this tap is done
-                              static_cast<void>(open_native_file(stage_, shown_workspace, path,
-                                                                 static_cast<std::int64_t>(line)));
-                          }))
-                .fill_x()
-                .grow_x()
-                .pad(2.0F);
+            // clangd's with a fix: a "+" ahead, as the gutter marks it.
+            bool fixable = false;
+            if (served_here && lsp != nullptr) {
+                for (const sq::code::LspDiagnostic& d : lsp->diagnostics(p.path)) {
+                    fixable = fixable || (d.from.line + 1 == p.line && !d.fixes.empty());
+                }
+            }
+            const std::string place = name + ":" + std::to_string(p.line);
+            // Text, wrapped and never cut: a tap on its file and line goes
+            // there; a hold selects, and lifting copies.
+            auto text = std::make_unique<sq::gui::SelectableText>(
+                place + "  " + std::string(severity_name(p.severity)) + ": " + p.message +
+                (fixable ? "  +fix" : ""));
+            text->set_clipboard(stage_.clipboard());
+            text->set_on_tap(
+                [](void* context, sq::gui::SelectableText& tapped, std::size_t offset) noexcept {
+                    static_cast<NativeCode*>(context)->problem_tapped(tapped, offset);
+                },
+                this);
+            text->set_on_copy(
+                [](void* context, sq::gui::SelectableText& /*text*/,
+                   std::string_view /*copied*/) noexcept {
+                    static_cast<NativeCode*>(context)->text_copied();
+                },
+                this);
+            problem_rows_.push_back({.text = text.get(),
+                                     .path = p.path,
+                                     .line = p.line,
+                                     .place = place.size(),
+                                     .fixable = fixable});
+            body->add(std::move(text)).fill_x().grow_x().pad(4.0F);
             body->row();
         }
         if (problems.size() > most) {
@@ -1820,10 +1839,64 @@ void NativeCode::show_all_problems() {
             body->row();
         }
     };
-    list(built, "Last build");
-    list(served, "clangd");
-    list(refactor_problems_, "Last refactor");
+    list(built, "Last build", false);
+    list(served, "clangd", true);
+    list(refactor_problems_, "Last refactor", false);
     show_closable(std::move(sheet));
+}
+
+void NativeCode::problem_tapped(const sq::gui::SelectableText& text, std::size_t offset) {
+    const auto row = std::ranges::find(problem_rows_, &text, &ProblemRow::text);
+    if (row == problem_rows_.end()) {
+        return;
+    }
+    const bool on_place = offset <= row->place;
+    if (!on_place && !row->fixable) {
+        return;  // the text itself: to read and select, not a button
+    }
+    const std::string path = row->path;
+    const std::uint32_t line = row->line;
+    close_sheet();  // gone once this tap is done (its rows with it)
+    problem_rows_.clear();
+    static_cast<void>(
+        open_native_file(stage_, shown_workspace, path, static_cast<std::int64_t>(line)));
+    if (!on_place) {
+        fixes_line_ = line - 1;  // its fixes once the file shows
+    }
+}
+
+void NativeCode::text_copied() {
+    said_ = "Copied";
+    show_status(said_);
+}
+
+void NativeCode::follow_fixes() {
+    const OpenFiles* files = current();
+    const OpenFile* shown = shown_file();
+    if (files == nullptr || files->lsp == nullptr || shown == nullptr || sheets_.get() != nullptr) {
+        return;
+    }
+    const std::size_t line = view_->caret().line;
+    if (fixes_line_ && *fixes_line_ == line) {
+        fixes_line_.reset();
+        fixes_opened_line_ = line;
+        show_problems(line);
+        return;
+    }
+    if (!fixes_open_by_themselves_) {
+        return;
+    }
+    if (fixes_opened_line_ == line) {
+        return;  // once a visit: the caret left and came back for another
+    }
+    fixes_opened_line_.reset();
+    for (const sq::code::LspDiagnostic& d : files->lsp->diagnostics(shown->path)) {
+        if (d.from.line == line && !d.fixes.empty()) {
+            fixes_opened_line_ = line;
+            show_problems(line);
+            return;
+        }
+    }
 }
 
 std::unique_ptr<sq::gui::Sheet> NativeCode::new_sheet(std::string_view title) {
@@ -2554,9 +2627,17 @@ void NativeCode::show_problems(std::size_t line) {
         const std::string_view kind = d.severity == 1   ? "error"
                                       : d.severity == 2 ? "warning"
                                                         : "note";
-        auto label = std::make_unique<sq::gui::Label>(std::string(kind) + ": " + d.message);
-        label->set_overflow(sq::gui::TextOverflow::wrap);
-        sheet->body().add(std::move(label)).fill_x().grow_x().pad(4.0F);
+        // Text to read and copy (a hold selects, lifting copies), never cut.
+        auto message = std::make_unique<sq::gui::SelectableText>(std::string(kind) + ": " +
+                                                                 d.message);
+        message->set_clipboard(stage_.clipboard());
+        message->set_on_copy(
+            [](void* context, sq::gui::SelectableText& /*text*/,
+               std::string_view /*copied*/) noexcept {
+                static_cast<NativeCode*>(context)->text_copied();
+            },
+            this);
+        sheet->body().add(std::move(message)).fill_x().grow_x().pad(4.0F);
         sheet->body().row();
         // Its fixes, as clangd sent them: a tap makes one at once (u undoes it).
         for (const sq::code::LspFix& fix : d.fixes) {
@@ -4939,6 +5020,7 @@ void NativeCode::follow_editing() {
     key_row_on_ = code_key_row.get_bool(kept);
     autosave_on_ = code_autosave.get_bool(kept);
     completions_above_keys_ = code_completion_place.get_choice(kept) == completion_places[0];
+    fixes_open_by_themselves_ = code_fixes_open.get_choice(kept) == fixes_open_choices[1];
     completions_->set_shape(completions_above_keys_ ? CompletionList::Shape::strip
                                                     : CompletionList::Shape::column);
 }
@@ -4985,6 +5067,7 @@ void NativeCode::act(double delta_seconds) {
     follow_font(delta_seconds);
     follow_editing();
     follow_server(delta_seconds);
+    follow_fixes();
     follow_vim();
     follow_vim_edits();
     follow_vim_popup();

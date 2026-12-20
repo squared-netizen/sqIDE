@@ -99,9 +99,17 @@ The problems list becomes rows of selectable text, wrapped and never cut,
 with the symbol on a row that has fixes. It can be pinned to the tab bar as
 a tab of its own, as a choice (it is a sheet otherwise).
 
-- Repos: sqIDE (squared's read-only TextArea for selectable text).
+- Repos: sqIDE, squared (`SelectableText` in `sq.gui`, the plus in
+  `CodeView`'s gutter).
 - Done when: the screenshot's error is fixed in two taps, and its message
   copied.
+- Built (squared PR 231, sqIDE): problems are `SelectableText` rows,
+  wrapped and never cut; a hold selects a word, a drag grows it, lifting
+  copies. A tap on a row's file and line opens it there (Jesse's pick,
+  2026-12-20); elsewhere on a row with a fix ("+fix" at its end) it opens
+  the line and its fixes. The gutter shows a small plus beside a fixable
+  problem's mark. Settings, Code, Fixes: "On tap" or "Automatically".
+  Still to come: the problems list pinned to the tab bar as a tab.
 
 ### Sprint 4: Completion as ghost text
 
@@ -132,8 +140,9 @@ Jesse's answers in the plan doc, 2026-12-19:
    option.
 5. A fix applies at once.
 
+6. A problem row opens its line from a tap on its file and line (asked
+   2026-12-19, answered 2026-12-20: "Tap the file and line").
+
 ## Questions still open
 
-- How a problem row goes to its line without a button (my pick: a tap on
-  its `file:line` start; a hold anywhere selects).
 - The key combination for ghost text (Sprint 4).
