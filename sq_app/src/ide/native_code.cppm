@@ -388,6 +388,10 @@ private:
     /// With Settings' "Fixes" on "Automatically": the caret's line's fixes
     /// shown, once a visit, when its problem has one.
     void follow_fixes();
+    /// The ghost text gone once the caret or the text moves on from it.
+    void follow_ghost();
+    /// The ghost text shown for the server's best item, or none.
+    void show_ghost(const std::string& insert, std::string_view word);
     /// What Code's sheets' actions are, beside Close (told to `sheet_ran`).
     enum SheetAction : std::uint32_t {
         rename_action = 1,
@@ -676,6 +680,12 @@ private:
     std::size_t completion_typed_ = 0;
     /// Settings' place for the list: above the keyboard (else under the caret).
     bool completions_above_keys_ = true;
+    /// Settings' ghost text: no list, the best item's rest faint after the
+    /// caret; and where the caret was, and the text's version, when it was
+    /// set (it goes as either moves).
+    bool completion_ghost_ = false;
+    sq::gui::TextPosition ghost_caret_{};
+    std::uint64_t ghost_version_ = 0;
     /// nvim's command line, its last message, or its mode's: over the tabs.
     sq::gui::Label* status_ = nullptr;
     std::int64_t completion_asked_ = 0;
