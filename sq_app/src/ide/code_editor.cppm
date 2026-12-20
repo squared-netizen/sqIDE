@@ -171,9 +171,9 @@ inline constexpr auto code_key_row =
 /// Where the completions to pick from show: just above the keyboard, under
 /// the thumbs with the code left in view (the default), under the caret, or
 /// only the best one's rest, faint after the caret at a line's end, put in
-/// with Alt+L.
+/// with Alt+l.
 inline constexpr std::array<std::string_view, 3> completion_places{
-    "Above the keyboard", "Under the caret", "Ghost text (Alt+L puts it in)"};
+    "Above the keyboard", "Under the caret", "Ghost text (Alt+l puts it in)"};
 inline constexpr auto code_completion_place = sq::SettingEntry::choice(
     "code.completion_place", "Completions", completion_places, completion_places[0]);
 /// When a line's fixes show: on a tap on its mark (the default), or by

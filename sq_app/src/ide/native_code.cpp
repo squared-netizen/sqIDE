@@ -965,7 +965,7 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
             static_cast<NativeCode*>(context)->toggle_breakpoint(line);
         },
         this);
-    // Alt+L over the ghost text: the best completion put in.
+    // Alt+l over the ghost text: the best completion put in.
     view->set_on_ghost_taken(
         [](void* context, sq::code::CodeView& /*view*/) noexcept {
             static_cast<NativeCode*>(context)->pick_completion(0);
@@ -2636,7 +2636,7 @@ void NativeCode::fill_completions() {
 void NativeCode::show_ghost(const std::string& insert, std::string_view word) {
     // Only at a line's end, and only what follows the word as typed: the
     // rest of a name clangd matched in another case, or out of order, would
-    // not read as what Alt+L puts in.
+    // not read as what Alt+l puts in.
     const sq::gui::TextPosition caret = view_->caret();
     const sq::gui::TextModel* model = view_->model();
     const sq::code::EditText* text = view_->text();
