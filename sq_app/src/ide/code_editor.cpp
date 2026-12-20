@@ -963,6 +963,12 @@ bool CodeEditor::pinch(const sq::gui::PinchEvent& event) {
 
 bool CodeEditor::key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) {
     Session* session = shown_session();
+    // A space without Ctrl, Alt or Meta comes as its text too: typed once,
+    // from the text (as squared's NvimMode does).
+    if (const sq::app::KeyModifiers on = held(modifiers);
+        key == sq::app::Key::space && !on.control && !on.alt && !on.meta) {
+        return false;
+    }
     const std::string keys = sq::nvim::key_keys(key, held(modifiers));
     if (session == nullptr || keys.empty()) {
         return false;

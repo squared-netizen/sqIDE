@@ -143,6 +143,11 @@ Jesse's answers in the plan doc, 2026-12-19:
 6. A problem row opens its line from a tap on its file and line (asked
    2026-12-19, answered 2026-12-20: "Tap the file and line").
 
+7. On the strip above the keyboard (2026-12-20): "im not really liking
+   the fixes being in the side scroll ... We will keep it for now." The
+   keyboard dropping when the strip was scrolled "doesnt work at all";
+   fixed: the list takes no focus from the code when touched, as a button.
+
 ## Questions still open
 
 - The key combination for ghost text (Sprint 4).
