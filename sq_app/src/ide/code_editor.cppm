@@ -169,9 +169,11 @@ inline constexpr auto code_font =
 inline constexpr auto code_key_row =
     sq::SettingEntry::toggle("code.key_row", "Key row with the keyboard (Esc, Tab, arrows)", false);
 /// Where the completions to pick from show: just above the keyboard, under
-/// the thumbs with the code left in view (the default), or under the caret.
-inline constexpr std::array<std::string_view, 2> completion_places{"Above the keyboard",
-                                                                   "Under the caret"};
+/// the thumbs with the code left in view (the default), under the caret, or
+/// only the best one's rest, faint after the caret at a line's end, put in
+/// with Alt+L.
+inline constexpr std::array<std::string_view, 3> completion_places{
+    "Above the keyboard", "Under the caret", "Ghost text (Alt+L puts it in)"};
 inline constexpr auto code_completion_place = sq::SettingEntry::choice(
     "code.completion_place", "Completions", completion_places, completion_places[0]);
 /// When a line's fixes show: on a tap on its mark (the default), or by

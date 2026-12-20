@@ -122,6 +122,12 @@ combination is still to be asked (Alt with a key Clever Keys has).
 - Repos: sqIDE, and squared `sq.code`'s CodeView for the faint text.
 - Done when: typing `app.st` shows `age` faint after it, and the
   combination puts it in.
+- Built (2026-12-20): squared `CodeView::set_ghost` draws it, and Alt and
+  the ghost's key (`set_ghost_key`, Alt+L by default) calls the owner
+  before nvim sees the key. sqIDE's third Completions choice, "Ghost text
+  (Alt+L puts it in)", shows only at a line's end and only the rest of an
+  item that starts with the word as typed; it goes when the caret or the
+  text moves. Alt+L is a pick to confirm with Jesse.
 
 ## Tasks
 
@@ -152,4 +158,4 @@ Jesse's answers in the plan doc, 2026-12-19:
 
 ## Questions still open
 
-- The key combination for ghost text (Sprint 4).
+- The key combination for ghost text (Sprint 4): built as Alt+L, to confirm.

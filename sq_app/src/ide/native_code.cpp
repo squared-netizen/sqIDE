@@ -965,6 +965,12 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
             static_cast<NativeCode*>(context)->toggle_breakpoint(line);
         },
         this);
+    // Alt+L over the ghost text: the best completion put in.
+    view->set_on_ghost_taken(
+        [](void* context, sq::code::CodeView& /*view*/) noexcept {
+            static_cast<NativeCode*>(context)->pick_completion(0);
+        },
+        this);
     view->set_clipboard(stage_.clipboard());
     view_ = &static_cast<sq::code::CodeView&>(add_actor(std::move(view)));
     auto pane = std::make_unique<sq::gui::MarginContainer>();
@@ -1241,7 +1247,8 @@ void NativeCode::follow_server(double delta_seconds) {
     if (lsp->completed_id() == completion_asked_ && completion_asked_ != completion_shown_) {
         completion_shown_ = completion_asked_;
         fill_completions();
-        if (std::exchange(completion_said_, 0) == completion_shown_ && !completions_->visible()) {
+        if (std::exchange(completion_said_, 0) == completion_shown_ && !completions_->visible() &&
+            view_->ghost().empty()) {
             // :SqComplete asked: why nothing shows, rather than nothing.
             const std::string refused = lsp->refused();
             said_ = !refused.empty() ? "clangd: " + refused
@@ -2599,6 +2606,21 @@ void NativeCode::fill_completions() {
             }
         }
     }
+    if (completion_ghost_) {
+        // No list: the best item's rest, faint after the caret.
+        if (!inserts.empty()) {
+            show_ghost(inserts.front(), context.word);
+            completion_inserts_ = std::move(inserts);
+            completion_typed_ = context.word.size();
+        } else if (!view_->ghost().empty()) {
+            view_->set_ghost({});
+        }
+        if (completions_->visible()) {
+            completions_->set_visible(false);
+        }
+        invalidate_layout();
+        return;
+    }
     const bool shown = !items.empty();
     if (shown) {
         completion_inserts_ = std::move(inserts);
@@ -2609,6 +2631,36 @@ void NativeCode::fill_completions() {
         completions_->set_visible(shown);
     }
     invalidate_layout();
+}
+
+void NativeCode::show_ghost(const std::string& insert, std::string_view word) {
+    // Only at a line's end, and only what follows the word as typed: the
+    // rest of a name clangd matched in another case, or out of order, would
+    // not read as what Alt+L puts in.
+    const sq::gui::TextPosition caret = view_->caret();
+    const sq::gui::TextModel* model = view_->model();
+    const sq::code::EditText* text = view_->text();
+    std::string rest;
+    if (model != nullptr && text != nullptr && caret.column == model->line(caret.line).size() &&
+        insert.size() > word.size() && insert.starts_with(word)) {
+        rest = insert.substr(word.size());
+        ghost_caret_ = caret;
+        ghost_version_ = text->version();
+    }
+    view_->set_ghost(std::move(rest));
+}
+
+void NativeCode::follow_ghost() {
+    if (view_->ghost().empty()) {
+        return;
+    }
+    const sq::code::EditText* text = view_->text();
+    const bool typing =
+        !vim_has(current(), *view_) || view_->caret_shape() == sq::code::CaretShape::bar;
+    if (!completion_ghost_ || !typing || text == nullptr || text->version() != ghost_version_ ||
+        !(view_->caret() == ghost_caret_)) {
+        view_->set_ghost({});
+    }
 }
 
 void NativeCode::pick_completion(std::size_t index) {
@@ -2642,6 +2694,7 @@ void NativeCode::pick_completion(std::size_t index) {
     typed_ = -1.0;
     completion_word_.clear();
     completions_->set_visible(false);
+    view_->set_ghost({});
     invalidate_layout();
 }
 
@@ -5096,6 +5149,7 @@ void NativeCode::follow_editing() {
     key_row_on_ = code_key_row.get_bool(kept);
     autosave_on_ = code_autosave.get_bool(kept);
     completions_above_keys_ = code_completion_place.get_choice(kept) == completion_places[0];
+    completion_ghost_ = code_completion_place.get_choice(kept) == completion_places[2];
     fixes_open_by_themselves_ = code_fixes_open.get_choice(kept) == fixes_open_choices[1];
     problems_tab_on_ = code_problems_tab.get_bool(kept);
     if (!problems_tab_on_ && problems_shown_) {
@@ -5152,6 +5206,7 @@ void NativeCode::act(double delta_seconds) {
     follow_vim();
     follow_vim_edits();
     follow_vim_popup();
+    follow_ghost();
     follow_git();
     follow_debugger();
     follow_replace();
