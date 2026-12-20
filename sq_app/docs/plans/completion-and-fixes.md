@@ -161,6 +161,16 @@ the engine (`vim.snippet`).
 - Done when: typing `for` and picking the loop writes the whole loop, and the
   key moves the caret from the counter to the condition, the increment, then
   the block.
+- Built (2026-12-20): squared's `parse_snippet`, `shape_snippet`,
+  `brace_style_of` and `read_snippet_file`, and `LspClient`'s snippets
+  option (squared 236). sqIDE lists clangd's forms and the person's own
+  (`~/.config/sqide/snippets/cpp.json` or `c.json`), each marked `{}`, and
+  puts a picked form in through nvim's `vim.snippet`, laid out by Settings'
+  Form style (the project's `.clang-format` by default). Alt+l and Alt+h
+  visit its stops; tested on nvim 0.12.6 over its RPC channel (`for`:
+  counter, condition, increment, then the block). Without Vim keys the
+  form's text goes in with its first stop selected (no further stops yet).
+  The native editor's nvim starts no clangd of its own (`g:sqide_no_lsp`).
 
 ## Tasks
 
