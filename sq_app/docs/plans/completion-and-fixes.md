@@ -127,7 +127,7 @@ combination is still to be asked (Alt with a key Clever Keys has).
   before nvim sees the key. sqIDE's third Completions choice, "Ghost text
   (Alt+L puts it in)", shows only at a line's end and only the rest of an
   item that starts with the word as typed; it goes when the caret or the
-  text moves. Alt+L is a pick to confirm with Jesse.
+  text moves. Jesse kept Alt+L (2026-12-20).
 
 ## Tasks
 
@@ -158,4 +158,4 @@ Jesse's answers in the plan doc, 2026-12-19:
 
 ## Questions still open
 
-- The key combination for ghost text (Sprint 4): built as Alt+L, to confirm.
+- The key combination for ghost text (Sprint 4): answered 2026-12-20, keep Alt+L.
