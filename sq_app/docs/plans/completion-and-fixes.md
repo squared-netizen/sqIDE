@@ -198,8 +198,11 @@ Jesse's answers in the plan doc, 2026-12-19:
 - Sprint 5, asked one at a time:
   1. Which keys move to the next stop and back? Answered 2026-12-20:
      Alt+l forward and Alt+h back.
-  2. "Different styles": snippet sets (clangd's, your own) and brace
-     placement, or something else? My pick: those two.
+  2. "Different styles": answered 2026-12-20: sets and braces, and a style
+     is fuller formatting ("allman style, return type on newlines, etc").
+     A style is a named set of clang-format options (BreakBeforeBraces, the
+     return type's line, ...), from the project's `.clang-format` or picked
+     in Settings; a form is reshaped to it before it goes in, its stops kept.
   3. Calls with their arguments as stops (`std::for_each(first, last, f)`)?
      My pick: on.
   4. Your own forms in VS Code's JSON format in `~/.config/sqide/snippets`?
