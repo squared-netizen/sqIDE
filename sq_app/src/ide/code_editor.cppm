@@ -174,6 +174,11 @@ inline constexpr std::array<std::string_view, 2> completion_places{"Above the ke
                                                                    "Under the caret"};
 inline constexpr auto code_completion_place = sq::SettingEntry::choice(
     "code.completion_place", "Completions", completion_places, completion_places[0]);
+/// When a line's fixes show: on a tap on its mark (the default), or by
+/// themselves when the caret reaches a line whose problem has one.
+inline constexpr std::array<std::string_view, 2> fixes_open_choices{"On tap", "Automatically"};
+inline constexpr auto code_fixes_open =
+    sq::SettingEntry::choice("code.fixes_open", "Fixes", fixes_open_choices, fixes_open_choices[0]);
 /// Settings' Code section: its font's size and the key row (sqterm::add_settings).
 [[nodiscard]] sq::SettingSection code_settings() noexcept;
 

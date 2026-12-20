@@ -375,6 +375,13 @@ private:
     /// Every problem: the last build's (its output, read again) and clangd's
     /// for each file it has looked at. A tap opens one at its line.
     void show_all_problems();
+    /// A problem row's text tapped at byte `offset` (problem_rows_ has it).
+    void problem_tapped(const sq::gui::SelectableText& text, std::size_t offset);
+    /// Text held and copied: said in the status line.
+    void text_copied();
+    /// With Settings' "Fixes" on "Automatically": the caret's line's fixes
+    /// shown, once a visit, when its problem has one.
+    void follow_fixes();
     /// What Code's sheets' actions are, beside Close (told to `sheet_ran`).
     enum SheetAction : std::uint32_t {
         rename_action = 1,
@@ -486,6 +493,24 @@ private:
     /// was asked, the line whose problems show, Find's line of what it found.
     sq::gui::TextPosition rename_at_{};
     std::size_t problems_line_ = 0;
+    /// The problems sheet's rows, as text: what a tap on each opens. A tap
+    /// on its file and line goes there; elsewhere on a row with a fix, the
+    /// line's sheet with its fixes opens too.
+    struct ProblemRow {
+        const sq::gui::SelectableText* text = nullptr;
+        std::string path;
+        std::uint32_t line = 0;
+        std::size_t place = 0;  ///< bytes of "file:line" at the row's start
+        bool fixable = false;
+    };
+    std::vector<ProblemRow> problem_rows_;
+    /// Settings' "Fixes": the line's sheet opens by itself when the caret
+    /// reaches a line whose problem has a fix (else on a tap); the line it
+    /// last opened for, so it opens once a visit.
+    bool fixes_open_by_themselves_ = false;
+    std::optional<std::size_t> fixes_opened_line_;
+    /// A problem row's line whose fixes show once its file is open there.
+    std::optional<std::size_t> fixes_line_;
     sq::gui::Label* find_said_ = nullptr;
     /// Find reads what to find as a pattern: its Pattern box, kept while Code is.
     bool find_pattern_ = false;
