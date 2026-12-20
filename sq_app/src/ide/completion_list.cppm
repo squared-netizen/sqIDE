@@ -59,6 +59,10 @@ public:
     void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                float stage_y) const override;
     bool pointer_event(const sq::gui::PointerEvent& event) override;
+    /// As a button is: a touch on it leaves the focus where it was, so the
+    /// code view keeps the keyboard while the list is scrolled or tapped.
+    [[nodiscard]] bool focusable() const noexcept override { return true; }
+    [[nodiscard]] bool focus_on_touch() const noexcept override { return false; }
 
 private:
     /// Each item's start along the list, and one past the last's end.
