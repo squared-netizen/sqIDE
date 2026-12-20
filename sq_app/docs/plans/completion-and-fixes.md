@@ -212,4 +212,5 @@ Jesse's answers in the plan doc, 2026-12-19:
      latency when typing fast." The files are read once (again only when one
      changes) and kept in memory by prefix; a keystroke does no file or JSON
      work.
-  5. In ghost text mode, a form shown as its first line, faint? My pick: yes.
+  5. In ghost text mode, a form shown as its first line, faint? Answered
+     2026-12-20: yes ("i like it").
