@@ -25,7 +25,13 @@ public:
     struct Item {
         std::string label;
         std::string detail;  ///< shown muted after the label in a column; not in a strip
+        /// A form (a snippet: a loop, a call with its arguments as stops),
+        /// marked so, not a name alone (Jesse, 2026-12-20: "different
+        /// options in a popup with an indicator for which one it is").
+        bool form = false;
     };
+    /// What marks a form, before its label, in the accent colour.
+    static constexpr std::string_view form_mark = "{} ";
     /// Told the index of the item tapped.
     using Picked = void (*)(void* context, std::size_t index) noexcept;
 

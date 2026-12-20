@@ -448,6 +448,10 @@ struct OpenFiles {
     /// none), the text for the clipboard.
     std::uint32_t vim_clip_id = 0;
     bool lsp_tried = false;
+    /// The workspace's .clang-format brace style, read when clangd starts.
+    sq::code::BraceStyle braces = sq::code::BraceStyle::attach;
+    /// Where the person's own snippet forms are (~/.config/sqide/snippets).
+    std::string snippets_folder;
     /// Started again after it stopped by itself, since the last by hand.
     int lsp_restarts = 0;
     std::vector<OpenFile> files;
@@ -508,9 +512,19 @@ constexpr std::size_t most_lsp_bytes = std::size_t{8} << 20U;
     options.environment = environment(places);
     // compile_commands.json is the build's (sqmake's, or square intel's).
     options.arguments = {"--compile-commands-dir=build", "--header-insertion=never"};
+    // Forms (a for loop, a call's arguments) as snippets, with their stops.
+    options.snippets = true;
     if (!lsp->start(options).has_value()) {
         return nullptr;
     }
+    // The project's brace style, for the forms put in (Settings may override).
+    if (std::ifstream in(std::filesystem::path(workspace) / ".clang-format", std::ios::binary);
+        in) {
+        const std::string text{std::istreambuf_iterator<char>(in),
+                               std::istreambuf_iterator<char>()};
+        open.braces = sq::code::brace_style_of(text);
+    }
+    open.snippets_folder = places.home + "/.config/sqide/snippets";
     open.lsp = std::move(lsp);
     return open.lsp.get();
 }
@@ -610,7 +624,8 @@ void unsync_file(OpenFile& file) {
     options.program = places.prefix.empty() ? std::string("nvim") : places.prefix + "/bin/nvim";
     options.environment = environment(places);
     options.directory = workspace;
-    options.arguments = {"--listen", "build/.nvim.sock"};
+    // One clangd: sqIDE's own; nvim-sqide starts none of its own here.
+    options.arguments = {"--cmd", "let g:sqide_no_lsp = 1", "--listen", "build/.nvim.sock"};
     options.path = file.path;
     if (!vim->start(options, *file.text).has_value()) {
         return nullptr;
@@ -2378,6 +2393,22 @@ void NativeCode::follow_vim() {
                 {.name = c.name, .takes_args = static_cast<bool>(c.with_args), .first = c.first});
         }
         vim->define_commands(std::move(given));
+        // A form's stops (vim.snippet): Alt+l to the next, Alt+h back (Jesse,
+        // 2026-12-20); the keys pass on as they were when no form is open.
+        static constexpr std::string_view snippet_keys = R"lua(
+local function jump(direction, key)
+  return function()
+    if vim.snippet and vim.snippet.active({ direction = direction }) then
+      return '<cmd>lua vim.snippet.jump(' .. direction .. ')<cr>'
+    end
+    return key
+  end
+end
+vim.keymap.set({ 'i', 's' }, '<M-l>', jump(1, '<M-l>'), { expr = true })
+vim.keymap.set({ 'i', 's' }, '<M-h>', jump(-1, '<M-h>'), { expr = true })
+)lua";
+        vim->client().notify("nvim_exec_lua", {sq::data::JsonValue(snippet_keys),
+                                               sq::data::JsonValue(sq::data::JsonValue::Array{})});
         files->commands_given = true;
     }
     vim->poll(*view_);
@@ -2593,6 +2624,27 @@ void NativeCode::fill_completions() {
     const sq::code::LspClient* lsp = files != nullptr ? files->lsp.get() : nullptr;
     std::vector<CompletionList::Item> items;
     std::vector<std::string> inserts;
+    std::vector<bool> forms;
+    // The person's own forms first (~/.config/sqide/snippets), for a word
+    // begun: read once, again only when the file changed.
+    if (const OpenFile* shown = shown_file(); files != nullptr && shown != nullptr &&
+                                              !files->snippets_folder.empty() &&
+                                              context.word.size() >= 2 && served(*shown)) {
+        const std::string_view language =
+            std::filesystem::path(shown->path).extension() == ".c" ? "c" : "cpp";
+        for (const sq::code::SnippetForm& form : user_forms(files->snippets_folder, language)) {
+            if (items.size() == most_completions) {
+                break;
+            }
+            if (sq::code::completion_matches(context.word, form.prefix)) {
+                items.push_back({.label = form.prefix,
+                                 .detail = form.description.empty() ? form.name : form.description,
+                                 .form = true});
+                inserts.push_back(form.body);
+                forms.push_back(true);
+            }
+        }
+    }
     if (lsp != nullptr && context.wanted() && lsp->completed_id() == completion_shown_) {
         for (const sq::code::LspCompletion& item : lsp->completions()) {
             // In clangd's rank; what was typed since it answered matched as
@@ -2601,16 +2653,22 @@ void NativeCode::fill_completions() {
                 break;
             }
             if (sq::code::completion_matches(context.word, item.matched())) {
-                items.push_back({.label = item.label, .detail = item.detail});
+                items.push_back({.label = item.label, .detail = item.detail, .form = item.snippet});
                 inserts.push_back(item.insert);
+                forms.push_back(item.snippet);
             }
         }
     }
     if (completion_ghost_) {
         // No list: the best item's rest, faint after the caret.
         if (!inserts.empty()) {
-            show_ghost(inserts.front(), context.word);
+            // A form shows its first line (Jesse, 2026-12-20: "i like it").
+            show_ghost(forms.front()
+                           ? std::string(sq::code::parse_snippet(inserts.front()).first_line())
+                           : inserts.front(),
+                       context.word);
             completion_inserts_ = std::move(inserts);
+            completion_forms_ = std::move(forms);
             completion_typed_ = context.word.size();
         } else if (!view_->ghost().empty()) {
             view_->set_ghost({});
@@ -2624,6 +2682,7 @@ void NativeCode::fill_completions() {
     const bool shown = !items.empty();
     if (shown) {
         completion_inserts_ = std::move(inserts);
+        completion_forms_ = std::move(forms);
         completion_typed_ = context.word.size();
         completions_->set_items(std::move(items));
     }
@@ -2676,9 +2735,11 @@ void NativeCode::pick_completion(std::size_t index) {
     }
     const std::string insert = completion_inserts_[index];
     const std::size_t typed = completion_typed_;
-    // The word typed so far replaced by the whole: with Vim keys, backspaced
-    // and typed in Insert mode.
-    if (OpenFiles* files = current(); vim_has(files, *view_)) {
+    if (index < completion_forms_.size() && completion_forms_[index]) {
+        put_form(insert, typed);
+    } else if (OpenFiles* files = current(); vim_has(files, *view_)) {
+        // The word typed so far replaced by the whole: with Vim keys,
+        // backspaced and typed in Insert mode.
         if (view_->caret_shape() == sq::code::CaretShape::bar) {
             std::string keys;
             for (std::size_t i = 0; i < typed; ++i) {
@@ -2696,6 +2757,114 @@ void NativeCode::pick_completion(std::size_t index) {
     completions_->set_visible(false);
     view_->set_ghost({});
     invalidate_layout();
+}
+
+sq::code::SnippetShape NativeCode::snippet_shape() const {
+    sq::code::SnippetShape shape;
+    const OpenFiles* files = current();
+    shape.braces = snippet_braces_ == 1   ? sq::code::BraceStyle::attach
+                   : snippet_braces_ == 2 ? sq::code::BraceStyle::allman
+                   : files != nullptr     ? files->braces
+                                          : sq::code::BraceStyle::attach;
+    shape.indent = view_->indent_tabs() ? std::string("\t") : std::string(view_->tab_width(), ' ');
+    return shape;
+}
+
+const std::vector<sq::code::SnippetForm>& NativeCode::user_forms(const std::string& folder,
+                                                                 std::string_view language) {
+    UserForms& kept = user_forms_[std::string(language)];
+    const std::filesystem::path file =
+        std::filesystem::path(folder) / (std::string(language) + ".json");
+    std::error_code error;
+    const auto time = std::filesystem::last_write_time(file, error);
+    const std::uintmax_t size = error ? 0 : std::filesystem::file_size(file, error);
+    if (error) {
+        kept.forms.clear();  // none (or gone)
+        kept.read = false;
+        return kept.forms;
+    }
+    if (kept.read && kept.time == time && kept.size == size) {
+        return kept.forms;  // as read: typing never waits on the file
+    }
+    kept.read = true;
+    kept.time = time;
+    kept.size = size;
+    std::ifstream in(file, std::ios::binary);
+    const std::string json{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::string why;
+    kept.forms = sq::code::read_snippet_file(json, why);
+    if (!why.empty()) {
+        said_ = file.filename().string() + ": " + why;
+    }
+    return kept.forms;
+}
+
+void NativeCode::put_form(const std::string& snippet, std::size_t typed) {
+    const std::string shaped = sq::code::shape_snippet(snippet, snippet_shape());
+    OpenFiles* files = current();
+    if (vim_has(files, *view_)) {
+        if (view_->caret_shape() != sq::code::CaretShape::bar) {
+            return;  // not typing (Insert mode): nothing put in
+        }
+        // nvim's own snippets: the word typed taken out, the form put in,
+        // its stops visited with Alt+l and Alt+h (the keys given with the
+        // commands), its undo nvim's.
+        static constexpr std::string_view lua = R"lua(
+local typed, form = ...
+local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+local start = math.max(0, col - typed)
+vim.api.nvim_buf_set_text(0, row - 1, start, row - 1, col, {})
+vim.api.nvim_win_set_cursor(0, { row, start })
+vim.snippet.expand(form)
+)lua";
+        using sq::data::JsonValue;
+        files->vim->client().notify(
+            "nvim_exec_lua",
+            {JsonValue(lua), JsonValue(JsonValue::Array{JsonValue(static_cast<std::int64_t>(typed)),
+                                                        JsonValue(shaped)})});
+        return;
+    }
+    // Without Vim keys: the form's text, each line after the first at the
+    // line's own indent, and its first stop selected.
+    const sq::code::Snippet form = sq::code::parse_snippet(shaped);
+    const sq::gui::TextPosition at = view_->caret();
+    const sq::gui::TextModel* model = view_->model();
+    std::string indent;
+    if (model != nullptr) {
+        const std::string_view line = model->line(at.line);
+        indent = std::string(line.substr(0, line.find_first_not_of(" \t") == std::string_view::npos
+                                                ? line.size()
+                                                : line.find_first_not_of(" \t")));
+    }
+    std::string text;
+    std::vector<std::size_t> moved(form.text.size() + 1, 0);  // each byte's place in `text`
+    for (std::size_t k = 0; k < form.text.size(); ++k) {
+        moved[k] = text.size();
+        text += form.text[k];
+        if (form.text[k] == '\n') {
+            text += indent;
+        }
+    }
+    moved[form.text.size()] = text.size();
+    const sq::gui::TextPosition start{at.line, at.column - std::min(typed, at.column)};
+    view_->select(start, at);
+    view_->insert(text);
+    const auto place = [&](std::size_t offset) {
+        sq::gui::TextPosition p = start;
+        for (std::size_t k = 0; k < offset; ++k) {
+            if (text[k] == '\n') {
+                ++p.line;
+                p.column = 0;
+            } else {
+                ++p.column;
+            }
+        }
+        return p;
+    };
+    if (!form.stops.empty()) {
+        const sq::code::SnippetStop& first = form.stops.front();
+        view_->select(place(moved[first.begin]), place(moved[first.end]));
+    }
 }
 
 void NativeCode::complete_now() {
@@ -5150,6 +5319,12 @@ void NativeCode::follow_editing() {
     autosave_on_ = code_autosave.get_bool(kept);
     completions_above_keys_ = code_completion_place.get_choice(kept) == completion_places[0];
     completion_ghost_ = code_completion_place.get_choice(kept) == completion_places[2];
+    {
+        const std::string_view braces = code_snippet_braces.get_choice(kept);
+        snippet_braces_ = braces == snippet_brace_choices[1]   ? 1
+                          : braces == snippet_brace_choices[2] ? 2
+                                                               : 0;
+    }
     fixes_open_by_themselves_ = code_fixes_open.get_choice(kept) == fixes_open_choices[1];
     problems_tab_on_ = code_problems_tab.get_bool(kept);
     if (!problems_tab_on_ && problems_shown_) {

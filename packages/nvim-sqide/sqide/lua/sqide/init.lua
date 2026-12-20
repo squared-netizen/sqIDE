@@ -223,6 +223,11 @@ end
 --- build writes it), with C++ modules (import std): on when llvm-tools'
 --- clangd is installed and this neovim has vim.lsp.config (0.11 and later).
 function M.clangd()
+  -- sqIDE's native editor runs clangd itself and says so (g:sqide_no_lsp):
+  -- one clangd on the phone, not two.
+  if vim.g.sqide_no_lsp then
+    return false
+  end
   if vim.fn.executable("clangd") ~= 1 or not vim.lsp or type(vim.lsp.config) ~= "table" then
     return false
   end

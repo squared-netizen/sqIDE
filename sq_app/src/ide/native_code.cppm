@@ -392,6 +392,17 @@ private:
     void follow_ghost();
     /// The ghost text shown for the server's best item, or none.
     void show_ghost(const std::string& insert, std::string_view word);
+    /// A form (snippet) picked: the word typed replaced by it, laid out in
+    /// the project's style; with Vim keys nvim's vim.snippet takes it, so
+    /// Alt+l and Alt+h move between its stops.
+    void put_form(const std::string& snippet, std::size_t typed);
+    /// How forms are laid out: Settings' brace style (or the project's
+    /// .clang-format's), the view's indent.
+    [[nodiscard]] sq::code::SnippetShape snippet_shape() const;
+    /// The person's own forms for `language` (`cpp`, `c`): read from
+    /// `folder` once, and again only when the file changed.
+    [[nodiscard]] const std::vector<sq::code::SnippetForm>& user_forms(const std::string& folder,
+                                                                       std::string_view language);
     /// What Code's sheets' actions are, beside Close (told to `sheet_ran`).
     enum SheetAction : std::uint32_t {
         rename_action = 1,
@@ -677,6 +688,20 @@ private:
     /// What each of the server's items shown puts in, and how much of the
     /// word typed it replaces.
     std::vector<std::string> completion_inserts_;
+    /// Which of them is a form (a snippet), not a name.
+    std::vector<bool> completion_forms_;
+    /// The person's own forms, by language, with the file's time and size
+    /// when read: read again only when either changed.
+    struct UserForms {
+        std::filesystem::file_time_type time{};
+        std::uintmax_t size = 0;
+        bool read = false;
+        std::vector<sq::code::SnippetForm> forms;
+    };
+    std::map<std::string, UserForms, std::less<>> user_forms_;
+    /// Settings' brace style for forms: 0 the project's .clang-format, 1
+    /// attached, 2 Allman.
+    std::size_t snippet_braces_ = 0;
     std::size_t completion_typed_ = 0;
     /// Settings' place for the list: above the keyboard (else under the caret).
     bool completions_above_keys_ = true;
