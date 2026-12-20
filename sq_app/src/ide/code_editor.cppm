@@ -179,6 +179,9 @@ inline constexpr auto code_completion_place = sq::SettingEntry::choice(
 inline constexpr std::array<std::string_view, 2> fixes_open_choices{"On tap", "Automatically"};
 inline constexpr auto code_fixes_open =
     sq::SettingEntry::choice("code.fixes_open", "Fixes", fixes_open_choices, fixes_open_choices[0]);
+/// The problems list as a tab of its own after the files (else a sheet).
+inline constexpr auto code_problems_tab =
+    sq::SettingEntry::toggle("code.problems_tab", "Problems as a tab", false);
 /// Settings' Code section: its font's size and the key row (sqterm::add_settings).
 [[nodiscard]] sq::SettingSection code_settings() noexcept;
 
