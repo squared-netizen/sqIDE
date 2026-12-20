@@ -45,8 +45,10 @@ void CompletionList::measure(sq::gui::Painter& painter, const sq::gui::Skin& ski
     float at = 0.0F;
     for (const Item& item : items_) {
         starts_.push_back(at);
-        at += shape_ == Shape::strip ? painter.measure_text(item.label, font).width + 2.0F * pad
-                                     : row_h_;
+        const float mark = item.form ? painter.measure_text(form_mark, font).width : 0.0F;
+        at += shape_ == Shape::strip
+                  ? mark + painter.measure_text(item.label, font).width + 2.0F * pad
+                  : row_h_;
     }
     starts_.push_back(at);
 }
@@ -68,8 +70,10 @@ sq::gui::Size CompletionList::preferred_size(sq::gui::Painter& painter,
     const sq::gui::FontResource* font = skin.label_style("default").font.get();
     float wide = 0.0F;
     for (const Item& item : items_) {
-        const std::string shown =
-            item.detail.empty() ? item.label : item.label + "  " + item.detail;
+        std::string shown = item.detail.empty() ? item.label : item.label + "  " + item.detail;
+        if (item.form) {
+            shown.insert(0, form_mark);
+        }
         wide = std::max(wide, painter.measure_text(shown, font).width);
     }
     const auto rows = static_cast<float>(std::min(items_.size(), most_rows));
@@ -120,8 +124,13 @@ void CompletionList::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin,
             if (pressed_ == i || chosen_ == i) {
                 painter.fill_rectangle(cell, pressed_ == i ? skin.control_hover : skin.control);
             }
-            painter.draw_text(item.label, cell.x + pad, stage_y + (height() - text_h) * 0.5F, font,
-                              text);
+            const float y = stage_y + (height() - text_h) * 0.5F;
+            float x = cell.x + pad;
+            if (item.form) {
+                painter.draw_text(form_mark, x, y, font, skin.accent);
+                x += painter.measure_text(form_mark, font).width;
+            }
+            painter.draw_text(item.label, x, y, font, text);
             if (i + 1 < items_.size()) {
                 // A hairline between names: where one ends and the next starts.
                 painter.fill_rectangle(
@@ -134,10 +143,15 @@ void CompletionList::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin,
                 painter.fill_rectangle(cell, pressed_ == i ? skin.control_hover : skin.control);
             }
             const float y = cell.y + (cell.height - text_h) * 0.5F;
-            painter.draw_text(item.label, cell.x + pad, y, font, text);
+            float x = cell.x + pad;
+            if (item.form) {
+                painter.draw_text(form_mark, x, y, font, skin.accent);
+                x += painter.measure_text(form_mark, font).width;
+            }
+            painter.draw_text(item.label, x, y, font, text);
             if (!item.detail.empty()) {
                 const float after = painter.measure_text(item.label + "  ", font).width;
-                painter.draw_text(item.detail, cell.x + pad + after, y, font, muted);
+                painter.draw_text(item.detail, x + after, y, font, muted);
             }
         }
     }

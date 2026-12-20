@@ -176,6 +176,13 @@ inline constexpr std::array<std::string_view, 3> completion_places{
     "Above the keyboard", "Under the caret", "Ghost text (Alt+l puts it in)"};
 inline constexpr auto code_completion_place = sq::SettingEntry::choice(
     "code.completion_place", "Completions", completion_places, completion_places[0]);
+/// How a form (a snippet: a loop, a call's arguments) is laid out when put
+/// in: as the project's .clang-format says (the default), or braces attached
+/// or on their own line (Allman) whatever it says.
+inline constexpr std::array<std::string_view, 3> snippet_brace_choices{
+    "As .clang-format says", "Braces attached", "Braces on their own line (Allman)"};
+inline constexpr auto code_snippet_braces = sq::SettingEntry::choice(
+    "code.snippet_braces", "Form style", snippet_brace_choices, snippet_brace_choices[0]);
 /// When a line's fixes show: on a tap on its mark (the default), or by
 /// themselves when the caret reaches a line whose problem has one.
 inline constexpr std::array<std::string_view, 2> fixes_open_choices{"On tap", "Automatically"};
