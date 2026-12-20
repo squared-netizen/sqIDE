@@ -375,6 +375,12 @@ private:
     /// Every problem: the last build's (its output, read again) and clangd's
     /// for each file it has looked at. A tap opens one at its line.
     void show_all_problems();
+    /// The problems, as rows of text, into `into`; false when there are none.
+    bool fill_problems(sq::gui::Table& into);
+    /// The Problems tab's list shown in the code's place, or the code again.
+    void show_problems_tab(bool shown);
+    /// The Problems tab's list filled again as clangd's problems change.
+    void follow_problems_tab();
     /// A problem row's text tapped at byte `offset` (problem_rows_ has it).
     void problem_tapped(const sq::gui::SelectableText& text, std::size_t offset);
     /// Text held and copied: said in the status line.
@@ -566,6 +572,12 @@ private:
     std::uint64_t plugins_seen_ = 0;
     /// In the code's place while shown (Commands, at the right drawer's foot).
     CommandsPane* commands_pane_ = nullptr;
+    /// The problems list as a tab of its own (Settings, Code), in the code's place.
+    Scroller* problems_pane_ = nullptr;
+    bool problems_tab_on_ = false;
+    bool problems_shown_ = false;
+    bool tabs_problems_ = false;
+    std::uint64_t problems_seen_ = ~std::uint64_t{0};
     bool commands_shown_ = false;
     /// A plugin command being run: its answer, or why there is none.
     struct PluginRun {

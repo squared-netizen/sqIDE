@@ -109,7 +109,9 @@ a tab of its own, as a choice (it is a sheet otherwise).
   2026-12-20); elsewhere on a row with a fix ("+fix" at its end) it opens
   the line and its fixes. The gutter shows a small plus beside a fixable
   problem's mark. Settings, Code, Fixes: "On tap" or "Automatically".
-  Still to come: the problems list pinned to the tab bar as a tab.
+  The problems list can be pinned to the tab bar: Settings, Code,
+  "Problems as a tab" puts a Problems tab after the files, its list in the
+  code's place and filled again as clangd's problems change.
 
 ### Sprint 4: Completion as ghost text
 

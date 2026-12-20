@@ -1002,6 +1002,9 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
                                                    [this] { show_commands(false); });
     commands->set_visible(false);
     commands_pane_ = &static_cast<CommandsPane&>(add_actor(std::move(commands)));
+    auto problems = std::make_unique<Scroller>(Scroller::Axis::y);
+    problems->set_visible(false);
+    problems_pane_ = &static_cast<Scroller&>(add_actor(std::move(problems)));
     drawers_.set(screen_items(stage_),
                  std::make_unique<CommandsDrawer>(stage_, use, [this] { open_commands(); }));
     // The left drawer: the workspace's files, after its card.
@@ -1742,6 +1745,19 @@ void NativeCode::show_all_problems() {
     if (shown_workspace.empty()) {
         return;
     }
+    if (problems_tab_on_) {
+        show_problems_tab(true);  // Settings: the list is a tab of its own
+        return;
+    }
+    auto sheet = new_sheet({});
+    if (!fill_problems(sheet->body())) {
+        show_note("Problems", "None: the last build and clangd found nothing.");
+        return;
+    }
+    show_closable(std::move(sheet));
+}
+
+bool NativeCode::fill_problems(sq::gui::Table& into) {
     // clangd's in the same shape as the build's: one list, no surprises.
     std::vector<sq::code::BuildProblem> built;
     auto& t = stage_.telegraph();
@@ -1762,14 +1778,13 @@ void NativeCode::show_all_problems() {
             }
         }
     }
+    problem_rows_.clear();
     if (built.empty() && served.empty() && refactor_problems_.empty()) {
-        show_note("Problems", "None: the last build and clangd found nothing.");
-        return;
+        return false;
     }
-    // A sheet shows a few of each: the rest counted.
+    // A few of each: the rest counted.
     constexpr std::size_t most = 20;
-    auto sheet = new_sheet({});
-    sq::gui::Table* body = &sheet->body();
+    sq::gui::Table* body = &into;
     const std::string inside = shown_workspace + "/";
     problem_rows_.clear();
     const auto list = [&](const std::vector<sq::code::BuildProblem>& problems,
@@ -1791,8 +1806,7 @@ void NativeCode::show_all_problems() {
             .grow_x()
             .align(sq::gui::Alignment::start);
         body->row();
-        const sq::code::LspClient* lsp =
-            current() != nullptr ? current()->lsp.get() : nullptr;
+        const sq::code::LspClient* lsp = current() != nullptr ? current()->lsp.get() : nullptr;
         for (std::size_t i = 0; i < problems.size() && i < most; ++i) {
             const sq::code::BuildProblem& p = problems[i];
             const std::string name =
@@ -1842,7 +1856,45 @@ void NativeCode::show_all_problems() {
     list(built, "Last build", false);
     list(served, "clangd", true);
     list(refactor_problems_, "Last refactor", false);
-    show_closable(std::move(sheet));
+    return true;
+}
+
+void NativeCode::show_problems_tab(bool shown) {
+    if (shown) {
+        show_tree(false);  // one pane in the code's place at a time
+        show_commands(false);
+        problems_seen_ = ~std::uint64_t{0};  // filled now, as they stand
+    }
+    problems_shown_ = shown;
+    problems_pane_->set_visible(shown);
+    view_->set_visible(!shown && !tree_shown_ && !commands_shown_);
+    tabs_valid_ = false;
+    invalidate_layout();
+}
+
+void NativeCode::follow_problems_tab() {
+    if (!problems_shown_) {
+        return;
+    }
+    // Filled again when clangd's change (a build's or a refactor's come
+    // with a tap on the tab).
+    const OpenFiles* files = current();
+    const std::uint64_t version =
+        files != nullptr && files->lsp != nullptr ? files->lsp->diagnostics_version() : 0;
+    if (version == problems_seen_) {
+        return;
+    }
+    problems_seen_ = version;
+    auto body = std::make_unique<sq::gui::Table>();
+    if (!fill_problems(*body)) {
+        body->add(
+                std::make_unique<sq::gui::Label>("None: the last build and clangd found nothing."))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+    }
+    static_cast<void>(problems_pane_->set_content(std::move(body)));
+    invalidate_layout();
 }
 
 void NativeCode::problem_tapped(const sq::gui::SelectableText& text, std::size_t offset) {
@@ -1856,8 +1908,12 @@ void NativeCode::problem_tapped(const sq::gui::SelectableText& text, std::size_t
     }
     const std::string path = row->path;
     const std::uint32_t line = row->line;
-    close_sheet();  // gone once this tap is done (its rows with it)
-    problem_rows_.clear();
+    if (problems_shown_) {
+        show_problems_tab(false);  // the code in its place; the tab stays
+    } else {
+        close_sheet();  // gone once this tap is done (its rows with it)
+        problem_rows_.clear();
+    }
     static_cast<void>(
         open_native_file(stage_, shown_workspace, path, static_cast<std::int64_t>(line)));
     if (!on_place) {
@@ -2628,8 +2684,8 @@ void NativeCode::show_problems(std::size_t line) {
                                       : d.severity == 2 ? "warning"
                                                         : "note";
         // Text to read and copy (a hold selects, lifting copies), never cut.
-        auto message = std::make_unique<sq::gui::SelectableText>(std::string(kind) + ": " +
-                                                                 d.message);
+        auto message =
+            std::make_unique<sq::gui::SelectableText>(std::string(kind) + ": " + d.message);
         message->set_clipboard(stage_.clipboard());
         message->set_on_copy(
             [](void* context, sq::gui::SelectableText& /*text*/,
@@ -4414,10 +4470,14 @@ void NativeCode::open_commands() {
 void NativeCode::show_commands(bool shown) {
     if (shown) {
         show_tree(false);  // one pane in the code's place at a time
+        if (problems_shown_) {
+            problems_shown_ = false;
+            problems_pane_->set_visible(false);
+        }
     }
     commands_shown_ = shown;
     commands_pane_->set_visible(shown);
-    view_->set_visible(!shown && !tree_shown_);
+    view_->set_visible(!shown && !tree_shown_ && !problems_shown_);
     if (shown) {
         commands_pane_->opened();
     }
@@ -4850,7 +4910,8 @@ void NativeCode::disk_chosen(void* context, std::uint32_t id) {
 void NativeCode::fill_tabs() {
     OpenFiles* files = current();
     const std::size_t count = files != nullptr ? files->files.size() : 0;
-    bool same = tabs_valid_ && tabs_tree_ == (tree_shown_ || commands_shown_) && tabs_files_ == files &&
+    bool same = tabs_valid_ && tabs_tree_ == (tree_shown_ || commands_shown_ || problems_shown_) &&
+                tabs_problems_ == problems_tab_on_ && tabs_files_ == files &&
                 tabs_generation_ == generation && tabs_modified_.size() == count &&
                 (files == nullptr || tabs_index_ == files->shown);
     for (std::size_t i = 0; same && i < count; ++i) {
@@ -4867,7 +4928,8 @@ void NativeCode::fill_tabs() {
     for (std::size_t i = 0; i < count; ++i) {
         tabs_modified_[i] = files->files[i].text->modified();
     }
-    tabs_tree_ = tree_shown_ || commands_shown_;
+    tabs_tree_ = tree_shown_ || commands_shown_ || problems_shown_;
+    tabs_problems_ = problems_tab_on_;
     // Files first, whenever a workspace is shown: its tree in the view's place.
     const bool any = !shown_workspace.empty();
     tabs_->set_visible(any);
@@ -4885,14 +4947,24 @@ void NativeCode::fill_tabs() {
         std::string label = tab_name(file) + (file.text->modified() ? " ●" : "");
         auto tab = std::make_unique<Held<sq::gui::ToggleButton>>(
             [this, i](float x, float y) { ask_close(i, x, y); }, std::move(label),
-            !tree_shown_ && !commands_shown_ && i == files->shown);
+            !tree_shown_ && !commands_shown_ && !problems_shown_ && i == files->shown);
         tab->set_on_change([this, i](bool /*checked*/) {
             show_tree(false);
             show_commands(false);
+            show_problems_tab(false);
             if (OpenFiles* open = current(); open != nullptr && i < open->files.size()) {
                 open->shown = i;
                 ++generation;
             }
+            tabs_valid_ = false;
+        });
+        row->add(std::move(tab)).pad(gap);
+    }
+    // Settings' Problems tab, pinned after the files: the list in the code's place.
+    if (problems_tab_on_) {
+        auto tab = std::make_unique<sq::gui::ToggleButton>("Problems", problems_shown_);
+        tab->set_on_change([this](bool /*checked*/) {
+            show_problems_tab(!problems_shown_);
             tabs_valid_ = false;
         });
         row->add(std::move(tab)).pad(gap);
@@ -4964,8 +5036,12 @@ void NativeCode::show_tree(bool shown) {
         commands_shown_ = false;  // one pane in the code's place at a time
         commands_pane_->set_visible(false);
     }
+    if (tree_shown_ && problems_shown_) {
+        problems_shown_ = false;
+        problems_pane_->set_visible(false);
+    }
     files_pane_->set_visible(tree_shown_);
-    view_->set_visible(!tree_shown_ && !commands_shown_);
+    view_->set_visible(!tree_shown_ && !commands_shown_ && !problems_shown_);
     invalidate_layout();
 }
 
@@ -5021,6 +5097,10 @@ void NativeCode::follow_editing() {
     autosave_on_ = code_autosave.get_bool(kept);
     completions_above_keys_ = code_completion_place.get_choice(kept) == completion_places[0];
     fixes_open_by_themselves_ = code_fixes_open.get_choice(kept) == fixes_open_choices[1];
+    problems_tab_on_ = code_problems_tab.get_bool(kept);
+    if (!problems_tab_on_ && problems_shown_) {
+        show_problems_tab(false);
+    }
     completions_->set_shape(completions_above_keys_ ? CompletionList::Shape::strip
                                                     : CompletionList::Shape::column);
 }
@@ -5068,6 +5148,7 @@ void NativeCode::act(double delta_seconds) {
     follow_editing();
     follow_server(delta_seconds);
     follow_fixes();
+    follow_problems_tab();
     follow_vim();
     follow_vim_edits();
     follow_vim_popup();
@@ -5148,8 +5229,9 @@ void NativeCode::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
         strip->validate_layout(painter, skin);
     }
     view_->set_bounds(0.0F, 0.0F, width(), foot);
-    for (sq::gui::Widget* pane : {static_cast<sq::gui::Widget*>(files_pane_),
-                                  static_cast<sq::gui::Widget*>(commands_pane_)}) {
+    for (sq::gui::Widget* pane :
+         {static_cast<sq::gui::Widget*>(files_pane_), static_cast<sq::gui::Widget*>(commands_pane_),
+          static_cast<sq::gui::Widget*>(problems_pane_)}) {
         if (pane->visible()) {
             pane->set_bounds(0.0F, 0.0F, width(), foot);
             pane->invalidate_layout();
