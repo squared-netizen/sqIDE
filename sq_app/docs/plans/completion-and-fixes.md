@@ -204,7 +204,9 @@ Jesse's answers in the plan doc, 2026-12-19:
      return type's line, ...), from the project's `.clang-format` or picked
      in Settings; a form is reshaped to it before it goes in, its stops kept.
   3. Calls with their arguments as stops (`std::for_each(first, last, f)`)?
-     My pick: on.
+     Answered 2026-12-20: both, as separate items in one list, each marked
+     with which kind it is, in AIDE's (appfour) style: a scrolling box just
+     below the caret listing the forms and the name completions.
   4. Your own forms in VS Code's JSON format in `~/.config/sqide/snippets`?
      My pick: yes.
   5. In ghost text mode, a form shown as its first line, faint? My pick: yes.
