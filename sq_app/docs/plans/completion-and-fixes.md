@@ -129,8 +129,44 @@ combination is still to be asked (Alt with a key Clever Keys has).
   item that starts with the word as typed; it goes when the caret or the
   text moves. Jesse kept Alt+l, a lowercase l with no Shift (2026-12-20).
 
+### Sprint 5: Completions that write a whole form (snippets)
+
+Jesse, 2026-12-20: "a for would write the entire loop with place holder and
+would move the curser to required fields ... first go to the counter, the
+the condition then the increment then the block ... make it configurable to
+different styles". Research: [../research/snippets.md](../research/snippets.md).
+
+clangd already has these forms, in that order of stops, once a client says
+it takes snippets (probed with clangd 18). nvim 0.12, which sqIDE ships, has
+the engine (`vim.snippet`).
+
+1. squared `sq.code`:
+   - `LspClient` asks for snippets, as a setting of the client.
+   - Each completion says whether it is a snippet.
+   - A tested parser turns LSP snippet text into its plain text and its stops.
+2. sqIDE with Vim keys: a picked form goes to nvim's `vim.snippet.expand`,
+   so its stops, mirrors and undo are nvim's. A key moves to the next stop
+   and back (the key is a question below). The stop the caret is in shows
+   selected, so typing replaces it.
+3. sqIDE without Vim keys: the same stops kept by squared's CodeView (a
+   snippet session in `sq.code`), the same keys.
+4. Settings, Code:
+   - Snippets: off, clangd's forms, or clangd's and your own.
+   - Where a block's brace goes.
+   - Whether calls get their arguments as stops.
+5. Your own forms: files in VS Code's JSON snippet format, one per language,
+   shown in the same list as clangd's.
+
+- Repos: squared (`sq.code`), sqIDE, nvim-sqide.
+- Done when: typing `for` and picking the loop writes the whole loop, and the
+  key moves the caret from the counter to the condition, the increment, then
+  the block.
+
 ## Tasks
 
+- One clangd: the native editor tells its embedded nvim not to start a second
+  clangd (nvim-sqide's `setup()` starts one when clangd is installed), so a
+  phone carries one index, not two.
 - The problems list stops cutting messages at 90 characters.
 - "(fix available)" leaves the message once fixes are offered as actions.
 
@@ -159,3 +195,13 @@ Jesse's answers in the plan doc, 2026-12-19:
 ## Questions still open
 
 - The key combination for ghost text (Sprint 4): answered 2026-12-20, keep Alt+l (lowercase: a capital costs another key on a soft keyboard).
+- Sprint 5, asked one at a time:
+  1. Which keys move to the next stop and back? My pick: Alt+l forward
+     (it also puts in ghost text, so one key moves you on) and Alt+h back.
+  2. "Different styles": snippet sets (clangd's, your own) and brace
+     placement, or something else? My pick: those two.
+  3. Calls with their arguments as stops (`std::for_each(first, last, f)`)?
+     My pick: on.
+  4. Your own forms in VS Code's JSON format in `~/.config/sqide/snippets`?
+     My pick: yes.
+  5. In ghost text mode, a form shown as its first line, faint? My pick: yes.
