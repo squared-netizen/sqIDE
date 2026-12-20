@@ -196,8 +196,8 @@ Jesse's answers in the plan doc, 2026-12-19:
 
 - The key combination for ghost text (Sprint 4): answered 2026-12-20, keep Alt+l (lowercase: a capital costs another key on a soft keyboard).
 - Sprint 5, asked one at a time:
-  1. Which keys move to the next stop and back? My pick: Alt+l forward
-     (it also puts in ghost text, so one key moves you on) and Alt+h back.
+  1. Which keys move to the next stop and back? Answered 2026-12-20:
+     Alt+l forward and Alt+h back.
   2. "Different styles": snippet sets (clangd's, your own) and brace
      placement, or something else? My pick: those two.
   3. Calls with their arguments as stops (`std::for_each(first, last, f)`)?
