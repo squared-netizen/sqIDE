@@ -9,7 +9,7 @@ draft is not built from.
 | The code editor | [code-editor.md](code-editor.md) | vision confirmed 2026-12-17 |
 | The Commands drawer | [commands-drawer.md](commands-drawer.md) | answered and built 2026-12-18 |
 | Completion, quick fixes, copyable problems | [completion-and-fixes.md](completion-and-fixes.md) | answered; Sprint 1 building |
-| The GUI editor (sqgui and sqIDE's screen) | sqgui `docs/plans/gui-editor.md` | draft |
+| The GUI editor (sqgui and sqIDE's screen) | sqgui `docs/plans/gui-editor.md` | vision confirmed 2026-12-20 |
 | Plugins (squared's extension facilities) | squared `docs/plans/extensions.md` | draft |
 | The sqgame plugin | sqgame `docs/plans/sqgame.md` | draft |
 | squared's GUI components | squared `docs/plans/gui-components.md` | draft |
