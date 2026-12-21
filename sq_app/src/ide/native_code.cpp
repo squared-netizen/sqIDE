@@ -2,6 +2,10 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 
+module;
+
+#include <dlfcn.h>
+
 module sqide;
 
 import sqterm;
@@ -3335,6 +3339,7 @@ void NativeCode::make_commands() {
         {"SqProblems", [this] { show_all_problems(); }},
         {"SqPluginStop", [this] { stop_plugins(); }},
         {"SqPluginCheck", [this] { check_plugins(); }},
+        {"SqPluginTryLoad", [this] { try_load_library(); }},
         {"SqDebug", [this] { start_debugging(); }},
         {"SqDebugProgram", [this] { choose_program(); }},
         {"SqBreakpoint", [this] { toggle_breakpoint(view_->caret().line); }},
@@ -3554,6 +3559,41 @@ void NativeCode::check_plugins() {
                     .versions = plugin.versions},
                    {});
     }
+}
+
+void NativeCode::try_load_library() {
+    // Plugin Sprint 3, step 1: may this app load a library pkg installed in
+    // its own files folder? sqterm's sqplugin-hello package is that library.
+    const std::string title = "Load a plugin library";
+    sq::files::FileSystem* files = stage_.files();
+    if (files == nullptr) {
+        return;
+    }
+    const std::string path = files->resolve_platform_path(sq::files::FileType::Local, "usr") +
+                             "/lib/sqplugin/libsqplugin-hello.so";
+    std::error_code error;
+    if (!std::filesystem::exists(path, error)) {
+        show_note(title,
+                  "The test library is not installed. In the Terminal: pkg install "
+                  "sqplugin-hello, then :SqPluginTryLoad again.");
+        return;
+    }
+    // Kept loaded until the app exits, as every plugin library will be.
+    void* library = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (library == nullptr) {
+        const char* why = ::dlerror();
+        show_note(title, std::format("Android refused to load {}: {}", path,
+                                     why != nullptr ? why : "no reason given"));
+        return;
+    }
+    using Hello = const char* (*)() noexcept;
+    const auto hello = reinterpret_cast<Hello>(::dlsym(library, "sq_plugin_hello"));
+    if (hello == nullptr) {
+        show_note(title, std::format("Loaded {}, but it has no sq_plugin_hello.", path));
+        return;
+    }
+    show_note(title,
+              std::format("Loaded {} from this app's files. It answered: {}", path, hello()));
 }
 
 void NativeCode::follow_plugin_run() {

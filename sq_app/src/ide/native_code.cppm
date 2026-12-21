@@ -613,6 +613,10 @@ private:
     void stop_plugins();
     /// Each plugin asked `health` (:SqPluginCheck).
     void check_plugins();
+    /// Loads sqterm's sqplugin-hello library from the prefix and shows its
+    /// answer (:SqPluginTryLoad): whether Android lets this app load a
+    /// library it installed itself (plugin Sprint 3, step 1).
+    void try_load_library();
     /// A refactor being made (replace.apply): the moves to follow once done.
     struct RefactorMade {
         std::vector<std::pair<std::string, std::string>> moves;
