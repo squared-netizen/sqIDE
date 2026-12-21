@@ -1,15 +1,19 @@
 // sqIDE: the plugins the person imported (Settings, Plugins: Import a
 // plugin...), and what each offers. A plugin is a cartridge that names a
 // program on PATH (squared's sq.settings keeps it); the program is an SDK
-// tool, asked what it offers (`describe`) and run (`call`) as sqedit is,
-// through squared's sq.tool. Each of its commands is an Ex command of
-// sqIDE's (`map.open` of sqgame is :SqgameMapOpen), in the Commands sheet
-// under the plugin's title, after ':' in the code and in a pin alike.
+// tool run (`call`) as sqedit is, through squared's sq.tool. What it offers
+// is what its cartridge declares (`consumers.squared.declares`), merged by
+// squared's sq.declare: read, not asked, so no plugin's program starts at
+// launch. Each of its commands is an Ex command of sqIDE's (`map.open` of
+// sqgame is :SqgameMapOpen), in the Commands sheet under the plugin's
+// title, after ':' in the code and in a pin alike.
 //
-// The plugins are asked on a thread of their own, at the start and after
-// an import or a Remove; Code takes the answer on the UI thread when it is
-// in (follow()). A thread asked for an answer no longer wanted ends on its
-// own, its answer dropped: nothing waits for it. All else is the UI thread's.
+// A plugin whose cartridge declares nothing is asked what it offers
+// (`describe`) once, on a thread of its own, and the answer kept beside its
+// cartridge (Settings::keep_described): later launches read it. Code takes
+// the answer on the UI thread when it is in (follow()). A thread asked for
+// an answer no longer wanted ends on its own, its answer dropped: nothing
+// waits for it. All else is the UI thread's.
 //
 // This file is sqIDE's own (sqterm has none of it).
 
@@ -49,11 +53,12 @@ public:
     PluginCatalog(PluginCatalog&&) = delete;
     PluginCatalog& operator=(PluginCatalog&&) = delete;
 
-    /// Asked again whenever `settings`' plugins change, and now. On the UI thread.
+    /// Read again whenever `settings`' plugins change, and now. On the UI thread.
     void watch(sq::Settings& settings);
 
-    /// Each of `plugins` asked what it offers, in place of the last answer
-    /// (one still being asked for is dropped when it comes).
+    /// What `plugins` declare, in place of the last answer (one still being
+    /// asked for is dropped when it comes); those that declare nothing are
+    /// asked once, off the UI thread, and their answers kept (follow()).
     void ask(std::vector<sq::PluginName> plugins);
 
     /// The answer taken when it is in: true when it was (version() moved).
@@ -74,10 +79,13 @@ private:
     /// An answer being asked for: the worker's until `done`, then the UI thread's.
     struct Answer {
         std::atomic<bool> done{false};
-        std::vector<PluginCommand> commands;
+        std::vector<sq::PluginName> plugins;
+        /// What a plugin that declared nothing described, by its id: kept by follow().
+        std::vector<std::pair<std::string, sq::data::JsonValue>> described;
         std::vector<std::string> failures;
     };
 
+    sq::Settings* settings_ = nullptr;
     std::vector<PluginCommand> commands_;
     std::vector<std::string> failures_;
     std::uint64_t version_ = 0;

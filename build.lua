@@ -30,8 +30,9 @@ app = {
   -- And sq.icons (the GUI editor's icons and its icon picker), and sq.nvim
   -- (Code: nvim embedded, sq_app/src/ide/code_editor.cpp), and sq.code
   -- (Code without Vim keys: sq_app/src/ide/native_code.cpp), and sq.text
-  -- (its Find with a pattern), and sq.tool (:SqRefactor asks sqedit).
-  libraries = {"settings", "icons", "nvim", "code", "text", "tool"},
+  -- (its Find with a pattern), and sq.tool (:SqRefactor asks sqedit), and
+  -- sq.declare (what plugins declare, merged).
+  libraries = {"settings", "icons", "nvim", "code", "text", "tool", "declare"},
 }
 local built = include("sq/build/template.lua")
 
