@@ -2824,47 +2824,8 @@ vim.snippet.expand(form)
                                                         JsonValue(shaped)})});
         return;
     }
-    // Without Vim keys: the form's text, each line after the first at the
-    // line's own indent, and its first stop selected.
-    const sq::code::Snippet form = sq::code::parse_snippet(shaped);
-    const sq::gui::TextPosition at = view_->caret();
-    const sq::gui::TextModel* model = view_->model();
-    std::string indent;
-    if (model != nullptr) {
-        const std::string_view line = model->line(at.line);
-        indent = std::string(line.substr(0, line.find_first_not_of(" \t") == std::string_view::npos
-                                                ? line.size()
-                                                : line.find_first_not_of(" \t")));
-    }
-    std::string text;
-    std::vector<std::size_t> moved(form.text.size() + 1, 0);  // each byte's place in `text`
-    for (std::size_t k = 0; k < form.text.size(); ++k) {
-        moved[k] = text.size();
-        text += form.text[k];
-        if (form.text[k] == '\n') {
-            text += indent;
-        }
-    }
-    moved[form.text.size()] = text.size();
-    const sq::gui::TextPosition start{at.line, at.column - std::min(typed, at.column)};
-    view_->select(start, at);
-    view_->insert(text);
-    const auto place = [&](std::size_t offset) {
-        sq::gui::TextPosition p = start;
-        for (std::size_t k = 0; k < offset; ++k) {
-            if (text[k] == '\n') {
-                ++p.line;
-                p.column = 0;
-            } else {
-                ++p.column;
-            }
-        }
-        return p;
-    };
-    if (!form.stops.empty()) {
-        const sq::code::SnippetStop& first = form.stops.front();
-        view_->select(place(moved[first.begin]), place(moved[first.end]));
-    }
+    // Without Vim keys: squared's own stops (the same Alt+l and Alt+h).
+    static_cast<void>(view_->put_snippet(sq::code::parse_snippet(shaped), typed));
 }
 
 void NativeCode::complete_now() {
