@@ -33,19 +33,17 @@ void run_on_home(sq::Stage& stage, std::string verb);
 /// file, line, column, severity and message.
 using Problem = sq::code::BuildProblem;
 
-/// A run's output as the lines a TextArea shows, each with its problem, if
-/// it is one ("src/main.cpp:12:5: error: ..."). UI thread only.
-class OutputLines final : public sq::gui::TextModel {
+/// A run's output, as SelectableText shows it (its lines joined by '\n'),
+/// each line with its problem, if it is one ("src/main.cpp:12:5: error:
+/// ..."). UI thread only.
+class OutputLines {
 public:
     /// All of it anew.
     void set(std::string_view text);
-    [[nodiscard]] std::size_t line_count() const noexcept override {
-        return std::max<std::size_t>(1, lines_.size());
-    }
-    [[nodiscard]] std::string_view line(std::size_t index) const noexcept override {
-        return index < lines_.size() ? std::string_view(lines_[index]) : std::string_view();
-    }
-    [[nodiscard]] std::uint64_t version() const noexcept override { return version_; }
+    /// Its lines, joined, without '\r' or trailing blank lines.
+    [[nodiscard]] const std::string& text() const noexcept { return text_; }
+    /// The line byte `offset` of text() is on.
+    [[nodiscard]] std::size_t line_at(std::size_t offset) const noexcept;
     /// Line `index`'s problem; nullptr when it is none.
     [[nodiscard]] const Problem* problem(std::size_t index) const noexcept;
     /// Its errors and warnings (notes are tappable, not counted).
@@ -54,36 +52,11 @@ public:
     [[nodiscard]] const std::vector<Problem>& problems() const noexcept { return problems_; }
 
 private:
-    std::vector<std::string> lines_;
-    std::vector<int> line_problem_;  ///< an index into problems_, or -1
+    std::string text_;
+    std::vector<std::size_t> line_start_;  ///< where each line begins in text_
+    std::vector<int> line_problem_;        ///< an index into problems_, or -1
     std::vector<Problem> problems_;
     std::size_t counted_ = 0;
-    std::uint64_t version_ = 0;
-};
-
-/// The output's TextArea: read-only, and it says which line a tap (not a
-/// drag) landed on. It follows the output's end until a finger moves it.
-class OutputArea final : public sq::gui::TextArea {
-public:
-    using Tapped = void (*)(void* context, std::size_t line) noexcept;
-    OutputArea(Tapped tapped, void* context) noexcept : tapped_(tapped), context_(context) {}
-    bool pointer_event(const sq::gui::PointerEvent& event) override;
-    /// A tap's line is known here (TextArea measures it at its layout).
-    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;
-    /// The caret to the last line, shown; following again.
-    void follow() noexcept;
-    /// Moved by a finger since it last followed.
-    [[nodiscard]] bool moved() const noexcept { return moved_; }
-    /// Its last line in view.
-    [[nodiscard]] bool at_end() const noexcept;
-
-private:
-    Tapped tapped_;
-    void* context_;
-    float down_y_ = 0.0F;
-    bool dragged_ = false;
-    bool tapped_now_ = false;
-    bool moved_ = false;
 };
 
 /// The open workspace, drawn from the model's ws.home and run.output. UI
@@ -139,7 +112,8 @@ private:
     /// file, at that line (a problem tapped): through nvim's socket when it
     /// runs (ed.goto), else started there.
     void open_code(std::string_view file = {}, std::int64_t line = 0);
-    static void line_tapped(void* context, std::size_t line) noexcept;
+    static void output_tapped(void* context, sq::gui::SelectableText& text,
+                              std::size_t offset) noexcept;
 
     void read_home(std::string_view json);
     void read_home_json(std::string_view json);
@@ -176,7 +150,14 @@ private:
     sq::gui::Label* message_label_ = nullptr;
     sq::gui::Label* state_label_ = nullptr;
     sq::gui::Label* command_label_ = nullptr;
-    OutputArea* output_area_ = nullptr;
+    // The output: wrapped, never cut; a tap opens a problem's line, a hold
+    // selects and lifting copies. It follows the end until a finger scrolls
+    // it back, and again once it is back at the end.
+    sq::gui::ScrollPane* output_pane_ = nullptr;
+    sq::gui::SelectableText* output_text_ = nullptr;
+    bool output_follows_ = true;
+    float output_end_ = 0.0F;          ///< its scroll at the end, at the last layout
+    bool copied_ = false;              ///< said in the state line until the output changes
     sq::gui::Button* stop_ = nullptr;  ///< under the output, while one runs
 
     std::uint64_t home_sequence_ = 0;
