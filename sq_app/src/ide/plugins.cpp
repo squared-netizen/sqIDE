@@ -181,6 +181,71 @@ void PluginCatalog::watch(sq::Settings& settings) {
     ask(settings.plugins());
 }
 
+namespace {
+
+/// A workspace's own plugins: each `plugins/<id>/SQ-INF/manifest.json` that
+/// names a program on PATH and declares what it adds, by its folder's name.
+std::vector<sq::PluginName> workspace_plugins(const std::string& root,
+                                              std::vector<std::string>& failures) {
+    std::vector<sq::PluginName> out;
+    std::error_code error;
+    const std::filesystem::path folder = std::filesystem::path(root) / "plugins";
+    if (root.empty() || !std::filesystem::is_directory(folder, error)) {
+        return out;
+    }
+    std::vector<std::filesystem::path> each;
+    for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
+        if (entry.is_directory(error)) {
+            each.push_back(entry.path());
+        }
+    }
+    std::ranges::sort(each);
+    for (const std::filesystem::path& dir : each) {
+        const std::string name = dir.filename().string();
+        std::ifstream in(dir / "SQ-INF" / "manifest.json", std::ios::binary);
+        if (!in) {
+            continue;  // not a cartridge's folder
+        }
+        const std::string text{std::istreambuf_iterator<char>(in), {}};
+        const sq::data::JsonParseResult manifest = sq::data::parse_json(text);
+        const sq::data::JsonValue* consumers =
+            manifest.has_value() ? manifest->find("consumers") : nullptr;
+        const sq::data::JsonValue* squared =
+            consumers != nullptr ? consumers->find("squared") : nullptr;
+        const sq::data::JsonValue* plugin = squared != nullptr ? squared->find("plugin") : nullptr;
+        const sq::data::JsonValue* program = plugin != nullptr ? plugin->find("program") : nullptr;
+        const sq::data::JsonValue* declares =
+            manifest.has_value() ? sq::declare::declares_of(*manifest) : nullptr;
+        const std::string* called = program != nullptr ? program->string_if() : nullptr;
+        if (called == nullptr || called->empty() || called->find('/') != std::string::npos ||
+            declares == nullptr) {
+            failures.push_back(std::format(
+                "plugins/{}: not a plugin (it names no program, or declares nothing)", name));
+            continue;
+        }
+        const sq::data::JsonValue* title = manifest->find("title");
+        out.push_back({.id = name,
+                       .title = title != nullptr && title->string_if() != nullptr
+                                    ? *title->string_if()
+                                    : name,
+                       .program = *called,
+                       .declares = *declares});
+    }
+    return out;
+}
+
+}  // namespace
+
+void PluginCatalog::set_workspace(std::string_view root) {
+    if (root == workspace_) {
+        return;
+    }
+    workspace_ = std::string(root);
+    if (settings_ != nullptr) {
+        ask(settings_->plugins());
+    }
+}
+
 void PluginCatalog::ask(std::vector<sq::PluginName> plugins) {
     auto answer = std::make_shared<Answer>();
     pending_ = answer;
@@ -191,6 +256,10 @@ void PluginCatalog::ask(std::vector<sq::PluginName> plugins) {
         }
     }
     answer->plugins = std::move(plugins);
+    // The workspace's own, after: read here, as they are small.
+    for (sq::PluginName& own : workspace_plugins(workspace_, answer->failures)) {
+        answer->plugins.push_back(std::move(own));
+    }
     if (undeclared.empty()) {
         answer->done = true;  // all read: taken at the next follow()
         return;

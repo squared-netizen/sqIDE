@@ -8,6 +8,10 @@
 // sqgame is :SqgameMapOpen), in the Commands sheet under the plugin's
 // title, after ':' in the code and in a pin alike.
 //
+// A workspace's own plugins (`plugins/<id>/` at its top, each a cartridge's
+// folder with its SQ-INF/manifest.json) come after the installed ones: one
+// by an installed plugin's id patches it. They must declare what they add.
+//
 // A plugin whose cartridge declares nothing is asked what it offers
 // (`describe`) once, on a thread of its own, and the answer kept beside its
 // cartridge (Settings::keep_described): later launches read it. Code takes
@@ -61,6 +65,10 @@ public:
     /// asked once, off the UI thread, and their answers kept (follow()).
     void ask(std::vector<sq::PluginName> plugins);
 
+    /// The workspace shown: its own plugins (`plugins/<id>/SQ-INF/manifest.json`)
+    /// merged after the installed ones, read again when it changes.
+    void set_workspace(std::string_view root);
+
     /// The answer taken when it is in: true when it was (version() moved).
     bool follow();
     /// Moves each time a new answer is taken.
@@ -86,6 +94,7 @@ private:
     };
 
     sq::Settings* settings_ = nullptr;
+    std::string workspace_;
     std::vector<PluginCommand> commands_;
     std::vector<std::string> failures_;
     std::uint64_t version_ = 0;
