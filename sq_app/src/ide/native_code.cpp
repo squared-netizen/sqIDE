@@ -3333,6 +3333,8 @@ void NativeCode::make_commands() {
         {"SqTest", build("test")},
         {"SqInstall", build("install")},
         {"SqProblems", [this] { show_all_problems(); }},
+        {"SqPluginStop", [this] { stop_plugins(); }},
+        {"SqPluginCheck", [this] { check_plugins(); }},
         {"SqDebug", [this] { start_debugging(); }},
         {"SqDebugProgram", [this] { choose_program(); }},
         {"SqBreakpoint", [this] { toggle_breakpoint(view_->caret().line); }},
@@ -3457,50 +3459,163 @@ void NativeCode::run_plugin(const PluginCommand& command, std::string_view line)
         show_status(why);
         return;
     }
-    if (plugin_run_ != nullptr) {
-        show_status("A plugin's command is still running.");
-        return;
-    }
-    if (plugin_worker_.joinable()) {
-        plugin_worker_.join();
+    // Where you are, and the plugin's own settings: sent with the call.
+    sq::data::JsonValue::Object context{
+        {"workspace", sq::data::JsonValue(shown_workspace)},
+        {"settings", PluginCatalog::the().settings_of(command.id)},
+    };
+    if (const OpenFile* shown = shown_file(); shown != nullptr && view_->model() != nullptr) {
+        const sq::gui::TextPosition caret = view_->caret();
+        context.emplace("file", sq::data::JsonValue(workspace_name(shown->path)));
+        context.emplace("line", sq::data::JsonValue(static_cast<std::uint64_t>(caret.line + 1)));
+        context.emplace("column",
+                        sq::data::JsonValue(static_cast<std::uint64_t>(caret.column + 1)));
+        if (view_->has_selection()) {
+            const auto at = [](sq::gui::TextPosition p) {
+                return sq::data::JsonValue(sq::data::JsonValue::Array{
+                    sq::data::JsonValue(static_cast<std::uint64_t>(p.line + 1)),
+                    sq::data::JsonValue(static_cast<std::uint64_t>(p.column + 1))});
+            };
+            const sq::gui::TextPosition anchor = view_->anchor();
+            const bool forward = anchor < caret;
+            context.emplace("selection",
+                            sq::data::JsonValue(sq::data::JsonValue::Object{
+                                {"from", at(forward ? anchor : caret)},
+                                {"to", at(forward ? caret : anchor)},
+                                {"text", sq::data::JsonValue(view_->selected_text())}}));
+        }
     }
     auto run = std::make_shared<PluginRun>();
     run->title = ":" + command.ex;
-    plugin_run_ = run;
-    show_status(run->title + "...");
-    plugin_worker_ = std::jthread([run, command, args = std::move(*args)] {
-        const auto got =
-            sq::tool::call({.program = command.program, .command = command.command, .args = args});
+    show_status(run->title + "... (:SqPluginStop stops it)");
+    std::jthread worker([run, command, args = std::move(*args),
+                         context = sq::data::JsonValue(std::move(context)),
+                         root = shown_workspace](const std::stop_token& stop) {
+        const auto got = sq::tool::call({.program = command.program,
+                                         .command = command.command,
+                                         .args = args,
+                                         .context = context,
+                                         .stop = stop});
         if (!got.has_value()) {
             run->text = got.error().code == sq::tool::ToolErrorCode::NotFound
                             ? command.plugin + "'s program is not installed (Packages has it)."
+                        : got.error().code == sq::tool::ToolErrorCode::Cancelled
+                            ? run->title + " stopped"
                             : command.plugin + ": " + got.error().what();
+        } else if (!command.versions.empty() && !got->version.empty() &&
+                   !sq::tool::version_in(got->version, command.versions)) {
+            // Its cartridge was made for other versions of the program: act on nothing.
+            run->text =
+                std::format("{}: its program is {}, and it was made for {}. Update it in Packages.",
+                            command.plugin, got->version, command.versions);
         } else if (!got->ok) {
             run->text = got->message.empty() ? command.plugin + ": " + got->code : got->message;
         } else {
             run->ok = true;
-            run->text = plugin_answer_text(got->result);
+            run->answer = sq::tool::answer_of(got->result);
+            if (run->answer.kind == sq::tool::AnswerKind::edits) {
+                // Read here, off the UI thread; shown for a yes as a refactor's is.
+                run->plan = std::make_shared<ReplacePlan>();
+                run->plan->nothing = run->title + " changes nothing.";
+                read_plan(run->answer.plan, root, *run->plan, stop);
+                run->plan->done = true;
+            }
         }
         run->done = true;
     });
+    plugin_runs_.emplace_back(std::move(run), std::move(worker));
     request_frame_in(0.1);
 }
 
+void NativeCode::stop_plugins() {
+    for (auto& [run, worker] : plugin_runs_) {
+        worker.request_stop();
+    }
+    if (plugin_runs_.empty()) {
+        show_status("No plugin command is running.");
+    }
+}
+
+void NativeCode::check_plugins() {
+    const std::vector<sq::PluginName>& plugins = PluginCatalog::the().plugins();
+    if (plugins.empty()) {
+        show_status("No plugins.");
+        return;
+    }
+    // Each plugin's `health`, side by side: a list of what is wrong, or none.
+    for (const sq::PluginName& plugin : plugins) {
+        run_plugin({.ex = "SqPluginCheck " + plugin.title,
+                    .command = "health",
+                    .summary = {},
+                    .arguments = {},
+                    .program = plugin.program,
+                    .plugin = plugin.title,
+                    .id = plugin.id,
+                    .versions = plugin.versions},
+                   {});
+    }
+}
+
 void NativeCode::follow_plugin_run() {
-    if (plugin_run_ == nullptr) {
+    if (plugin_runs_.empty()) {
         return;
     }
-    if (!plugin_run_->done) {
-        request_frame_in(0.1);
-        return;
-    }
-    plugin_worker_.join();
-    const std::shared_ptr<PluginRun> run = std::exchange(plugin_run_, nullptr);
-    if (run->ok) {
+    request_frame_in(0.1);
+    for (std::size_t i = 0; i < plugin_runs_.size();) {
+        if (!plugin_runs_[i].first->done) {
+            ++i;
+            continue;
+        }
+        plugin_runs_[i].second.join();
+        const std::shared_ptr<PluginRun> run = std::move(plugin_runs_[i].first);
+        plugin_runs_.erase(plugin_runs_.begin() + static_cast<std::ptrdiff_t>(i));
+        if (!run->ok) {
+            show_status(run->text);
+            continue;
+        }
+        const sq::tool::ToolAnswer& answer = run->answer;
         show_status(run->title + " done");
-        show_note(run->title, run->text);
-    } else {
-        show_status(run->text);
+        switch (answer.kind) {
+            case sq::tool::AnswerKind::text:
+                show_note(run->title, answer.text.empty() ? "Done." : answer.text);
+                break;
+            case sq::tool::AnswerKind::open:
+                static_cast<void>(open_native_file(stage_, shown_workspace, answer.path,
+                                                   std::max<std::int64_t>(answer.line, 1)));
+                break;
+            case sq::tool::AnswerKind::edits:
+                // Shown as a refactor's plan: applied only on your tap.
+                if (replace_plan_ != nullptr) {
+                    show_status("A replace is still being planned; " + run->title +
+                                "'s edits were not shown.");
+                } else {
+                    replace_plan_ = run->plan;
+                }
+                break;
+            case sq::tool::AnswerKind::list: {
+                if (answer.items.empty()) {
+                    show_note(answer.title.empty() ? run->title : answer.title, "Nothing.");
+                    break;
+                }
+                std::vector<Place> places;
+                for (const sq::tool::AnswerItem& item : answer.items) {
+                    if (places.size() == most_places) {
+                        break;
+                    }
+                    places.push_back({.label = item.label,
+                                      .path = item.path,
+                                      .line = static_cast<std::uint32_t>(
+                                          std::clamp<std::int64_t>(item.line, 0, 1 << 30))});
+                }
+                show_places(answer.title.empty() ? run->title : answer.title, places,
+                            answer.items.size());
+                break;
+            }
+            case sq::tool::AnswerKind::run:
+                run_argv_on_home(stage_, answer.argv,
+                                 answer.title.empty() ? run->title : answer.title);
+                break;
+        }
     }
 }
 
@@ -3989,84 +4104,88 @@ void NativeCode::refactor(std::string_view line) {
             return;
         }
         plan->nothing = "The " + name + " recipe changes nothing here.";
-        const std::string inside = root + "/";
-        const auto shown_name = [&inside](const std::string& path) {
-            return std::string_view(path).substr(path.starts_with(inside) ? inside.size() : 0);
-        };
-        if (const sq::data::JsonValue* moves = got->result.find("moves")) {
-            if (const sq::data::JsonValue::Array* each = moves->array_if()) {
-                for (const sq::data::JsonValue& m : *each) {
-                    const std::string* from = text_of(m, "from");
-                    const std::string* to = text_of(m, "to");
-                    if (from != nullptr && to != nullptr) {
-                        plan->moves.emplace_back(*from, *to);
-                        plan->shown.push_back("move " + std::string(shown_name(*from)) + " -> " +
-                                              std::string(shown_name(*to)));
-                    }
-                }
-            }
-        }
-        const sq::data::JsonValue* files = got->result.find("files");
-        const sq::data::JsonValue::Array* listed = files != nullptr ? files->array_if() : nullptr;
-        for (std::size_t f = 0; listed != nullptr && f < listed->size() && !stop.stop_requested();
-             ++f) {
-            const sq::data::JsonValue& file = (*listed)[f];
-            const std::string* path = text_of(file, "path");
-            const std::string* hash = text_of(file, "hash");
-            const std::optional<std::uint64_t> size = whole_of(file, "size");
-            const sq::data::JsonValue* changed = file.find("changes");
-            const sq::data::JsonValue::Array* changes =
-                changed != nullptr ? changed->array_if() : nullptr;
-            if (path == nullptr || hash == nullptr || !size || changes == nullptr) {
-                plan->failed = "sqedit's plan could not be read.";
-                break;
-            }
-            ++plan->looked_at;
-            std::ifstream in(*path, std::ios::binary);
-            const std::string text(std::istreambuf_iterator<char>(in), {});
-            sq::text::TextStamp stamp{.size = *size};
-            const auto [end, error] =
-                std::from_chars(hash->data(), hash->data() + hash->size(), stamp.hash, 16);
-            if (error != std::errc{} || sq::text::stamp_of(text) != stamp) {
-                plan->failed = std::string(shown_name(*path)) + " changed while it was planned.";
-                break;
-            }
-            std::vector<sq::text::TextChange> made;
-            made.reserve(changes->size());
-            for (const sq::data::JsonValue& c : *changes) {
-                const std::optional<std::uint64_t> begin = whole_of(c, "begin");
-                const std::optional<std::uint64_t> stop_at = whole_of(c, "end");
-                const std::string* put = text_of(c, "new");
-                if (!begin || !stop_at || put == nullptr || *begin > *stop_at ||
-                    *stop_at > text.size()) {
-                    plan->failed = "sqedit's plan could not be read.";
-                    break;
-                }
-                made.push_back({.begin = *begin, .end = *stop_at, .text = *put});
-            }
-            if (!plan->failed.empty()) {
-                break;
-            }
-            PlannedFile planned{.path = *path, .stamp = stamp, .edits = as_edits(text, made)};
-            for (std::size_t i = 0; i < made.size() && plan->shown.size() < replace_lines_shown;
-                 ++i) {
-                const sq::text::TextChange& c = made[i];
-                plan->shown.push_back(
-                    change_line(shown_name(*path), planned.edits[i].from.line,
-                                std::string_view(text).substr(c.begin, c.end - c.begin), c.text));
-            }
-            plan->count += made.size();
-            plan->files.push_back(std::move(planned));
-        }
-        if (!plan->failed.empty()) {
-            plan->files.clear();
-            plan->moves.clear();
-        } else if (!plan->moves.empty()) {
-            plan->sqedit_plan = std::move(got->result);  // made by sqedit, moves and all
-        }
+        read_plan(got->result, root, *plan, stop);
         plan->done = true;
     });
     request_frame_in(0.05);
+}
+
+void NativeCode::read_plan(const sq::data::JsonValue& result, const std::string& root,
+                           ReplacePlan& plan, const std::stop_token& stop) {
+    const std::string inside = root + "/";
+    const auto shown_name = [&inside](const std::string& path) {
+        return std::string_view(path).substr(path.starts_with(inside) ? inside.size() : 0);
+    };
+    if (const sq::data::JsonValue* moves = result.find("moves")) {
+        if (const sq::data::JsonValue::Array* each = moves->array_if()) {
+            for (const sq::data::JsonValue& m : *each) {
+                const std::string* from = text_of(m, "from");
+                const std::string* to = text_of(m, "to");
+                if (from != nullptr && to != nullptr) {
+                    plan.moves.emplace_back(*from, *to);
+                    plan.shown.push_back("move " + std::string(shown_name(*from)) + " -> " +
+                                         std::string(shown_name(*to)));
+                }
+            }
+        }
+    }
+    const sq::data::JsonValue* files = result.find("files");
+    const sq::data::JsonValue::Array* listed = files != nullptr ? files->array_if() : nullptr;
+    for (std::size_t f = 0; listed != nullptr && f < listed->size() && !stop.stop_requested();
+         ++f) {
+        const sq::data::JsonValue& file = (*listed)[f];
+        const std::string* path = text_of(file, "path");
+        const std::string* hash = text_of(file, "hash");
+        const std::optional<std::uint64_t> size = whole_of(file, "size");
+        const sq::data::JsonValue* changed = file.find("changes");
+        const sq::data::JsonValue::Array* changes =
+            changed != nullptr ? changed->array_if() : nullptr;
+        if (path == nullptr || hash == nullptr || !size || changes == nullptr) {
+            plan.failed = "sqedit's plan could not be read.";
+            break;
+        }
+        ++plan.looked_at;
+        std::ifstream in(*path, std::ios::binary);
+        const std::string text(std::istreambuf_iterator<char>(in), {});
+        sq::text::TextStamp stamp{.size = *size};
+        const auto [end, error] =
+            std::from_chars(hash->data(), hash->data() + hash->size(), stamp.hash, 16);
+        if (error != std::errc{} || sq::text::stamp_of(text) != stamp) {
+            plan.failed = std::string(shown_name(*path)) + " changed while it was planned.";
+            break;
+        }
+        std::vector<sq::text::TextChange> made;
+        made.reserve(changes->size());
+        for (const sq::data::JsonValue& c : *changes) {
+            const std::optional<std::uint64_t> begin = whole_of(c, "begin");
+            const std::optional<std::uint64_t> stop_at = whole_of(c, "end");
+            const std::string* put = text_of(c, "new");
+            if (!begin || !stop_at || put == nullptr || *begin > *stop_at ||
+                *stop_at > text.size()) {
+                plan.failed = "sqedit's plan could not be read.";
+                break;
+            }
+            made.push_back({.begin = *begin, .end = *stop_at, .text = *put});
+        }
+        if (!plan.failed.empty()) {
+            break;
+        }
+        PlannedFile planned{.path = *path, .stamp = stamp, .edits = as_edits(text, made)};
+        for (std::size_t i = 0; i < made.size() && plan.shown.size() < replace_lines_shown; ++i) {
+            const sq::text::TextChange& c = made[i];
+            plan.shown.push_back(
+                change_line(shown_name(*path), planned.edits[i].from.line,
+                            std::string_view(text).substr(c.begin, c.end - c.begin), c.text));
+        }
+        plan.count += made.size();
+        plan.files.push_back(std::move(planned));
+    }
+    if (!plan.failed.empty()) {
+        plan.files.clear();
+        plan.moves.clear();
+    } else if (!plan.moves.empty()) {
+        plan.sqedit_plan = result;  // made by sqedit, moves and all
+    }
 }
 
 void NativeCode::follow_refactor() {
@@ -4245,7 +4364,9 @@ void NativeCode::follow_replace() {
         request_frame_in(0.05);
         return;
     }
-    replace_worker_.join();
+    if (replace_worker_.joinable()) {
+        replace_worker_.join();  // none when a plugin's edits gave the plan
+    }
     show_status({});
     const ReplacePlan& plan = *replace_plan_;
     refactor_problems_.clear();

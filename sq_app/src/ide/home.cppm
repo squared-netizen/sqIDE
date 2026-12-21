@@ -28,6 +28,8 @@ export namespace sqide {
 /// Home shown, and its `verb`'s button (build, run, test, install) tapped
 /// once it has them: what Code's Run and Build do.
 void run_on_home(sq::Stage& stage, std::string verb);
+/// `argv` run on Home under `title` (a plugin's `run` answer), as a verb's is.
+void run_argv_on_home(sq::Stage& stage, std::vector<std::string> argv, std::string title);
 
 /// A compiler's problem in a run's output (squared's reading of it): its
 /// file, line, column, severity and message.
