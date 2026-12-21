@@ -12,8 +12,6 @@ namespace sqide {
 namespace {
 
 constexpr float margin = 16.0F;
-/// A finger that moves this far is scrolling, not tapping.
-constexpr float drag_slop = 10.0F;
 
 /// A verb's button: what it says.
 std::string label_of(std::string_view verb) {
@@ -43,11 +41,11 @@ std::unique_ptr<sq::gui::Label> muted(std::string text) {
 // ---- the output ---------------------------------------------------------------------------------
 
 void OutputLines::set(std::string_view text) {
-    lines_.clear();
+    text_.clear();
+    line_start_.clear();
     line_problem_.clear();
     problems_.clear();
     counted_ = 0;
-    ++version_;
     std::size_t start = 0;
     while (start <= text.size()) {
         std::size_t end = text.find('\n', start);
@@ -66,14 +64,25 @@ void OutputLines::set(std::string_view text) {
             counted_ += found->severity <= 2 ? 1 : 0;
             problems_.push_back(std::move(*found));
         }
-        lines_.emplace_back(l);
+        if (!line_start_.empty()) {
+            text_ += '\n';
+        }
+        line_start_.push_back(text_.size());
+        text_ += l;
         line_problem_.push_back(problem);
         start = end + 1;
     }
-    while (lines_.size() > 1 && lines_.back().empty()) {
-        lines_.pop_back();
+    while (line_start_.size() > 1 && line_start_.back() == text_.size()) {
+        line_start_.pop_back();
         line_problem_.pop_back();
+        text_.pop_back();  // the '\n' before the blank line
     }
+}
+
+std::size_t OutputLines::line_at(std::size_t offset) const noexcept {
+    const auto after = std::ranges::upper_bound(line_start_, offset);
+    return after == line_start_.begin() ? 0
+                                        : static_cast<std::size_t>(after - line_start_.begin()) - 1;
 }
 
 const Problem* OutputLines::problem(std::size_t index) const noexcept {
@@ -81,40 +90,6 @@ const Problem* OutputLines::problem(std::size_t index) const noexcept {
         return nullptr;
     }
     return &problems_[static_cast<std::size_t>(line_problem_[index])];
-}
-
-bool OutputArea::pointer_event(const sq::gui::PointerEvent& event) {
-    using sq::gui::PointerAction;
-    if (event.action == PointerAction::down) {
-        down_y_ = event.y;
-        dragged_ = false;
-    } else if (event.action == PointerAction::move && std::abs(event.y - down_y_) > drag_slop) {
-        dragged_ = true;
-        moved_ = true;  // dragged back: it stops following
-    } else if (event.action == PointerAction::up && !dragged_) {
-        tapped_now_ = true;  // its line is known at the next layout
-    }
-    return sq::gui::TextArea::pointer_event(event);
-}
-
-void OutputArea::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
-    sq::gui::TextArea::layout(painter, skin);
-    if (tapped_now_) {
-        tapped_now_ = false;
-        if (tapped_ != nullptr) {
-            tapped_(context_, caret().line);
-        }
-    }
-}
-
-void OutputArea::follow() noexcept {
-    moved_ = false;
-    set_caret({model().line_count() - 1, 0});
-}
-
-bool OutputArea::at_end() const noexcept {
-    const float content = static_cast<float>(model().line_count()) * line_height();
-    return scroll_y() + height() >= content;
 }
 
 // ---- Home ---------------------------------------------------------------------------------------
@@ -151,10 +126,24 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     command_label_ = command.get();
     body->add(std::move(command)).fill_x().grow_x().pad(sides);
     body->row();
-    auto output = std::make_unique<OutputArea>(&HomeView::line_tapped, this);
-    output->set_model(&output_);
-    output_area_ = output.get();
-    body->add(std::move(output)).fill().grow().pad(sq::gui::Insets{.top = 8.0F});
+    auto text = std::make_unique<sq::gui::SelectableText>();
+    text->set_clipboard(stage.clipboard());
+    text->set_on_tap(&HomeView::output_tapped, this);
+    text->set_on_copy(
+        [](void* context, sq::gui::SelectableText& /*text*/, std::string_view /*copied*/) noexcept {
+            auto* self = static_cast<HomeView*>(context);
+            self->copied_ = true;
+            self->show_state();
+        },
+        this);
+    output_text_ = text.get();
+    auto pane = std::make_unique<sq::gui::ScrollPane>();
+    pane->set_content(std::move(text));
+    output_pane_ = pane.get();
+    body->add(std::move(pane))
+        .fill()
+        .grow()
+        .pad(sq::gui::Insets{.left = margin, .top = 8.0F, .right = margin});
     body_ = &static_cast<sq::gui::Table&>(add_actor(std::move(body)));
     // Stop: under the output while one runs, its room taken only then.
     auto stop = std::make_unique<sq::gui::Button>(
@@ -189,9 +178,20 @@ void HomeView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
         stop_->invalidate_layout();
         stop_->validate_layout(painter, skin);
     }
+    // Back at the end (a finger scrolled there): following again; scrolled
+    // back from it: not.
+    if (output_pane_->scroll_y() + 1.0F >= output_end_) {
+        output_follows_ = true;
+    } else if (output_pane_->scroll_y() < output_end_) {
+        output_follows_ = false;
+    }
     body_->set_bounds(0.0F, 0.0F, width(), height() - below);
     body_->invalidate_layout();
     body_->validate_layout(painter, skin);
+    output_end_ = std::max(0.0F, output_text_->height() - output_pane_->height());
+    if (output_follows_) {
+        output_pane_->set_scroll_y(output_end_);
+    }
     drawers_.place(width(), height(), painter, skin);
     sq::gui::Widget::layout(painter, skin);
 }
@@ -379,9 +379,9 @@ void HomeView::show_state() {
         std::string said = plain ? run_state_ : "failed (" + std::to_string(run_status_) + ")";
         if (const std::size_t n = output_.problem_count(); n > 0 && !running) {
             said += "  ·  " + std::to_string(n) + (n == 1 ? " problem" : " problems") +
-                    ": tap one to open it";
+                    ": tap one to open it, hold to copy";
         }
-        state_label_->set_text(run_title_ + "  |  " + said);
+        state_label_->set_text(run_title_ + "  |  " + said + (copied_ ? "  ·  Copied" : ""));
         command_label_->set_text("ran: " + run_command_);
     }
     invalidate_layout();
@@ -496,13 +496,11 @@ void HomeView::read_output(std::string_view json) {
             start({"sqmake", "console"}, "console");
         }
     }
-    // Following its end unless a finger moved it back; there again, following.
-    const bool follow = !output_area_->moved() || output_area_->at_end();
     output_.set(text_of(o.find("output")));
-    if (follow) {
-        output_area_->follow();
+    if (output_.text() != output_text_->text()) {
+        output_text_->set_text(output_.text());  // following its end, if it was (layout)
+        copied_ = false;
     }
-    output_area_->invalidate_layout();
     if (run_state_ != "running" && !key_path_.empty()) {
         key_buttons();
         show_actions();
@@ -510,9 +508,10 @@ void HomeView::read_output(std::string_view json) {
     show_state();
 }
 
-void HomeView::line_tapped(void* context, std::size_t line) noexcept {
+void HomeView::output_tapped(void* context, sq::gui::SelectableText& /*text*/,
+                             std::size_t offset) noexcept {
     auto* self = static_cast<HomeView*>(context);
-    if (const Problem* p = self->output_.problem(line)) {
+    if (const Problem* p = self->output_.problem(self->output_.line_at(offset))) {
         const Problem at = *p;  // open_code may not keep it
         try {
             self->open_code(at.path, at.line);
@@ -597,9 +596,8 @@ void HomeView::start(const std::vector<std::string>& argv, const std::string& ti
     list += "]";
     const std::string request = "{\"cwd\": " + json_string(path_) + ", \"argv\": " + list +
                                 ", \"title\": " + json_string(title) + "}";
-    if (output_area_ != nullptr) {
-        output_area_->follow();  // to the end of what it writes
-    }
+    output_follows_ = true;  // to the end of what it writes
+    invalidate_layout();
     started_ = argv;
     started_running_ = false;
     static_cast<void>(stage_.telegraph().do_(addresses::run, std::string_view(request)));
