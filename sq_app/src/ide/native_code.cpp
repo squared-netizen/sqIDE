@@ -3403,6 +3403,7 @@ void NativeCode::make_commands() {
 
 void NativeCode::follow_plugins() {
     PluginCatalog& catalog = PluginCatalog::the();
+    catalog.set_workspace(shown_workspace);  // its own plugins/, read when it changes
     static_cast<void>(catalog.follow());
     if (catalog.asking()) {
         request_frame_in(0.25);
