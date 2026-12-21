@@ -205,11 +205,19 @@ namespace {
 
 /// A verb asked for from another screen (run_on_home), until Home runs it.
 std::string pending_verb;
+std::vector<std::string> pending_argv;
+std::string pending_title;
 
 }  // namespace
 
 void run_on_home(sq::Stage& stage, std::string verb) {
     pending_verb = std::move(verb);
+    go_home(stage);
+}
+
+void run_argv_on_home(sq::Stage& stage, std::vector<std::string> argv, std::string title) {
+    pending_argv = std::move(argv);
+    pending_title = std::move(title);
     go_home(stage);
 }
 
@@ -224,6 +232,9 @@ void HomeView::act(double delta_seconds) {
                 break;
             }
         }
+    }
+    if (!pending_argv.empty() && have_home_) {
+        start(std::exchange(pending_argv, {}), std::exchange(pending_title, {}));
     }
     auto& t = stage_.telegraph();
     if (const auto shot = t.snapshot(addresses::home);

@@ -109,7 +109,8 @@ void take(const std::vector<sq::PluginName>& plugins, std::vector<PluginCommand>
                             .summary = text_of(*item, "summary"),
                             .arguments = std::move(*arguments),
                             .program = plugin->program,
-                            .plugin = plugin->title});
+                            .plugin = plugin->title,
+                            .id = plugin->id});
     }
 }
 
@@ -298,8 +299,41 @@ bool PluginCatalog::follow() {
     commands_.clear();
     failures_ = std::move(answer->failures);
     take(answer->plugins, commands_, failures_);
+    plugins_ = std::move(answer->plugins);
     ++version_;
     return true;
+}
+
+sq::data::JsonValue PluginCatalog::settings_of(std::string_view id) const {
+    sq::data::JsonValue::Object values;
+    const auto at = std::ranges::find(plugins_, id, &sq::PluginName::id);
+    if (settings_ == nullptr || at == plugins_.end()) {
+        return sq::data::JsonValue(std::move(values));
+    }
+    const std::string prefix = std::format("plugin.{}.", id);
+    auto* preferences = &settings_->preferences();
+    for (const sq::SettingEntry* entry : settings_->declared_settings(*at)) {
+        std::string name(entry->key.substr(std::min(prefix.size(), entry->key.size())));
+        switch (entry->type) {
+            case sq::SettingType::toggle:
+                values.emplace(std::move(name), sq::data::JsonValue(entry->get_bool(preferences)));
+                break;
+            case sq::SettingType::number:
+                values.emplace(std::move(name),
+                               sq::data::JsonValue(entry->get_number(preferences)));
+                break;
+            case sq::SettingType::choice:
+                values.emplace(std::move(name),
+                               sq::data::JsonValue(std::string(entry->get_choice(preferences))));
+                break;
+            case sq::SettingType::text:
+                values.emplace(std::move(name), sq::data::JsonValue(entry->get_text(preferences)));
+                break;
+            case sq::SettingType::action:
+                break;
+        }
+    }
+    return sq::data::JsonValue(std::move(values));
 }
 
 std::vector<PluginCommand> PluginCatalog::commands() const {

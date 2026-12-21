@@ -562,6 +562,10 @@ private:
         std::atomic<bool> done = false;
     };
     std::shared_ptr<ReplacePlan> replace_plan_;
+    /// sqedit's plan shape (`replace.plan`, a plugin's `edits`) read into
+    /// `plan`, each file checked against the disk; off the UI thread.
+    static void read_plan(const sq::data::JsonValue& result, const std::string& root,
+                          ReplacePlan& plan, const std::stop_token& stop);
     /// Where the last refactor failed, when sqedit named a recipe's or a
     /// grammar's line: shown with the build's and clangd's in Problems.
     std::vector<sq::code::BuildProblem> refactor_problems_;
@@ -598,11 +602,17 @@ private:
     struct PluginRun {
         std::string title;  ///< `:SqgameMapOpen`
         bool ok = false;
-        std::string text;  ///< the answer, or why not
+        std::string text;  ///< why not, when not ok
+        sq::tool::ToolAnswer answer;
+        std::shared_ptr<ReplacePlan> plan;  ///< an `edits` answer's, read off the UI thread
         std::atomic<bool> done = false;
     };
-    std::shared_ptr<PluginRun> plugin_run_;
-    std::jthread plugin_worker_;
+    /// The plugin commands running, side by side, each on a thread of its own.
+    std::vector<std::pair<std::shared_ptr<PluginRun>, std::jthread>> plugin_runs_;
+    /// Each running plugin command stopped (:SqPluginStop).
+    void stop_plugins();
+    /// Each plugin asked `health` (:SqPluginCheck).
+    void check_plugins();
     /// A refactor being made (replace.apply): the moves to follow once done.
     struct RefactorMade {
         std::vector<std::pair<std::string, std::string>> moves;

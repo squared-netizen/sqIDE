@@ -42,6 +42,8 @@ struct PluginCommand {
     /// The program called, and the plugin's title (its section in the Commands sheet).
     std::string program;
     std::string plugin;
+    /// The plugin's id: its settings are kept under `plugin.<id>.`.
+    std::string id;
 };
 
 /// What the imported plugins offer, asked off the UI thread.
@@ -82,6 +84,11 @@ public:
     [[nodiscard]] std::vector<std::string> failures() const;
     /// The command whose Ex name is `ex`, or none.
     [[nodiscard]] std::optional<PluginCommand> find(std::string_view ex) const;
+    /// The plugins of the last answer, the workspace's own after the installed.
+    [[nodiscard]] const std::vector<sq::PluginName>& plugins() const noexcept { return plugins_; }
+    /// Plugin `id`'s declared settings as their values, by their own names
+    /// (without `plugin.<id>.`), for a call's `context`. UI thread.
+    [[nodiscard]] sq::data::JsonValue settings_of(std::string_view id) const;
 
 private:
     /// An answer being asked for: the worker's until `done`, then the UI thread's.
@@ -96,6 +103,7 @@ private:
     sq::Settings* settings_ = nullptr;
     std::string workspace_;
     std::vector<PluginCommand> commands_;
+    std::vector<sq::PluginName> plugins_;
     std::vector<std::string> failures_;
     std::uint64_t version_ = 0;
     std::shared_ptr<Answer> pending_;
