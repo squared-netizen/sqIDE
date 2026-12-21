@@ -44,6 +44,8 @@ struct PluginCommand {
     std::string plugin;
     /// The plugin's id: its settings are kept under `plugin.<id>.`.
     std::string id;
+    /// The program versions its cartridge was made for (`>=0.2 <0.3`); empty: any.
+    std::string versions;
 };
 
 /// What the imported plugins offer, asked off the UI thread.

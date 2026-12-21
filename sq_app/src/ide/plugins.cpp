@@ -110,7 +110,8 @@ void take(const std::vector<sq::PluginName>& plugins, std::vector<PluginCommand>
                             .arguments = std::move(*arguments),
                             .program = plugin->program,
                             .plugin = plugin->title,
-                            .id = plugin->id});
+                            .id = plugin->id,
+                            .versions = plugin->versions});
     }
 }
 
@@ -225,12 +226,16 @@ std::vector<sq::PluginName> workspace_plugins(const std::string& root,
             continue;
         }
         const sq::data::JsonValue* title = manifest->find("title");
+        const sq::data::JsonValue* versions = plugin->find("versions");
         out.push_back({.id = name,
                        .title = title != nullptr && title->string_if() != nullptr
                                     ? *title->string_if()
                                     : name,
                        .program = *called,
-                       .declares = *declares});
+                       .declares = *declares,
+                       .versions = versions != nullptr && versions->string_if() != nullptr
+                                       ? *versions->string_if()
+                                       : std::string{}});
     }
     return out;
 }

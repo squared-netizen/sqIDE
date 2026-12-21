@@ -3502,6 +3502,12 @@ void NativeCode::run_plugin(const PluginCommand& command, std::string_view line)
                         : got.error().code == sq::tool::ToolErrorCode::Cancelled
                             ? run->title + " stopped"
                             : command.plugin + ": " + got.error().what();
+        } else if (!command.versions.empty() && !got->version.empty() &&
+                   !sq::tool::version_in(got->version, command.versions)) {
+            // Its cartridge was made for other versions of the program: act on nothing.
+            run->text =
+                std::format("{}: its program is {}, and it was made for {}. Update it in Packages.",
+                            command.plugin, got->version, command.versions);
         } else if (!got->ok) {
             run->text = got->message.empty() ? command.plugin + ": " + got->code : got->message;
         } else {
@@ -3540,9 +3546,12 @@ void NativeCode::check_plugins() {
     for (const sq::PluginName& plugin : plugins) {
         run_plugin({.ex = "SqPluginCheck " + plugin.title,
                     .command = "health",
+                    .summary = {},
+                    .arguments = {},
                     .program = plugin.program,
                     .plugin = plugin.title,
-                    .id = plugin.id},
+                    .id = plugin.id,
+                    .versions = plugin.versions},
                    {});
     }
 }
