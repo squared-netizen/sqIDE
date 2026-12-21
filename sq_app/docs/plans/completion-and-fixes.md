@@ -168,8 +168,9 @@ the engine (`vim.snippet`).
   puts a picked form in through nvim's `vim.snippet`, laid out by Settings'
   Form style (the project's `.clang-format` by default). Alt+l and Alt+h
   visit its stops; tested on nvim 0.12.6 over its RPC channel (`for`:
-  counter, condition, increment, then the block). Without Vim keys the
-  form's text goes in with its first stop selected (no further stops yet).
+  counter, condition, increment, then the block). Without Vim keys,
+  squared's `CodeView::put_snippet` keeps the stops (EditText marks) and
+  Alt+l and Alt+h visit them the same way (squared 238).
   The native editor's nvim starts no clangd of its own (`g:sqide_no_lsp`).
 
 ## Tasks
