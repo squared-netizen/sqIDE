@@ -5,6 +5,7 @@
 module sqide;
 
 import sq.data;
+import sq.declare;
 import sq.settings;
 import sq.tool;
 import std;
@@ -28,6 +29,88 @@ std::string failed(std::string_view title, const sq::tool::ToolError& error) {
 std::vector<sq::tool::ToolArgument> in_line_order(std::vector<sq::tool::ToolArgument> arguments) {
     std::ranges::stable_partition(arguments, &sq::tool::ToolArgument::required);
     return arguments;
+}
+
+/// The text of `item`'s field `name`; empty when it has none.
+std::string text_of(const sq::declare::Item& item, std::string_view name) {
+    const sq::data::JsonValue* value = item.field(name);
+    const std::string* text = value != nullptr ? value->string_if() : nullptr;
+    return text != nullptr ? *text : std::string();
+}
+
+/// A declared command's arguments (`[{"name", "type", "required"}]`);
+/// none when one has no name.
+std::optional<std::vector<sq::tool::ToolArgument>> arguments_of(const sq::declare::Item& item) {
+    std::vector<sq::tool::ToolArgument> out;
+    const sq::data::JsonValue* list = item.field("arguments");
+    if (list == nullptr) {
+        return out;
+    }
+    const sq::data::JsonValue::Array* entries = list->array_if();
+    if (entries == nullptr) {
+        return std::nullopt;
+    }
+    for (const sq::data::JsonValue& entry : *entries) {
+        const sq::data::JsonValue* name = entry.find("name");
+        const sq::data::JsonValue* type = entry.find("type");
+        const sq::data::JsonValue* required = entry.find("required");
+        if (name == nullptr || name->string_if() == nullptr || name->string_if()->empty()) {
+            return std::nullopt;
+        }
+        out.push_back({.name = *name->string_if(),
+                       .type = type != nullptr && type->string_if() != nullptr ? *type->string_if()
+                                                                               : "string",
+                       .required = required != nullptr && required->boolean_if() != nullptr &&
+                                   *required->boolean_if()});
+    }
+    return in_line_order(std::move(out));
+}
+
+/// What `plugins` declare, merged in their order (by id), as Ex commands;
+/// what could not be taken, a line each. On the UI thread: reading, no process.
+void take(const std::vector<sq::PluginName>& plugins, std::vector<PluginCommand>& commands,
+          std::vector<std::string>& failures) {
+    sq::declare::Declarations merged;
+    for (const sq::PluginName& plugin : plugins) {
+        if (!plugin.declares.is_null()) {
+            merged.add(plugin.id, plugin.declares);
+        }
+    }
+    const auto plugin_of = [&](std::string_view id) -> const sq::PluginName* {
+        const auto at = std::ranges::find(plugins, id, &sq::PluginName::id);
+        return at == plugins.end() ? nullptr : &*at;
+    };
+    for (const sq::declare::Problem& problem : merged.problems()) {
+        const sq::PluginName* plugin = plugin_of(problem.source);
+        failures.push_back(std::format("{}: {} {}: {}",
+                                       plugin != nullptr ? plugin->title : problem.source,
+                                       problem.kind, problem.id, problem.why));
+    }
+    std::set<std::string, std::less<>> taken;
+    for (const sq::declare::Item* item : merged.items("command")) {
+        const sq::PluginName* plugin = plugin_of(item->source);
+        if (plugin == nullptr) {
+            continue;
+        }
+        std::optional<std::vector<sq::tool::ToolArgument>> arguments = arguments_of(*item);
+        std::string ex = plugin_ex_name(plugin->program, item->id);
+        if (!arguments.has_value()) {
+            failures.push_back(
+                std::format("{}: {} has an argument with no name", plugin->title, item->id));
+            continue;
+        }
+        if (ex.size() < 2 || !taken.insert(ex).second) {
+            failures.push_back(
+                std::format("{}: {} has no name of its own here", plugin->title, item->id));
+            continue;
+        }
+        commands.push_back({.ex = std::move(ex),
+                            .command = item->id,
+                            .summary = text_of(*item, "summary"),
+                            .arguments = std::move(*arguments),
+                            .program = plugin->program,
+                            .plugin = plugin->title});
+    }
 }
 
 /// The line's words: split on blanks.
@@ -84,6 +167,7 @@ PluginCatalog& PluginCatalog::the() {
 }
 
 void PluginCatalog::watch(sq::Settings& settings) {
+    settings_ = &settings;
     settings.set_plugins_changed(
         [](void* context) noexcept {
             auto* settings = static_cast<sq::Settings*>(context);
@@ -100,29 +184,27 @@ void PluginCatalog::watch(sq::Settings& settings) {
 void PluginCatalog::ask(std::vector<sq::PluginName> plugins) {
     auto answer = std::make_shared<Answer>();
     pending_ = answer;
-    std::thread([answer, plugins = std::move(plugins)] {
-        std::set<std::string, std::less<>> taken;
-        for (const sq::PluginName& plugin : plugins) {
-            const auto described = sq::tool::describe_tool(
-                {.program = plugin.program, .most_time = describe_most_time});
+    std::vector<std::pair<std::string, std::string>> undeclared;  // id, program
+    for (const sq::PluginName& plugin : plugins) {
+        if (plugin.declares.is_null()) {
+            undeclared.emplace_back(plugin.id, plugin.program);
+        }
+    }
+    answer->plugins = std::move(plugins);
+    if (undeclared.empty()) {
+        answer->done = true;  // all read: taken at the next follow()
+        return;
+    }
+    std::thread([answer, undeclared = std::move(undeclared)] {
+        for (const auto& [id, program] : undeclared) {
+            const auto described =
+                sq::tool::describe_tool({.program = program, .most_time = describe_most_time});
             if (!described.has_value()) {
-                answer->failures.push_back(failed(plugin.title, described.error()));
+                const auto at = std::ranges::find(answer->plugins, id, &sq::PluginName::id);
+                answer->failures.push_back(failed(at->title, described.error()));
                 continue;
             }
-            for (const sq::tool::ToolCommand& offered : described->commands) {
-                std::string ex = plugin_ex_name(described->tool, offered.name);
-                if (ex.size() < 2 || !taken.insert(ex).second) {
-                    answer->failures.push_back(std::format("{}: {} has no name of its own here",
-                                                           plugin.title, offered.name));
-                    continue;
-                }
-                answer->commands.push_back({.ex = std::move(ex),
-                                            .command = offered.name,
-                                            .summary = offered.summary,
-                                            .arguments = in_line_order(offered.arguments),
-                                            .program = plugin.program,
-                                            .plugin = plugin.title});
-            }
+            answer->described.emplace_back(id, sq::tool::declared(*described));
         }
         answer->done = true;
     }).detach();
@@ -133,8 +215,20 @@ bool PluginCatalog::follow() {
         return false;
     }
     const std::shared_ptr<Answer> answer = std::exchange(pending_, nullptr);
-    commands_ = std::move(answer->commands);
+    // What the programs that declared nothing said: kept, so later launches
+    // ask nothing, and taken now.
+    for (auto& [id, declares] : answer->described) {
+        if (settings_ != nullptr) {
+            static_cast<void>(settings_->keep_described(id, declares));
+        }
+        const auto at = std::ranges::find(answer->plugins, id, &sq::PluginName::id);
+        if (at != answer->plugins.end()) {
+            at->declares = std::move(declares);
+        }
+    }
+    commands_.clear();
     failures_ = std::move(answer->failures);
+    take(answer->plugins, commands_, failures_);
     ++version_;
     return true;
 }
