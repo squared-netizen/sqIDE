@@ -1560,8 +1560,8 @@ void NativeCode::apply_pending() {
 
 void NativeCode::show_note(const std::string& title, const std::string& text) {
     auto sheet = new_sheet(title);
-    // Text to read and copy: a hold selects, lifting copies (an error's
-    // words, a path), as Home's output.
+    // Text to read and copy (an error's words, a path), as Home's output:
+    // a hold selects, the handles and a tap grow it, Copy copies.
     auto note = std::make_unique<sq::gui::SelectableText>(text);
     note->set_clipboard(stage_.clipboard());
     auto pane = std::make_unique<sq::gui::ScrollPane>();
@@ -1854,7 +1854,7 @@ bool NativeCode::fill_problems(sq::gui::Table& into) {
             }
             const std::string place = name + ":" + std::to_string(p.line);
             // Text, wrapped and never cut: a tap on its file and line goes
-            // there; a hold selects, and lifting copies.
+            // there; a hold selects, and the menu's Copy copies.
             auto text = std::make_unique<sq::gui::SelectableText>(
                 place + "  " + std::string(severity_name(p.severity)) + ": " + p.message +
                 (fixable ? "  +fix" : ""));
@@ -2918,7 +2918,7 @@ void NativeCode::show_problems(std::size_t line) {
         const std::string_view kind = d.severity == 1   ? "error"
                                       : d.severity == 2 ? "warning"
                                                         : "note";
-        // Text to read and copy (a hold selects, lifting copies), never cut.
+        // Text to read and copy (a hold selects, the menu's Copy copies), never cut.
         auto message =
             std::make_unique<sq::gui::SelectableText>(std::string(kind) + ": " + d.message);
         message->set_clipboard(stage_.clipboard());
