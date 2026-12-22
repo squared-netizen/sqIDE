@@ -21,14 +21,21 @@
 # when pkg installs it is a later step (stubgen.sh runs anywhere bash does).
 #
 # Android's own API, as the NDK has it ("One C++23 toolchain", phase 2):
-# its headers (android/*.h, jni.h, EGL, GLES) and stubs for the libraries an
-# app links beyond bionic: liblog, libandroid, libnativewindow, libEGL and
-# libGLESv1_CM/v2/v3. From four more of AOSP's repositories at the same tag
-# (`also`), a few folders of each. With them, an Android app builds against
-# this sysroot as against the NDK's.
+# its headers (android/*.h, jni.h, EGL, GLES, Vulkan) and stubs for the
+# libraries an app links beyond bionic: liblog, libandroid,
+# libnativewindow, libEGL, libGLESv1_CM/v2/v3 and libvulkan. From five more
+# of AOSP's repositories at the same tag (`also`), a few folders of each.
+# With them, an Android app builds against this sysroot as against the
+# NDK's.
+#
+# Vulkan (squared-pg's docs/plans/kit-vulkan.md, Sprint 1): Khronos's
+# headers as Android carries them (external/vulkan-headers: vulkan/*.h and
+# vk_video/, not the C++ vulkan.hpp), and libvulkan's stub from its symbol
+# list. At API 28 the stub has Vulkan 1.1's entry points; a 1.3 function
+# is reached through vkGetDeviceProcAddr, as on the device.
 #
 # Not yet: bits/glibc-syscalls.h (sys/syscall.h; AOSP generates it), and the
-# NDK's rarer libraries (camera, media, aaudio, vulkan, jnigraphics).
+# NDK's rarer libraries (camera, media, aaudio, jnigraphics).
 
 version=16.0.0_r1
 license="Apache-2.0 and BSD (AOSP bionic)"
@@ -36,10 +43,11 @@ git=https://android.googlesource.com/platform/bionic
 tag=android-$version
 # More of AOSP at the same tag: "SUB URL FOLDER...", read as $src_SUB.
 also="
-native  https://android.googlesource.com/platform/frameworks/native  include/android libs/arect libs/nativewindow opengl/include opengl/libs
+native  https://android.googlesource.com/platform/frameworks/native  include/android libs/arect libs/nativewindow opengl/include opengl/libs vulkan/libvulkan
 logging https://android.googlesource.com/platform/system/logging     liblog/include
 jni     https://android.googlesource.com/platform/libnativehelper     include_jni
 base    https://android.googlesource.com/platform/frameworks/base     native/android
+vulkan  https://android.googlesource.com/platform/external/vulkan-headers include
 "
 file=
 top=
@@ -107,6 +115,10 @@ recipe_build() {
     copy_files "$d" "$inc/android"
   done
   copy_files "$src_native/opengl/include" "$inc"
+  # Vulkan's C headers (vulkan_core.h includes vk_video's), not the C++ ones.
+  mkdir -p "$inc/vulkan"
+  cp -L "$src_vulkan/include/vulkan/"*.h "$inc/vulkan/"
+  copy_files "$src_vulkan/include/vk_video" "$inc/vk_video"
   cp -L "$src_jni/include_jni/jni.h" "$inc/jni.h"
   local -a android_maps=(
     "liblog $src_logging/liblog/liblog.map.txt"
@@ -116,6 +128,7 @@ recipe_build() {
     "libGLESv1_CM $src_native/opengl/libs/libGLESv1_CM.map.txt"
     "libGLESv2 $src_native/opengl/libs/libGLESv2.map.txt"
     "libGLESv3 $src_native/opengl/libs/libGLESv3.map.txt"
+    "libvulkan $src_native/vulkan/libvulkan/libvulkan.map.txt"
   )
   local entry
   for entry in "${android_maps[@]}"; do
@@ -175,16 +188,26 @@ recipe_build() {
 #include <android/native_activity.h>
 #include <android/native_window.h>
 #include <jni.h>
+#include <vulkan/vulkan.h>
+#include <vulkan/vulkan_android.h>
 void ANativeActivity_onCreate(ANativeActivity* a, void* state, size_t size) {
   (void)state; (void)size;
   __android_log_print(ANDROID_LOG_INFO, "sysroot", "%d", AConfiguration_getSdkVersion(0));
   ANativeWindow_getWidth(0); AAssetManager_open(a->assetManager, "x", AASSET_MODE_BUFFER);
   ALooper_forThread(); eglGetDisplay(EGL_DEFAULT_DISPLAY); glClear(GL_COLOR_BUFFER_BIT);
+  VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3};
+  VkInstanceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app};
+  VkInstance instance;
+  if (vkCreateInstance(&info, 0, &instance) == VK_SUCCESS) {
+    (void)vkGetInstanceProcAddr(instance, "vkCreateAndroidSurfaceKHR");
+    vkDestroyInstance(instance, 0);
+  }
 }
 C
   "$clang" --target="aarch64-linux-android$SQ_API" --sysroot="$root" -fuse-ld=lld -shared -fPIC \
-    app.c -o libapp.so -landroid -llog -lEGL -lGLESv3
+    app.c -o libapp.so -landroid -llog -lEGL -lGLESv3 -lvulkan
   llvm-readelf -d libapp.so | "$SQEDIT" match -q -F 'Shared library: [libandroid.so]'
+  llvm-readelf -d libapp.so | "$SQEDIT" match -q -F 'Shared library: [libvulkan.so]'
   echo "libapp.so: an Android app links against the sysroot"
 }
 
@@ -192,12 +215,13 @@ recipe_after() {
   mkdir -p share/licenses/sysroot
   cp "$src/libc/NOTICE" share/licenses/sysroot/NOTICE
   # The other repositories' licences: Apache-2.0 (frameworks, liblog,
-  # libnativehelper); Khronos' headers carry their own (MIT-style) notices.
+  # libnativehelper); Khronos' headers carry their own (MIT-style) notices,
+  # and the Vulkan headers' repository its licence (Apache-2.0 or MIT).
   local sub f
-  for sub in native logging jni base; do
+  for sub in native logging jni base vulkan; do
     f=src_$sub
     f=${!f}
-    for n in NOTICE LICENSE; do
+    for n in NOTICE LICENSE LICENSE.md; do
       [ -f "$f/$n" ] && cp "$f/$n" "share/licenses/sysroot/$n.$sub"
     done
   done

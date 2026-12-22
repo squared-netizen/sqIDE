@@ -19,6 +19,16 @@
 # compiler for this machine (CXX_FOR_BUILD) for LLVM's tablegen, which runs
 # while LLVM builds. LLVM publishes no sha256 (a signature only): the first
 # download is recorded in packages/sources.lock.
+#
+# Two targets: AArch64, the phone's, and SPIR-V, Vulkan's shader format
+# (squared-pg's docs/plans/kit-vulkan.md, Sprint 1): shaders are HLSL,
+# compiled on the phone by this clang (`clang --driver-mode=dxc -spirv`).
+# A report, not a gate: clang 23 for this machine (SQ_CLANG_FOR_SHADERS,
+# apt.llvm.org's on CI) tries a compute, a vertex and a pixel shader, and
+# the log says which compile to SPIR-V. apt.llvm.org's clang carries no
+# hlsl.h of its own, and the one built here is from another point release,
+# so a failure there says little; the evidence is the phone's own clang,
+# checked on the phone (the plan's checkpoint after Sprint 1).
 
 version=23.1.5
 license="Apache-2.0 WITH LLVM-exception"
@@ -45,7 +55,7 @@ recipe_build() {
   if command -v ccache >/dev/null; then
     launch=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
   fi
-  local common=(-G Ninja -DLLVM_TARGETS_TO_BUILD=AArch64
+  local common=(-G Ninja -DLLVM_TARGETS_TO_BUILD="AArch64;SPIRV"
                 -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF
                 -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF
                 -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF
@@ -56,7 +66,10 @@ recipe_build() {
     cmake -S llvm -B ../native "${common[@]}" -DCMAKE_BUILD_TYPE=Release \
       -DLLVM_ENABLE_PROJECTS=clang \
       -DCMAKE_C_COMPILER="${CC_FOR_BUILD:-cc}" -DCMAKE_CXX_COMPILER="${CXX_FOR_BUILD:-c++}"
-  ninja -C ../native -j"$JOBS" llvm-tblgen clang-tblgen
+  # clang-resource-headers too: hlsl.h and the files tablegen makes for it,
+  # which the shader proof includes (apt.llvm.org's clang has none).
+  ninja -C ../native -j"$JOBS" llvm-tblgen clang-tblgen clang-resource-headers
+  spirv_proof "${SQ_CLANG_FOR_SHADERS:-/usr/lib/llvm-23/bin/clang}" || true
   # 2. clang and lld for Android, in one binary.
   env -u CFLAGS -u CXXFLAGS -u LDFLAGS -u CPPFLAGS \
     cmake -S llvm -B ../android "${common[@]}" -DCMAKE_BUILD_TYPE=MinSizeRel \
@@ -77,6 +90,53 @@ recipe_build() {
       -DLLVM_DISTRIBUTION_COMPONENTS="$components"
   ninja -C ../android -j"$JOBS" distribution
   DESTDIR="$dest" ninja -C ../android install-distribution
+}
+
+# HLSL to SPIR-V with `clang` (this machine's): what compiles is reported. A SPIR-V module
+# starts with the magic number 0x07230203 (little-endian on disk).
+spirv_proof() {
+  local clang=$1 stage out
+  [ -x "$clang" ] || { echo "spirv: no clang 23 for this machine at $clang (SQ_CLANG_FOR_SHADERS)" >&2; return 1; }
+  "$clang" --version | head -n 1
+  local headers
+  headers=$(echo "$PWD"/../native/lib/clang/*/include)
+  [ -f "$headers/hlsl.h" ] || { echo "spirv: no hlsl.h in $headers" >&2; return 1; }
+  cat > proof_cs.hlsl <<'HLSL'
+RWStructuredBuffer<uint> values : register(u0);
+[numthreads(64, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) { values[id.x] = values[id.x] * 2u; }
+HLSL
+  cat > proof_vs.hlsl <<'HLSL'
+struct Out { float4 position : SV_Position; float2 texel : TEXCOORD0; };
+Out main(float2 position : POSITION, float2 texel : TEXCOORD0)
+{
+    Out o;
+    o.position = float4(position, 0.0, 1.0);
+    o.texel = texel;
+    return o;
+}
+HLSL
+  cat > proof_ps.hlsl <<'HLSL'
+float4 main(float4 position : SV_Position, float2 texel : TEXCOORD0) : SV_Target
+{
+    return float4(texel, 0.0, 1.0);
+}
+HLSL
+  spirv_magic() { [ "$(od -An -tx4 -N4 "$1" 2>/dev/null | tr -d ' ')" = 07230203 ]; }
+  for stage in cs_6_6 vs_6_6 ps_6_6; do
+    out=proof_${stage%%_*}.spv
+    # -I: hlsl.h, hlsl/ and the generated .inc files, as the native
+    # build's resource headers have them (apt.llvm.org's clang has none).
+    if "$clang" --driver-mode=dxc -T "$stage" -E main -spirv -I "$headers" \
+         "proof_${stage%%_*}.hlsl" -Fo "$out" \
+         > "proof_${stage%%_*}.log" 2>&1 && spirv_magic "$out"; then
+      echo "spirv: $stage compiles ($(wc -c < "$out") bytes)"
+    else
+      echo "spirv: $stage does not compile yet:"
+      sed 's/^/  /' "proof_${stage%%_*}.log" | head -n 20
+    fi
+  done
+  return 0
 }
 
 recipe_after() {
