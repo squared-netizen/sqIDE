@@ -239,7 +239,9 @@ pkg install llvm                            # in sqterm: found there by name, of
 
 llvm is built on CI only (hours on a phone): CMake and Ninja, the NDK's CMake
 toolchain, LLVM's tablegen built for the build machine first
-(`CXX_FOR_BUILD`), ccache kept between runs.
+(`CXX_FOR_BUILD`), ccache kept between runs. It has two targets: AArch64 and
+SPIR-V, so HLSL shaders compile to Vulkan's format on the phone
+(`clang --driver-mode=dxc -T ps_6_6 -E main -spirv shader.hlsl -Fo shader.spv`).
 
 **sysroot** (`bundled=no`) is what that clang compiles and links against:
 bionic's headers and the kernel's, libc, libm and libdl as link-time stubs
@@ -249,8 +251,10 @@ NDK. `stubgen.sh` turns bionic's symbol lists into the stubs. It also
 installs `bin/clang.cfg` and `bin/clang++.cfg`, so plain `clang` uses it.
 
 It also carries Android's own API, as the NDK does: `android/*.h`, `jni.h`,
-EGL and GLES headers, and stubs for liblog, libandroid, libnativewindow,
-libEGL and libGLESv1_CM/v2/v3. These come from four more AOSP repositories
+EGL, GLES and Vulkan headers, and stubs for liblog, libandroid,
+libnativewindow, libEGL, libGLESv1_CM/v2/v3 and libvulkan (Vulkan 1.1's entry
+points at API 28; newer ones come from `vkGetDeviceProcAddr`, as on the
+device). These come from five more AOSP repositories
 at the same tag, named in the recipe's `also`, one line each:
 `SUB URL FOLDER...`. `fetch_packages.sh --sources` clones each one sparsely,
 with only those folders, as `sysroot.SUB`, and records its commit in
