@@ -727,6 +727,12 @@ private:
     std::uint64_t ghost_version_ = 0;
     /// nvim's command line, its last message, or its mode's: over the tabs.
     sq::gui::Label* status_ = nullptr;
+    /// nvim's command line while one is open (`:`, `/`, a prompt), in the
+    /// status line's place: a read-only field that shows nvim's cursor,
+    /// selects and copies, and sends a paste to nvim.
+    sq::gui::TextField* cmdline_ = nullptr;
+    /// A paste from the command line's menu, sent to nvim as typed.
+    static void cmdline_pasted(void* context, sq::gui::TextField& field, std::string_view text);
     std::int64_t completion_asked_ = 0;
     std::int64_t completion_shown_ = 0;
     std::string completion_word_;
