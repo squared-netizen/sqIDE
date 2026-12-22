@@ -174,13 +174,17 @@ void PluginCatalog::watch(sq::Settings& settings) {
         [](void* context) noexcept {
             auto* settings = static_cast<sq::Settings*>(context);
             try {
-                the().ask(settings->plugins());
+                std::vector<sq::PluginName> plugins = settings->plugins();
+                PluginLibraries::the().load(plugins);  // the imported ones' libraries
+                the().ask(std::move(plugins));
             } catch (...) {
                 // No memory or no thread: the plugins as they were offered.
             }
         },
         &settings);
-    ask(settings.plugins());
+    std::vector<sq::PluginName> plugins = settings.plugins();
+    PluginLibraries::the().load(plugins);
+    ask(std::move(plugins));
 }
 
 namespace {

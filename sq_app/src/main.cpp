@@ -69,6 +69,9 @@ using Model = sq::messaging::Composite<sqterm::Shell, sqide::Workspaces, sqide::
 void squared_main(sq::App& app) {
     sqterm::the_app = &app;
     sqterm::Places places;
+    // Where plugins' libraries are, and the app's own folder (Plugin Sprint 3).
+    std::string library_prefix;
+    std::filesystem::path app_folder;
     places.name = std::string(sqterm::app_name);
     if (sq::files::FileSystem* files = app.stage.files()) {
         using sq::files::FileType;
@@ -77,6 +80,8 @@ void squared_main(sq::App& app) {
         places.home = files->resolve_platform_path(FileType::Local, "home");
         places.tmp = files->resolve_platform_path(FileType::Local, "usr/tmp");
         places.prefix = files->resolve_platform_path(FileType::Local, "usr");
+        library_prefix = places.prefix;
+        app_folder = std::filesystem::path(places.home).parent_path();
         sqterm::stage_packages(*files, places);
     }
     sqterm::Places for_workspaces = places;
@@ -95,6 +100,11 @@ void squared_main(sq::App& app) {
     sqterm::start_settings(app.stage, "dev.squared.sqide", sqide::default_look,
                            sq::StandardSettings::plugins);
     if (sq::Settings* settings = sq::Settings::current()) {
+        // The imported plugins' libraries, loaded as the catalog reads them:
+        // from the prefix, the safe-start marker in the app's own folder.
+        if (!library_prefix.empty()) {
+            sqide::PluginLibraries::the().start(app.stage, library_prefix, app_folder);
+        }
         sqide::PluginCatalog::the().watch(*settings);
     }
     if (sqterm::preferences() == nullptr) {

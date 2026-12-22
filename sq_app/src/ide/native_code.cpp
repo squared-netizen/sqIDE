@@ -3388,6 +3388,19 @@ void NativeCode::make_commands() {
         {"SqPluginStop", [this] { stop_plugins(); }},
         {"SqPluginCheck", [this] { check_plugins(); }},
         {"SqPluginTryLoad", [this] { try_load_library(); }},
+        // A plugin's library the last start crashed in, back on (its id;
+        // nothing: which are off).
+        {.name = "SqPluginOn",
+         .run = {},
+         .with_args =
+             [this](std::string_view line) {
+                 const std::size_t from = line.find_first_not_of(" \t");
+                 const std::string_view id =
+                     from == std::string_view::npos
+                         ? std::string_view{}
+                         : line.substr(from, line.find_last_not_of(" \t") + 1 - from);
+                 show_status(PluginLibraries::the().turn_on(id));
+             }},
         {"SqDebug", [this] { start_debugging(); }},
         {"SqDebugProgram", [this] { choose_program(); }},
         {"SqBreakpoint", [this] { toggle_breakpoint(view_->caret().line); }},
@@ -3457,6 +3470,11 @@ void NativeCode::make_commands() {
 }
 
 void NativeCode::follow_plugins() {
+    // What the plugins' libraries have to say (one left off, one that did
+    // not load), once, in the status line.
+    if (std::string news = PluginLibraries::the().take_news(); !news.empty()) {
+        show_status(news);
+    }
     PluginCatalog& catalog = PluginCatalog::the();
     catalog.set_workspace(shown_workspace);  // its own plugins/, read when it changes
     static_cast<void>(catalog.follow());
@@ -3618,9 +3636,8 @@ void NativeCode::try_load_library() {
     if (files == nullptr) {
         return;
     }
-    const std::filesystem::path path =
-        std::filesystem::path(files->resolve_platform_path(sq::files::FileType::Local, "usr")) /
-        "lib/sqplugin/libsqplugin-hello.so";
+    const std::filesystem::path path = PluginLibraries::path_of(
+        files->resolve_platform_path(sq::files::FileType::Local, "usr"), "sqplugin-hello");
     std::string detail;
     // Kept loaded until the app exits, as every plugin library is; a second
     // try loads the same one again (the system's loader counts it once).

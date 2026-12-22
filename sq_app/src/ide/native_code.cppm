@@ -38,6 +38,7 @@ import :completion_list;
 import :file_tree;
 import :commands;
 import :plugins;
+import :libraries;
 import sq.code;
 import sq.data;
 import sq.nvim;
