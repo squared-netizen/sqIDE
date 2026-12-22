@@ -2,10 +2,6 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 
-module;
-
-#include <dlfcn.h>
-
 module sqide;
 
 import sqterm;
@@ -13,6 +9,7 @@ import sq.code;
 import sq.data;
 import sq.files;
 import sq.nvim;
+import sq.plugin;
 import sq.text;
 import sq.tool;
 import std;
@@ -3613,38 +3610,40 @@ void NativeCode::check_plugins() {
 }
 
 void NativeCode::try_load_library() {
-    // Plugin Sprint 3, step 1: may this app load a library pkg installed in
-    // its own files folder? sqterm's sqplugin-hello package is that library.
+    // Plugin Sprint 3: a library pkg installed in this app's own files,
+    // loaded through squared's sq.plugin as every plugin library is.
+    // sqterm's sqplugin-hello package is that library.
     const std::string title = "Load a plugin library";
     sq::files::FileSystem* files = stage_.files();
     if (files == nullptr) {
         return;
     }
-    const std::string path = files->resolve_platform_path(sq::files::FileType::Local, "usr") +
-                             "/lib/sqplugin/libsqplugin-hello.so";
-    std::error_code error;
-    if (!std::filesystem::exists(path, error)) {
-        show_note(title,
-                  "The test library is not installed. In the Terminal: pkg install "
-                  "sqplugin-hello, then :SqPluginTryLoad again.");
+    const std::filesystem::path path =
+        std::filesystem::path(files->resolve_platform_path(sq::files::FileType::Local, "usr")) /
+        "lib/sqplugin/libsqplugin-hello.so";
+    std::string detail;
+    // Kept loaded until the app exits, as every plugin library is; a second
+    // try loads the same one again (the system's loader counts it once).
+    const sq::plugin::PluginResult<sq::plugin::Library*> got = sq::plugin::load(path, &detail);
+    if (!got.has_value()) {
+        if (got.error().code == sq::plugin::PluginErrorCode::NotFound) {
+            show_note(title,
+                      "The test library is not installed. In the Terminal: pkg install "
+                      "sqplugin-hello (or pkg upgrade), then :SqPluginTryLoad again.");
+            return;
+        }
+        show_note(title, std::format("{} did not load: {}{}", path.string(), got.error().what(),
+                                     detail.empty() ? std::string{} : ": " + detail));
         return;
     }
-    // Kept loaded until the app exits, as every plugin library will be.
-    void* library = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
-    if (library == nullptr) {
-        const char* why = ::dlerror();
-        show_note(title, std::format("Android refused to load {}: {}", path,
-                                     why != nullptr ? why : "no reason given"));
-        return;
-    }
-    using Hello = const char* (*)() noexcept;
-    const auto hello = reinterpret_cast<Hello>(::dlsym(library, "sq_plugin_hello"));
-    if (hello == nullptr) {
-        show_note(title, std::format("Loaded {}, but it has no sq_plugin_hello.", path));
-        return;
-    }
+    sq::plugin::Library& library = **got;
+    const void* greeting = library.query("sqplugin-hello.greeting", 1);
     show_note(title,
-              std::format("Loaded {} from this app's files. It answered: {}", path, hello()));
+              std::format("Loaded {} from this app's files through sq.plugin (interface {}). "
+                          "It is {}, and it answered: {}",
+                          path.string(), sq::plugin::interface_version, library.id(),
+                          greeting != nullptr ? static_cast<const char*>(greeting)
+                                              : "nothing (no greeting interface)"));
 }
 
 void NativeCode::follow_plugin_run() {
