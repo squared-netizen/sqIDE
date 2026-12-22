@@ -16,6 +16,7 @@ sysroot
 runtimes
 pkg
 sqterm-tools
+sqplugin-hello
 llvm-tools
 lldb
 sqdrive

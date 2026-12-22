@@ -11,24 +11,24 @@
 #
 # Its sources, each GitHub's archive checked by its sha256: squared-pg itself
 # (its tag), and as `extra`, at the commits squared-pg pins, sqcart
-# (SQCART_VERSION: compiled in, as tools/bootstrap.sh would clone it to
+# (SQCART_VERSION: compiled in, as tools/bootstrap.lua would clone it to
 # sqcart/) and squared (SQUARED_VERSION: its templates, kits, packages and
-# assets, which bootstrap.sh would link from resources/.squared); and sqmake,
+# assets, which bootstrap.lua would link from resources/.squared); and sqmake,
 # for the build machine. Built as sqmake is: by a clang 23 for the build
 # machine (LLVM_BIN) against the sysroot and runtimes packages, with
 # squared-pg's own build.lua (packages/sqmake.sh).
 
-version=0.1.0-alpha.9
+version=0.1.0-alpha.10
 license=MIT
 file=squared-pg-$version.tar.gz
 url=https://github.com/squared-netizen/squared-pg/archive/refs/tags/v$version.tar.gz
-sha256=a68e809caf84474bc20275fe2f0978b497872e485153afba25f9ff9ff7794b17
+sha256=47508ef1fd71b4feb12014d931c0d87b5348a119e71011f940408761ac700dca
 top=squared-pg-$version
 # "SUB URL SHA256": GitHub's archive of a commit, checked by its sha256.
 extra="
 sqcart  https://github.com/squared-netizen/sqcart/archive/e8676d4c6b3187dd205f9c5f5d2fa84f060d25a3.tar.gz 6e7378061203c2ec3430c7aa91592871b67983cd97ca0e957b63fe2a871c820e
 sqmake  https://github.com/squared-netizen/sqmake/archive/refs/tags/v0.13.2.tar.gz fabb240ceb83e33ee01614fe1b631f51a262b985c05533bf12177ed2ba43febe
-squared https://github.com/squared-netizen/squared/archive/09bcaa4fdd749051664048328fe5568653f54695.tar.gz 862589ae651e656bc2c7ca2df74bfea4e55fb83c10d529020f5ba34954cb7180
+squared https://github.com/squared-netizen/squared/archive/9b5404b13f3c2fe30517f2d8f26eec68156c62f3.tar.gz 73cd7409b5eb1d0a86bf9ddb7e887fdac8440e465cc1bb3c9b36341670e6d997
 "
 depends="sysroot runtimes"
 inputs=packages/sqmake.sh
@@ -38,7 +38,7 @@ keep="bin/sqpg bin/sqcart share/squared-pg share/licenses/squared-pg"
 recipe_build() {
   . "$ROOT/packages/sqmake.sh"
   local here=${dest%/dest}
-  # The tree bootstrap.sh would assemble, in the unpacked source: sqcart/
+  # The tree bootstrap.lua would assemble, in the unpacked source: sqcart/
   # and squared's resources.
   local tree=$src
   mkdir -p "$tree/sqcart" "$here/squared"
