@@ -99,9 +99,10 @@ squared/          the squared framework's sources (MIT), for every workspace to
                   build with: share/squared/VERSION/squared (sq/build/template.lua)
 sqterm-tools/     sqterm's own: the sqterm-* commands (sqterm-launch, ...),
                   clients of the API the app serves (docs/install-api.md)
-sqplugin-hello/   sqterm's own: the smallest plugin library, for sqIDE's
-                  :SqPluginTryLoad (squared's plugin plan, Sprint 3, step 1;
-                  not in the APK: pkg install sqplugin-hello)
+sqplugin-hello/   sqterm's own: the smallest plugin library, built by
+                  squared's plugin_library (sq.plugin), for sqIDE's
+                  :SqPluginTryLoad (squared's plugin plan, Sprint 3; not in
+                  the APK: pkg install sqplugin-hello)
 neovim/           neovim 0.12.6 (Apache-2.0 and Vim): nvim, its runtime
                   files and tree-sitter parsers, its libraries built in
                   (cmake.deps, from the recipe's `extra` files); CMake on the

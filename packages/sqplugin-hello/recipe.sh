@@ -1,45 +1,55 @@
-# sqplugin-hello: the smallest plugin library, sqterm's own (hello.cpp
-# beside this). squared's plugin plan, Sprint 3, step 1: sqIDE's
-# :SqPluginTryLoad loads it from the prefix (its own files folder) to check
-# that Android lets an app load a library it installed itself.
+# sqplugin-hello: the smallest plugin library, sqterm's own (hello.cppm and
+# build.lua beside this). squared's plugin plan, Sprint 3: a library as an
+# author writes one, plain C++ in its own module, built by squared's
+# plugin_library. sqIDE's :SqPluginTryLoad loads it through sq.plugin from
+# the prefix (the app's own files folder) and shows what it answers.
 #
 #   lib/sqplugin/libsqplugin-hello.so   one exported C function,
-#                                       sq_plugin_hello; libc++ linked in
+#                                       sq_plugin_entry (squared writes it);
+#                                       its own squared (sq.plugin) and
+#                                       libc++ linked in
 #
-# Built from this repository (no source to download), as sqterm-tools is:
-# by clang 23 for the build machine, as packages/sqmake.sh's Android
-# compilers make it (libc++ linked in, 16 KB pages), against the sysroot
-# and runtimes packages. -fvisibility=hidden, libc++'s symbols kept inside
-# (--exclude-libs), and a version script that exports the entry alone:
-# libc++'s headers mark some types visible (std::format_error's type
-# info), which the first two leave in the dynamic symbol table.
+# Built by sqmake from packages/sqplugin-hello/build.lua (packages/sqmake.sh),
+# as pkg is: the sqmake on PATH, and clang 23 for the build machine against
+# the sysroot and runtimes packages (libc++ linked in, 16 KB pages), against
+# the squared sqterm carries (SQUARED_REV). plugin_library links it with a
+# version script that exports the entry alone and keeps libc++'s symbols
+# inside (--exclude-libs).
 
-version=1
+version=2
 license="sqterm's own"
 file=
 top=
 depends="sysroot runtimes"
-inputs="packages/sqplugin-hello/hello.cpp packages/sqmake.sh"
+# squared changes only by tools/vendor_framework.sh, which writes SQUARED_REV.
+inputs="packages/sqplugin-hello/hello.cppm packages/sqplugin-hello/build.lua packages/sqmake.sh
+        SQUARED_REV squared/build/squared.lua squared/build/toolchain.lua"
 keep="lib/sqplugin/libsqplugin-hello.so"
 # Installed by pkg (pkg install sqplugin-hello), not carried in the APK.
 bundled=no
 
 recipe_build() {
-  local here=$PWD out=$dest$SQ_PREFIX/lib/sqplugin cxx ldflags=
+  . "$ROOT/packages/sqmake.sh"
+  local here=${dest%/dest} out=$dest$SQ_PREFIX/lib/sqplugin
+  sq_path_sqmake
   if [ -n "$SQ_HOST_TRIPLE" ]; then
-    . "$ROOT/packages/sqmake.sh"
     sq_android_tools
-    cxx=$SQ_TOOLS/clang++
   else
-    # sqterm's host harness: this machine's clang and libc++.
-    printf '#!/bin/sh\nexec %s "$@"\n' "${CXX:-clang++}" > "$here/clang++"
-    chmod +x "$here/clang++"
-    cxx=$here/clang++
-    ldflags="-stdlib=libc++ -static-libstdc++"
+    # sqterm's host harness: this machine's clang and libc++ (23, for
+    # import std), the std module its libc++'s manifest names.
+    SQ_TOOLS=$here/tools
+    mkdir -p "$SQ_TOOLS"
+    printf '#!/bin/sh\nexec %s "$@"\n' "${CXX:-clang++}" > "$SQ_TOOLS/clang++"
+    printf '#!/bin/sh\nexec %s "$@"\n' "${CC:-clang}" > "$SQ_TOOLS/clang"
+    chmod +x "$SQ_TOOLS/clang++" "$SQ_TOOLS/clang"
+    SQ_STD_CPPM=
   fi
+  SQ_BUILD_FILE=packages/sqplugin-hello/build.lua sq_android_build "$ROOT" "$here/obj" libsqplugin-hello.so
   mkdir -p "$out"
-  printf '{ global: sq_plugin_hello; local: *; };\n' > "$here/exports.map"
-  "$cxx" -std=c++23 -stdlib=libc++ -O2 -Wall -Wextra -fPIC -fvisibility=hidden -shared \
-    "$ROOT/packages/sqplugin-hello/hello.cpp" $ldflags \
-    -Wl,--exclude-libs,ALL -Wl,--version-script="$here/exports.map" -Wl,--no-undefined -o "$out/libsqplugin-hello.so"
+  cp "$here/obj/libsqplugin-hello.so" "$out/libsqplugin-hello.so"
+  # The entry alone in its dynamic symbols: nothing of its squared or libc++.
+  local exported= name
+  while read -r _ _ name; do exported="$exported${exported:+ }$name"; done \
+    < <("$SQ_LLVM/llvm-nm" -D --defined-only "$out/libsqplugin-hello.so")
+  [ "$exported" = sq_plugin_entry ] || { echo "libsqplugin-hello.so exports more than sq_plugin_entry: $exported" >&2; return 1; }
 }
