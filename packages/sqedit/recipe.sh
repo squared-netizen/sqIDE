@@ -1,4 +1,4 @@
-# sqedit 0.4.0: a text tool on parsing expression grammars, MIT. What sed,
+# sqedit 0.4.1: a text tool on parsing expression grammars, MIT. What sed,
 # grep and awk did in squared's and sqterm's builds and scripts: match,
 # pick, lines, sub, wrap and json, each with a count it can be held to.
 # squared's build needs it (build/common.mk), so it is in the APK.
@@ -13,15 +13,15 @@
 # in its repository. GitHub's archive of its tag, checked by its sha256 (an
 # archive, not a clone: a git source takes no `extra`).
 
-version=0.4.0
+version=0.4.1
 license=MIT
 file=sqedit-$version.tar.gz
 url=https://github.com/squared-netizen/sqedit/archive/refs/tags/v$version.tar.gz
-sha256=6137e0fac3e2d01a585dc359059fa1a1fe051e7464e6c97881d204a65ca7ef56
+sha256=079b9885ccc2925c4333fa0dcb4923f18bb8fa0b87d4652fe83c379db028a28c
 top=sqedit-$version
 # "SUB URL SHA256": sqmake, for the build machine (its tools/bootstrap.sh).
 extra="
-sqmake https://github.com/squared-netizen/sqmake/archive/refs/tags/v0.12.0.tar.gz 2d9f540d41cff5fd320d6e039126fd979502e0026eac99d42414cfc19ae336ff
+sqmake https://github.com/squared-netizen/sqmake/archive/refs/tags/v0.13.3.tar.gz 5dca3f88e79d023f65782fc14f548a636c34daabd3e53331d91ec8b96d6befd9
 "
 depends="sysroot runtimes"
 inputs=packages/sqmake.sh
@@ -45,5 +45,7 @@ recipe_after() {
   mkdir -p "$to"
   cp "$src/LICENSE" "$to/LICENSE"
   cp "$src/third_party/squared-data/LICENSE" "$to/squared-data.LICENSE"
+  cp "$src/third_party/squared-lua/lua/LICENSE" "$to/lua.LICENSE"
+  cp "$src/third_party/squared-lua/LICENSE" "$to/squared-lua.LICENSE"
   cp "$src/third_party/yyjson-0.12.0/LICENSE" "$to/yyjson.LICENSE"
 }
