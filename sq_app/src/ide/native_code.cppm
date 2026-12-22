@@ -613,9 +613,9 @@ private:
     void stop_plugins();
     /// Each plugin asked `health` (:SqPluginCheck).
     void check_plugins();
-    /// Loads sqterm's sqplugin-hello library from the prefix and shows its
-    /// answer (:SqPluginTryLoad): whether Android lets this app load a
-    /// library it installed itself (plugin Sprint 3, step 1).
+    /// Loads sqterm's sqplugin-hello library from the prefix through
+    /// sq.plugin and shows its answer (:SqPluginTryLoad): its id and its
+    /// greeting, a later interface asked for by name (plugin Sprint 3).
     void try_load_library();
     /// A refactor being made (replace.apply): the moves to follow once done.
     struct RefactorMade {
@@ -727,6 +727,12 @@ private:
     std::uint64_t ghost_version_ = 0;
     /// nvim's command line, its last message, or its mode's: over the tabs.
     sq::gui::Label* status_ = nullptr;
+    /// nvim's command line while one is open (`:`, `/`, a prompt), in the
+    /// status line's place: a read-only field that shows nvim's cursor,
+    /// selects and copies, and sends a paste to nvim.
+    sq::gui::TextField* cmdline_ = nullptr;
+    /// A paste from the command line's menu, sent to nvim as typed.
+    static void cmdline_pasted(void* context, sq::gui::TextField& field, std::string_view text);
     std::int64_t completion_asked_ = 0;
     std::int64_t completion_shown_ = 0;
     std::string completion_word_;

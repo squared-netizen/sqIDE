@@ -2,10 +2,6 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 
-module;
-
-#include <dlfcn.h>
-
 module sqide;
 
 import sqterm;
@@ -13,6 +9,7 @@ import sq.code;
 import sq.data;
 import sq.files;
 import sq.nvim;
+import sq.plugin;
 import sq.text;
 import sq.tool;
 import std;
@@ -1008,6 +1005,13 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     auto status = std::make_unique<sq::gui::Label>();
     status->set_visible(false);
     status_ = &static_cast<sq::gui::Label&>(add_actor(std::move(status)));
+    auto cmdline = std::make_unique<sq::gui::TextField>();
+    cmdline->set_read_only(true);
+    cmdline->set_caret_shown(true);
+    cmdline->set_clipboard(stage.clipboard());
+    cmdline->set_on_paste(&NativeCode::cmdline_pasted, nullptr);
+    cmdline->set_visible(false);
+    cmdline_ = &static_cast<sq::gui::TextField&>(add_actor(std::move(cmdline)));
     make_symbols();
     make_key_row();
     make_debug_row();
@@ -1556,9 +1560,13 @@ void NativeCode::apply_pending() {
 
 void NativeCode::show_note(const std::string& title, const std::string& text) {
     auto sheet = new_sheet(title);
-    auto label = std::make_unique<sq::gui::Label>(text);
-    label->set_overflow(sq::gui::TextOverflow::wrap);
-    sheet->body().add(std::move(label)).fill_x().grow_x().pad(4.0F);
+    // Text to read and copy: a hold selects, lifting copies (an error's
+    // words, a path), as Home's output.
+    auto note = std::make_unique<sq::gui::SelectableText>(text);
+    note->set_clipboard(stage_.clipboard());
+    auto pane = std::make_unique<sq::gui::ScrollPane>();
+    static_cast<void>(pane->set_content(std::move(note)));
+    sheet->body().add(std::move(pane)).fill_x().grow_x().pad(4.0F);
     show_closable(std::move(sheet));
 }
 
@@ -2511,10 +2519,33 @@ vim.keymap.set({ 'i', 's' }, '<M-h>', jump(-1, '<M-h>'), { expr = true })
     status_messages_ = grid.messages_version();
     status_said_ = said_;
     std::string said;
-    if (grid.cmdline().shown) {
-        said = grid.cmdline().first + grid.cmdline().prompt + grid.cmdline().text;
-    } else if (!grid.messages().empty() &&
-               (keys == message_keys_ || grid.messages().back().kind == "return_prompt")) {
+    const sq::nvim::NvimCmdline& cmdline = grid.cmdline();
+    if (cmdline.shown) {
+        // In a field of its own: nvim's cursor shown, selectable and copyable.
+        const std::string line =
+            cmdline.first + cmdline.prompt +
+            std::string(static_cast<std::size_t>(std::max<std::int64_t>(cmdline.indent, 0)), ' ') +
+            cmdline.text;
+        const std::size_t cursor =
+            line.size() - cmdline.text.size() + std::min(cmdline.cursor, cmdline.text.size());
+        show_status({});
+        if (line != cmdline_->text() || !cmdline_->visible()) {
+            cmdline_->set_text(line);
+            cmdline_->set_visible(true);
+            invalidate_layout();
+        }
+        if (!cmdline_->has_selection()) {
+            cmdline_->set_cursor(cursor);
+        }
+        status_vim_ = vim;
+        return;
+    }
+    if (cmdline_->visible()) {
+        cmdline_->set_visible(false);
+        invalidate_layout();
+    }
+    if (!grid.messages().empty() &&
+        (keys == message_keys_ || grid.messages().back().kind == "return_prompt")) {
         said = grid.messages().back().text;
     } else if (!said_.empty()) {
         said = said_;  // a save of the view's own that failed (a close's)
@@ -2525,8 +2556,25 @@ vim.keymap.set({ 'i', 's' }, '<M-h>', jump(-1, '<M-h>'), { expr = true })
     status_vim_ = vim;  // after show_status, which forgets it
 }
 
+void NativeCode::cmdline_pasted(void* /*context*/, sq::gui::TextField& /*field*/,
+                                std::string_view text) {
+    OpenFiles* files = current();
+    if (files == nullptr || files->vim == nullptr || text.empty()) {
+        return;
+    }
+    // One line: a line break would run the command half typed.
+    std::string line(text);
+    std::ranges::replace(line, '\n', ' ');
+    std::erase(line, '\r');
+    static_cast<void>(files->vim->text(line, {}));
+}
+
 void NativeCode::show_status(const std::string& said) {
     status_vim_ = nullptr;  // another line, maybe: nvim's is built again next
+    if (cmdline_->visible()) {
+        cmdline_->set_visible(false);  // nvim's command line shows again if still open
+        invalidate_layout();
+    }
     if (said != status_->text() || said.empty() == status_->visible()) {
         status_->set_text(said);
         status_->set_visible(!said.empty());
@@ -3562,38 +3610,40 @@ void NativeCode::check_plugins() {
 }
 
 void NativeCode::try_load_library() {
-    // Plugin Sprint 3, step 1: may this app load a library pkg installed in
-    // its own files folder? sqterm's sqplugin-hello package is that library.
+    // Plugin Sprint 3: a library pkg installed in this app's own files,
+    // loaded through squared's sq.plugin as every plugin library is.
+    // sqterm's sqplugin-hello package is that library.
     const std::string title = "Load a plugin library";
     sq::files::FileSystem* files = stage_.files();
     if (files == nullptr) {
         return;
     }
-    const std::string path = files->resolve_platform_path(sq::files::FileType::Local, "usr") +
-                             "/lib/sqplugin/libsqplugin-hello.so";
-    std::error_code error;
-    if (!std::filesystem::exists(path, error)) {
-        show_note(title,
-                  "The test library is not installed. In the Terminal: pkg install "
-                  "sqplugin-hello, then :SqPluginTryLoad again.");
+    const std::filesystem::path path =
+        std::filesystem::path(files->resolve_platform_path(sq::files::FileType::Local, "usr")) /
+        "lib/sqplugin/libsqplugin-hello.so";
+    std::string detail;
+    // Kept loaded until the app exits, as every plugin library is; a second
+    // try loads the same one again (the system's loader counts it once).
+    const sq::plugin::PluginResult<sq::plugin::Library*> got = sq::plugin::load(path, &detail);
+    if (!got.has_value()) {
+        if (got.error().code == sq::plugin::PluginErrorCode::NotFound) {
+            show_note(title,
+                      "The test library is not installed. In the Terminal: pkg install "
+                      "sqplugin-hello (or pkg upgrade), then :SqPluginTryLoad again.");
+            return;
+        }
+        show_note(title, std::format("{} did not load: {}{}", path.string(), got.error().what(),
+                                     detail.empty() ? std::string{} : ": " + detail));
         return;
     }
-    // Kept loaded until the app exits, as every plugin library will be.
-    void* library = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
-    if (library == nullptr) {
-        const char* why = ::dlerror();
-        show_note(title, std::format("Android refused to load {}: {}", path,
-                                     why != nullptr ? why : "no reason given"));
-        return;
-    }
-    using Hello = const char* (*)() noexcept;
-    const auto hello = reinterpret_cast<Hello>(::dlsym(library, "sq_plugin_hello"));
-    if (hello == nullptr) {
-        show_note(title, std::format("Loaded {}, but it has no sq_plugin_hello.", path));
-        return;
-    }
+    sq::plugin::Library& library = **got;
+    const void* greeting = library.query("sqplugin-hello.greeting", 1);
     show_note(title,
-              std::format("Loaded {} from this app's files. It answered: {}", path, hello()));
+              std::format("Loaded {} from this app's files through sq.plugin (interface {}). "
+                          "It is {}, and it answered: {}",
+                          path.string(), sq::plugin::interface_version, library.id(),
+                          greeting != nullptr ? static_cast<const char*>(greeting)
+                                              : "nothing (no greeting interface)"));
 }
 
 void NativeCode::follow_plugin_run() {
@@ -5569,7 +5619,7 @@ void NativeCode::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     for (sq::gui::Widget* strip :
          {static_cast<sq::gui::Widget*>(key_row_), static_cast<sq::gui::Widget*>(symbols_),
           static_cast<sq::gui::Widget*>(tabs_), static_cast<sq::gui::Widget*>(debug_row_),
-          static_cast<sq::gui::Widget*>(status_)}) {
+          static_cast<sq::gui::Widget*>(status_), static_cast<sq::gui::Widget*>(cmdline_)}) {
         if (!strip->visible()) {
             continue;
         }
@@ -5625,7 +5675,8 @@ void NativeCode::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, flo
          {static_cast<const sq::gui::Widget*>(key_row_),
           static_cast<const sq::gui::Widget*>(symbols_), static_cast<const sq::gui::Widget*>(tabs_),
           static_cast<const sq::gui::Widget*>(debug_row_),
-          static_cast<const sq::gui::Widget*>(status_)}) {
+          static_cast<const sq::gui::Widget*>(status_),
+          static_cast<const sq::gui::Widget*>(cmdline_)}) {
         if (strip->visible()) {
             paint_background(painter, skin,
                              {stage_x, stage_y + strip->y(), width(), strip->height()});
