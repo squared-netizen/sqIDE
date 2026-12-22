@@ -64,10 +64,10 @@ sqdrive/          sqdrive 0.5.0 (MIT): the Virtual Cartridge Drive's tool, a
 apkpack/          apkpack 0.2.0 (MIT): the APK built and signed with no Java
                   and no Android SDK (make's SQ_PACKER=apkpack); C++23
                   modules, built as sqdrive is
-sqedit/           sqedit 0.4.0 (MIT): the text tool squared's build and
+sqedit/           sqedit 0.4.1 (MIT): the text tool squared's build and
                   sqterm's scripts use in place of sed, grep and awk; C++23
                   modules, built as sqdrive is
-sqmake/           sqmake 0.11.0 (MIT): the SDK's build system, build.lua in
+sqmake/           sqmake 0.13.3 (MIT): the SDK's build system, build.lua in
                   Lua 5.4; finds the toolchain itself from squared's
                   build/toolchain.lua (sqmake toolchain); C++23 modules,
                   built as sqdrive is

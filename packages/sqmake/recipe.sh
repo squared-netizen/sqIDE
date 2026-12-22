@@ -1,4 +1,4 @@
-# sqmake 0.13.2: the squared SDK's build system, MIT. It builds what a
+# sqmake 0.13.3: the squared SDK's build system, MIT. It builds what a
 # project's build.lua describes, on its own: no make files, no shell. It
 # finds the SDK's toolchain itself from squared's build/toolchain.lua
 # (`sqmake toolchain` says what it found, or exactly what is missing).
@@ -13,7 +13,7 @@
 # the same clone. Lua, squared's sq.data and yyjson are vendored in its
 # repository. A git source: the tag's commit is in sources.lock.
 
-version=0.13.2
+version=0.13.3
 license=MIT
 git=https://github.com/squared-netizen/sqmake
 tag=v$version
@@ -41,7 +41,8 @@ recipe_after() {
   local to=share/licenses/sqmake
   mkdir -p "$to"
   cp "$src/LICENSE" "$to/LICENSE"
-  cp "$src/third_party/lua/LICENSE" "$to/lua.LICENSE"
+  cp "$src/third_party/squared-lua/lua/LICENSE" "$to/lua.LICENSE"
+  cp "$src/third_party/squared-lua/LICENSE" "$to/squared-lua.LICENSE"
   cp "$src/third_party/squared-data/LICENSE" "$to/squared-data.LICENSE"
   cp "$src/third_party/yyjson-0.12.0/LICENSE" "$to/yyjson.LICENSE"
 }
