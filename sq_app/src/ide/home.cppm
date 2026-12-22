@@ -152,8 +152,9 @@ private:
     sq::gui::Label* message_label_ = nullptr;
     sq::gui::Label* state_label_ = nullptr;
     sq::gui::Label* command_label_ = nullptr;
-    // The output: wrapped, never cut; a tap opens a problem's line, a hold
-    // selects and lifting copies. It follows the end until a finger scrolls
+    // The output: wrapped, never cut; a tap opens a problem's line; it
+    // selects as every squared text does (a hold, handles, a tap to grow,
+    // Copy in the menu). It follows the end until a finger scrolls
     // it back, and again once it is back at the end.
     sq::gui::ScrollPane* output_pane_ = nullptr;
     sq::gui::SelectableText* output_text_ = nullptr;

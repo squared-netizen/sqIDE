@@ -141,6 +141,7 @@ local tests = {
             "-DOTHER_INTERFACE_PLUGIN=\"" .. here .. "/" .. other_interface_plugin .. "\"",
             "-DNO_ENTRY_PLUGIN=\"" .. here .. "/" .. no_entry_plugin .. "\"",
             "-DNOT_A_LIBRARY=\"" .. here .. "/" .. not_a_library .. "\""}},
+  {"lua", "sandbox_test", {"lua"}},
 
   {"dev", "dev_log_test", {"dev"}},
   {"dev", "frame_allocations_test", {"dev"}},
@@ -193,6 +194,7 @@ local tests = {
   {"gui", "number_field_test", {"gui"}},
   {"gui", "help_marker_test", {"gui"}},
   {"gui", "selectable_text_test", {"gui"}},
+  {"gui", "text_selection_test", {"gui"}},
   {"gui", "tabbed_pane_test", {"gui"}},
   {"gui", "redraw_test", {"gui"}},
   {"gui", "card_test", {"gui"}},
