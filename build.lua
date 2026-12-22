@@ -32,7 +32,7 @@ app = {
   -- (Code without Vim keys: sq_app/src/ide/native_code.cpp), and sq.text
   -- (its Find with a pattern), and sq.tool (:SqRefactor asks sqedit), and
   -- sq.declare (what plugins declare, merged), and sq.plugin (the
-  -- libraries plugins carry, loaded into the app).
+  -- libraries plugins carry, loaded into the app: sq_app/src/ide/libraries.cpp).
   libraries = {"settings", "icons", "nvim", "code", "text", "tool", "declare", "plugin"},
 }
 local built = include("sq/build/template.lua")

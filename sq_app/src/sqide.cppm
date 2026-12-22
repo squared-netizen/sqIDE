@@ -39,6 +39,7 @@ export import :editor;
 export import :file_tree;
 export import :commands;
 export import :plugins;
+export import :libraries;
 export import :native_code;
 export import :code_editor;
 export import :settings_edit;
