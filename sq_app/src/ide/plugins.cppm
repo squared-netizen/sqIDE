@@ -91,6 +91,14 @@ public:
     /// Plugin `id`'s declared settings as their values, by their own names
     /// (without `plugin.<id>.`), for a call's `context`. UI thread.
     [[nodiscard]] sq::data::JsonValue settings_of(std::string_view id) const;
+    /// Plugin `id`'s own folder (Settings::plugin_data), a Local path the
+    /// file system resolves: named in a call's `context` as `data`. Remove
+    /// deletes it. Empty before watch(), or for an id no folder can have.
+    [[nodiscard]] std::string data_of(std::string_view id) const;
+    /// What opening `path` should say when a removed plugin made files of
+    /// its kind (Settings::removed_kind): which plugin, and how to bring it
+    /// back; empty otherwise.
+    [[nodiscard]] std::string made_by(std::string_view path) const;
 
 private:
     /// An answer being asked for: the worker's until `done`, then the UI thread's.

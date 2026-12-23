@@ -590,6 +590,8 @@ private:
     std::size_t own_commands_ = 0;
     /// The plugin catalog's version the commands were last taken from.
     std::uint64_t plugins_seen_ = 0;
+    /// The file last checked for a removed plugin's kind (PluginCatalog::made_by).
+    std::string made_by_seen_;
     /// In the code's place while shown (Commands, at the right drawer's foot).
     CommandsPane* commands_pane_ = nullptr;
     /// The problems list as a tab of its own (Settings, Code), in the code's place.

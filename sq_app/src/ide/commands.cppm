@@ -100,6 +100,9 @@ void open_command(sq::gui::Widget& owner, sq::Stage& stage, const std::string& l
 /// The pins, Ex lines, in their order.
 [[nodiscard]] std::vector<std::string> pinned_lines();
 void pin_lines(const std::vector<std::string>& lines);
+/// Every pin that runs one of `commands` (Ex names, without ':') unpinned:
+/// a removed plugin's go with it.
+void unpin_commands(const std::vector<std::string>& commands);
 
 /// Where the pane's line goes: nvim's command line, or sqIDE's own
 /// commands alone (Vim keys off).

@@ -3476,6 +3476,13 @@ void NativeCode::follow_plugins() {
         show_status(news);
     }
     PluginCatalog& catalog = PluginCatalog::the();
+    // A file of a kind a removed plugin made says so, once, when shown.
+    if (const OpenFile* shown = shown_file(); shown != nullptr && shown->path != made_by_seen_) {
+        made_by_seen_ = shown->path;
+        if (std::string note = catalog.made_by(shown->path); !note.empty()) {
+            show_status(note);
+        }
+    }
     catalog.set_workspace(shown_workspace);  // its own plugins/, read when it changes
     static_cast<void>(catalog.follow());
     if (catalog.asking()) {
@@ -3535,6 +3542,13 @@ void NativeCode::run_plugin(const PluginCommand& command, std::string_view line)
         {"workspace", sq::data::JsonValue(shown_workspace)},
         {"settings", PluginCatalog::the().settings_of(command.id)},
     };
+    // Its own folder, the one place it keeps files: Remove deletes it.
+    if (sq::files::FileSystem* files = stage_.files(); files != nullptr) {
+        if (const std::string data = PluginCatalog::the().data_of(command.id); !data.empty()) {
+            context.emplace("data", sq::data::JsonValue(files->resolve_platform_path(
+                                        sq::files::FileType::Local, data)));
+        }
+    }
     if (const OpenFile* shown = shown_file(); shown != nullptr && view_->model() != nullptr) {
         const sq::gui::TextPosition caret = view_->caret();
         context.emplace("file", sq::data::JsonValue(workspace_name(shown->path)));

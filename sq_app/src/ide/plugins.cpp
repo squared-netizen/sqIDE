@@ -182,9 +182,45 @@ void PluginCatalog::watch(sq::Settings& settings) {
             }
         },
         &settings);
+    // Remove leaves nothing: pins to its commands, its off-list line and
+    // its library go with it (told before the plugins changed, while its
+    // commands are still in the catalog).
+    settings.set_plugin_removed([](void*, const sq::RemovedPlugin& removed) noexcept {
+        try {
+            std::vector<std::string> gone;
+            for (const PluginCommand& command : the().commands()) {
+                if (command.id == removed.id) {
+                    gone.push_back(command.ex);
+                }
+            }
+            unpin_commands(gone);
+            PluginLibraries::the().removed(removed);
+        } catch (...) {
+            // No memory: what it left stays, as before Remove did this.
+        }
+    });
     std::vector<sq::PluginName> plugins = settings.plugins();
     PluginLibraries::the().load(plugins);
     ask(std::move(plugins));
+}
+
+std::string PluginCatalog::data_of(std::string_view id) const {
+    return settings_ != nullptr ? settings_->plugin_data(id) : std::string();
+}
+
+std::string PluginCatalog::made_by(std::string_view path) const {
+    const std::string extension = std::filesystem::path(path).extension().string();
+    if (settings_ == nullptr || extension.empty()) {
+        return {};
+    }
+    const std::optional<sq::FileKindOwner> owner = settings_->removed_kind(extension);
+    if (!owner.has_value()) {
+        return {};
+    }
+    return std::format(
+        "{} made this kind of file, and it is no longer imported: Settings, Plugins, "
+        "Import a plugin... brings it back.",
+        owner->title);
 }
 
 namespace {

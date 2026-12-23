@@ -58,6 +58,11 @@ public:
     /// loaded nor off; one no longer among them stays loaded, and is said.
     void load(const std::vector<sq::PluginName>& plugins);
 
+    /// Remove took `plugin` (Settings' set_plugin_removed): its line in the
+    /// off list cleared, and its library's package removed with pkg through
+    /// the Runner when no kept plugin names it. What happened is said.
+    void removed(const sq::RemovedPlugin& plugin);
+
     /// :SqPluginOn `id`: back on, and loaded now if its plugin names a
     /// library. What happened, for the status line.
     [[nodiscard]] std::string turn_on(std::string_view id);

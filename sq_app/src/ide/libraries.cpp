@@ -2,6 +2,7 @@
 
 module sqide;
 
+import sq.data;
 import sq.plugin;
 import sq.settings;
 import sq.stage;
@@ -179,6 +180,49 @@ std::string PluginLibraries::turn_on(std::string_view id) {
         return take_news();
     }
     return std::format("{}'s library is on and loaded.", plugin->title);
+}
+
+void PluginLibraries::removed(const sq::RemovedPlugin& plugin) {
+    if (const auto at = std::ranges::find(off_, plugin.id); at != off_.end()) {
+        off_.erase(at);
+        keep_off();
+    }
+    if (plugin.library.empty()) {
+        return;  // none, or another kept plugin still loads it
+    }
+    const std::string by_hand =
+        std::format("pkg remove {} in the terminal removes it.", plugin.library);
+    if (stage_ == nullptr) {
+        say(std::format("{}'s library is still installed: {}", plugin.title, by_hand));
+        return;
+    }
+    // The Runner runs one command at a time: a build running keeps it.
+    auto& t = stage_->telegraph();
+    if (const auto shot = t.snapshot(addresses::output)) {
+        const auto parsed = sq::data::parse_json(std::string_view(
+            reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()));
+        const sq::data::JsonValue* state = parsed.has_value() ? parsed->find("state") : nullptr;
+        if (state != nullptr && state->string_if() != nullptr && *state->string_if() == "running") {
+            say(std::format("{}'s library is still installed while a command runs: {}",
+                            plugin.title, by_hand));
+            return;
+        }
+    }
+    const sq::data::JsonValue request(sq::data::JsonValue::Object{
+        {"cwd", sq::data::JsonValue(prefix_.string())},
+        {"argv",
+         sq::data::JsonValue(sq::data::JsonValue::Array{sq::data::JsonValue(std::string("pkg")),
+                                                        sq::data::JsonValue(std::string("remove")),
+                                                        sq::data::JsonValue(plugin.library)})},
+        {"title", sq::data::JsonValue(std::format("Remove {}", plugin.library))}});
+    const sq::data::JsonWriteResult text = sq::data::write_json(request);
+    if (!text.has_value() ||
+        t.do_(addresses::run, std::string_view(*text)).result != sq::messaging::SendResult::sent) {
+        say(std::format("{}'s library is still installed: {}", plugin.title, by_hand));
+        return;
+    }
+    say(std::format("{} is removed, and pkg removes its library ({}).", plugin.title,
+                    plugin.library));
 }
 
 std::string PluginLibraries::take_news() {
