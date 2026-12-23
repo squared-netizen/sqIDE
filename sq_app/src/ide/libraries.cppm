@@ -13,6 +13,9 @@
 // drawn after the loads clears it (Stage::after_next_frame). A start that
 // finds it knows the last one crashed while that library loaded, leaves it
 // off, and says so in Code's status line; :SqPluginOn turns it back on.
+// Which are off is squared's PluginSwitches (an id a line, or every one:
+// :SqPluginsOff), and two starts in a row that did not start cleanly
+// (squared's StartStreak) offer :SqPluginsOff.
 //
 // All of it is the UI thread's.
 
@@ -74,8 +77,16 @@ public:
 
     /// The libraries loaded, in the order they were.
     [[nodiscard]] const std::vector<LoadedLibrary>& loaded() const noexcept { return loaded_; }
-    /// The plugins whose libraries are off, by id.
-    [[nodiscard]] const std::vector<std::string>& off() const noexcept { return off_; }
+    /// The plugins whose libraries are off by themselves, by id.
+    [[nodiscard]] const std::vector<std::string>& off() const noexcept {
+        static const std::vector<std::string> none;
+        return switches_ ? switches_->ids() : none;
+    }
+    /// Whether every plugin is off (:SqPluginsOff): no commands, no library.
+    [[nodiscard]] bool all_off() const noexcept { return switches_ && switches_->all_off(); }
+    /// :SqPluginsOff and :SqPluginsOn: kept for the next start. What
+    /// happened, for the status line.
+    [[nodiscard]] std::string set_all_off(bool off);
 
     /// Where a package's library is: `prefix`/lib/sqplugin/lib`package`.so.
     [[nodiscard]] static std::filesystem::path path_of(const std::filesystem::path& prefix,
@@ -86,15 +97,14 @@ private:
     bool load_one(const sq::PluginName& plugin);
     /// The marker cleared once the frame after the loads is drawn.
     static void drawn(void* context) noexcept;
-    void keep_off() const;
     void say(std::string line);
 
     sq::Stage* stage_ = nullptr;
     std::filesystem::path prefix_;
-    std::filesystem::path off_file_;
     std::optional<sq::plugin::SafeStart> marker_;
     std::vector<LoadedLibrary> loaded_;
-    std::vector<std::string> off_;
+    std::optional<sq::plugin::PluginSwitches> switches_;
+    std::optional<sq::plugin::StartStreak> streak_;
     /// The plugins seen last, for turn_on and for one removed.
     std::vector<sq::PluginName> plugins_;
     std::string news_;

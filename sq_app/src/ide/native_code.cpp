@@ -3406,6 +3406,17 @@ void NativeCode::make_commands() {
                                    : line.substr(from, line.find_last_not_of(" \t") + 1 - from));
              }},
         {"SqPluginTryLoad", [this] { try_load_library(); }},
+        // Every plugin off, kept for the next start; and back on.
+        {"SqPluginsOff",
+         [this] {
+             show_status(PluginLibraries::the().set_all_off(true));
+             PluginCatalog::the().reload();
+         }},
+        {"SqPluginsOn",
+         [this] {
+             show_status(PluginLibraries::the().set_all_off(false));
+             PluginCatalog::the().reload();
+         }},
         // A plugin's library the last start crashed in, back on (its id;
         // nothing: which are off).
         {.name = "SqPluginOn",

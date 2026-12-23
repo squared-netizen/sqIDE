@@ -171,12 +171,9 @@ PluginCatalog& PluginCatalog::the() {
 void PluginCatalog::watch(sq::Settings& settings) {
     settings_ = &settings;
     settings.set_plugins_changed(
-        [](void* context) noexcept {
-            auto* settings = static_cast<sq::Settings*>(context);
+        [](void* /*context*/) noexcept {
             try {
-                std::vector<sq::PluginName> plugins = settings->plugins();
-                PluginLibraries::the().load(plugins);  // the imported ones' libraries
-                the().ask(std::move(plugins));
+                the().reload();
             } catch (...) {
                 // No memory or no thread: the plugins as they were offered.
             }
@@ -199,8 +196,17 @@ void PluginCatalog::watch(sq::Settings& settings) {
             // No memory: what it left stays, as before Remove did this.
         }
     });
-    std::vector<sq::PluginName> plugins = settings.plugins();
-    PluginLibraries::the().load(plugins);
+    reload();
+}
+
+void PluginCatalog::reload() {
+    if (settings_ == nullptr) {
+        return;
+    }
+    // Every plugin off (:SqPluginsOff): none asked, none loaded.
+    std::vector<sq::PluginName> plugins =
+        PluginLibraries::the().all_off() ? std::vector<sq::PluginName>{} : settings_->plugins();
+    PluginLibraries::the().load(plugins);  // the imported ones' libraries
     ask(std::move(plugins));
 }
 
@@ -302,8 +308,11 @@ void PluginCatalog::ask(std::vector<sq::PluginName> plugins) {
         }
     }
     answer->plugins = std::move(plugins);
-    // The workspace's own, after: read here, as they are small.
-    for (sq::PluginName& own : workspace_plugins(workspace_, answer->failures)) {
+    // The workspace's own, after: read here, as they are small (none while
+    // every plugin is off).
+    for (sq::PluginName& own :
+         PluginLibraries::the().all_off() ? std::vector<sq::PluginName>{}
+                                          : workspace_plugins(workspace_, answer->failures)) {
         answer->plugins.push_back(std::move(own));
     }
     if (undeclared.empty()) {

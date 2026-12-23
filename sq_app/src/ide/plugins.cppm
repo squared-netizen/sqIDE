@@ -64,6 +64,11 @@ public:
     /// Read again whenever `settings`' plugins change, and now. On the UI thread.
     void watch(sq::Settings& settings);
 
+    /// The imported plugins asked again, and their libraries loaded; none
+    /// while every plugin is off (:SqPluginsOff). What a change in Settings'
+    /// plugins does, and :SqPluginsOn.
+    void reload();
+
     /// What `plugins` declare, in place of the last answer (one still being
     /// asked for is dropped when it comes); those that declare nothing are
     /// asked once, off the UI thread, and their answers kept (follow()).
