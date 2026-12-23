@@ -42,10 +42,15 @@ bundled=no
 keep="bin lib/clang share/licenses/llvm"
 
 # What is built and installed: the driver (bin/llvm) and the tools linked to
-# it, clang's builtin headers. Not the rest of clang's tools, each a full
-# static binary of its own (clang-repl alone was 91 MB): the first build
-# installed everything and came to 130 MB packed.
-components="llvm-driver;clang;clang-resource-headers;lld;clang-format;clang-scan-deps"
+# it, clang's builtin headers, and its HLSL headers (hlsl.h, hlsl/ and the
+# two files tablegen makes for them), without which `clang --driver-mode=dxc`
+# stops at "'hlsl.h' file not found" (Jesse's phone, 2026-12-23): LLVM keeps
+# them out of clang-resource-headers, in a component of their own. Not the
+# rest of clang's tools, each a full static binary of its own (clang-repl
+# alone was 91 MB): the first build installed everything and came to 130 MB
+# packed.
+components="llvm-driver;clang;clang-resource-headers;hlsl-resource-headers;lld"
+components="$components;clang-format;clang-scan-deps"
 components="$components;llvm-ar;llvm-nm;llvm-objcopy;llvm-objdump;llvm-readobj"
 components="$components;llvm-symbolizer;llvm-size;llvm-strings;llvm-cxxfilt"
 
@@ -140,6 +145,11 @@ HLSL
 }
 
 recipe_after() {
+  # Shaders need hlsl.h where clang looks for its own headers.
+  ls lib/clang/*/include/hlsl.h lib/clang/*/include/hlsl/hlsl_alias_intrinsics_gen.inc >/dev/null || {
+    echo "llvm: no HLSL headers installed (hlsl-resource-headers)" >&2
+    return 1
+  }
   # Links for other systems' toolchains (Windows, macOS, WebAssembly) the
   # components bring, and git-clang-format (Python and git, not here).
   rm -f bin/clang-cl bin/lld-link bin/ld64.lld bin/wasm-ld bin/llvm-lib bin/llvm-dlltool \
