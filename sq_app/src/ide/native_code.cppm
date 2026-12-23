@@ -614,8 +614,33 @@ private:
     std::vector<std::pair<std::shared_ptr<PluginRun>, std::jthread>> plugin_runs_;
     /// Each running plugin command stopped (:SqPluginStop).
     void stop_plugins();
-    /// Each plugin asked `health` (:SqPluginCheck).
-    void check_plugins();
+    /// Each plugin asked `health` (:SqPluginCheck), or the one `id` (or
+    /// title) names: the Health tab opened with what it said.
+    void check_plugins(std::string_view id = {});
+    /// The Health tab (plugin Sprint 6b, "A temporary tab"): each plugin's
+    /// health, in the code's place while shown, and on the bar only while
+    /// open. :SqPluginCheck opens it; a long press on it, Back, or going to
+    /// a file or Problems closes it.
+    struct HealthAsk {
+        std::string id;
+        std::atomic<bool> done = false;
+        bool found = true;
+        std::string version;
+        std::string failure;
+        std::vector<sq::tool::HealthLine> lines;
+    };
+    std::vector<sq::PluginHealth> health_;
+    std::vector<std::pair<std::shared_ptr<HealthAsk>, std::jthread>> health_asks_;
+    Scroller* health_pane_ = nullptr;
+    bool health_open_ = false;   ///< its tab is on the bar
+    bool health_shown_ = false;  ///< in the code's place
+    bool health_dirty_ = false;  ///< drawn again at the next follow_health
+    bool tabs_health_ = false;   ///< health_open_ when the tabs were made
+    void show_health(bool shown);
+    void close_health();
+    void follow_health();
+    /// Back, asked first (Stage::take_back): the Health tab closed, if open.
+    static bool took_back(void* context) noexcept;
     /// Loads sqterm's sqplugin-hello library from the prefix through
     /// sq.plugin and shows its answer (:SqPluginTryLoad): its id and its
     /// greeting, a later interface asked for by name (plugin Sprint 3).
