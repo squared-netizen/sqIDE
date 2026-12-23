@@ -37,13 +37,32 @@ toolchain.ldflags = {"-stdlib=libc++", "-pthread", "-ldl"}
 -- vulkan graphics backend (kit.vulkan's), in build/sqmake-vulkan: a compile
 -- check, since this machine has no window for it to draw in. It needs
 -- Khronos's Vulkan headers on the include path (CI: libvulkan-dev).
+-- SQUARED_HLSL_RESOURCE_DIR names a clang resource folder with hlsl.h, for
+-- a clang that has none of its own (apt.llvm.org's; sqterm's has it).
 if os.getenv("SQUARED_GRAPHICS") == "vulkan" then
   toolchain.build = "build/sqmake-vulkan"
-  squared_settings = {root = "../squared", platform = "host", graphics = "vulkan", debug = mode.debug}
+  squared_settings = {root = "../squared", platform = "host", graphics = "vulkan", debug = mode.debug,
+                      hlsl_resource_dir = os.getenv("SQUARED_HLSL_RESOURCE_DIR")}
   local libs = include("build/squared.lua")
   -- Each library's archive, not only the umbrella's: that one needs its
   -- dependencies' interfaces alone, so their sources would go uncompiled.
   for _, name in ipairs(libs.modules) do default(libs[name].out) end
+  -- The backend's own tests, headless (a device, no window): `sqmake test`
+  -- with SQUARED_GRAPHICS=vulkan. CI runs them on Mesa's lavapipe.
+  local vulkan_tests = {}
+  for _, name in ipairs({"vulkan_texture_test", "vulkan_sprite_test"}) do
+    vulkan_tests[#vulkan_tests + 1] = exe{name = "graphics/" .. name, deps = {libs.graphics},
+      srcs = {"../squared/graphics/test/" .. name .. ".cpp"},
+      flags = {"-Wall", "-Wextra", "-Wpedantic"}, link = {"-lvulkan"}, default = false}
+  end
+  verb("test", {needs = vulkan_tests, call = function()
+    for _, program in ipairs(vulkan_tests) do
+      print("  test " .. program)
+      if exec{program} ~= 0 then print("FAILED: " .. program) return 1 end
+    end
+    print("all tests passed")
+    return 0
+  end})
   return
 end
 -- build/ holds this build's own Lua (squared.lua, toolchain.lua): the
@@ -226,6 +245,7 @@ local tests = {
   {"graphics", "sprite_batch_test", {"graphics"}},
   {"graphics", "glyph_layout_test", {"graphics"}},
   {"graphics", "bitmap_font_error_test", {"graphics"}},
+  {"graphics", "spirv_clean_test", {"graphics"}},
 
   {"console", "scrollback_test", {"console"}},
   {"console", "console_test", {"console"}},
