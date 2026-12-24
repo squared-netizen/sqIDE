@@ -19,6 +19,7 @@
 //   :commands    Code's commands: the Commands sheet, the right drawer's pins
 //   :native_code Code without Vim keys: squared's own code view (sq.code)
 //   :plugins     the plugins imported in Settings, and the commands each offers
+//   :play        the play window: a plugin's game run in a process of its own
 //
 // This file is sqIDE's own (sqterm has none of it).
 
@@ -39,6 +40,7 @@ export import :editor;
 export import :file_tree;
 export import :commands;
 export import :plugins;
+export import :play;
 export import :libraries;
 export import :native_code;
 export import :code_editor;

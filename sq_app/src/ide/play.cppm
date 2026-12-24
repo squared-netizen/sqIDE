@@ -1,0 +1,153 @@
+// sqIDE: the play window (sqgame's test play, sqgame docs/specs/test-play.md
+// and editor-link.md). A plugin's tool answers `play` (squared's sq.tool,
+// AnswerKind::play); this starts the game it names in sqIDE's play window,
+// dev.squared.PlayActivity, an activity of sqIDE's own in a process of its
+// own (android:process=":play"), whose host (sq_play/host.cpp) loads the
+// game's library. Then it keeps the editor link: squared's console bridge in
+// the game, reached with sq.console's BridgeClient on 127.0.0.1, with a port
+// and a secret made for each Run.
+//
+// Run, in order: a build that must come first runs in the Runner (Home), and
+// a failed one stops Run; the game still running is ended (its process
+// SIGTERM, then SIGKILL after two seconds); the start file is written
+// (files/play/start.json) with the bridge's port and secret; the play window
+// is started through sqIDE's own tool API (its `activity` command); then the
+// link connects as soon as the game listens. The state shows in Code's
+// status line: starting, running with the game's date, stopped.
+//
+// Game commands (declared `"runs_in": "play"`) go over the link as one line
+// each; their answer, up to the end mark, comes back as a note.
+//
+// All of it is the UI thread's, but for the steps that may wait (ending the
+// old process, asking the tool API), which run on a thread of their own.
+//
+// This file is sqIDE's own (sqterm has none of it).
+
+export module sqide:play;
+
+import std;
+import sq.console;
+import sq.data;
+import sq.messaging;
+
+export namespace sqide {
+
+/// Where a test play stands.
+enum class PlayState : std::uint8_t {
+    idle,      ///< no game since sqIDE started
+    building,  ///< the build Run waits for is in the Runner
+    starting,  ///< the play window asked for; the link not yet taken
+    running,   ///< the link connected: the game is up
+    stopped,   ///< the game ended, or never came up
+};
+
+/// One game command's answer, once its end mark came.
+struct PlayAnswer {
+    std::string title;  ///< what was typed (`:SqgameTimeSet`)
+    std::string text;   ///< its lines; errors as "error: ..."
+    bool error = false;
+};
+
+class PlayWindow final {
+public:
+    [[nodiscard]] static PlayWindow& the();
+
+    PlayWindow() = default;
+    ~PlayWindow();
+    PlayWindow(const PlayWindow&) = delete;
+    PlayWindow& operator=(const PlayWindow&) = delete;
+    PlayWindow(PlayWindow&&) = delete;
+    PlayWindow& operator=(PlayWindow&&) = delete;
+
+    /// The app's own play folder (files/play) and prefix (files/usr).
+    void set_places(std::filesystem::path play_folder, std::filesystem::path prefix);
+
+    /// Run: `start` is the start file's contents as the tool answered them
+    /// (an object), maybe with `build` ({"argv": [...], "title"}), which runs
+    /// first. `port` 0 picks a free one. What to say; empty when it went.
+    /// `build` is handed to `run_build` to start in the Runner.
+    [[nodiscard]] std::string start(const sq::data::JsonValue& start, std::uint16_t port,
+                                    const std::function<void(std::vector<std::string>, std::string)>& run_build);
+
+    /// Stop: the game's process ended. What to say.
+    [[nodiscard]] std::string stop();
+
+    /// One game command line, sent over the link; false with `why` when no
+    /// game is there to take it.
+    bool send(std::string title, std::string_view line, std::string& why);
+
+    /// Each frame: what changed. `runner` is the Runner's last output
+    /// snapshot (JSON, or empty), so a build Run waits for is followed.
+    /// Appends answers that came in; returns the status line to show when it
+    /// changed (else empty).
+    [[nodiscard]] std::string follow(std::string_view runner, std::vector<PlayAnswer>& answers);
+
+    /// Whether it wants frames (something is under way).
+    [[nodiscard]] bool busy() const noexcept {
+        return state_ == PlayState::building || state_ == PlayState::starting ||
+               state_ == PlayState::running || ending_ != nullptr;
+    }
+    [[nodiscard]] PlayState state() const noexcept { return state_; }
+
+    /// The last game's crash log, its text; empty with why in `why`.
+    [[nodiscard]] std::string crash_log(std::string& why) const;
+
+    /// The commands the running game offers (`commands`), by console name;
+    /// empty until it answered.
+    [[nodiscard]] const std::vector<std::string>& game_commands() const noexcept {
+        return game_commands_;
+    }
+
+private:
+    struct Pending {
+        std::string title;
+        bool internal = false;  ///< sqIDE's own (time, commands): not shown
+        std::string text;
+        bool error = false;
+    };
+    /// The thread that ends the old game and asks for the play window.
+    struct Ending {
+        std::atomic<bool> done = false;
+        std::string why;  ///< the tool API's refusal, if any
+    };
+
+    void launch();
+    void connect_link();
+    [[nodiscard]] std::string status_now() const;
+
+    std::filesystem::path play_;
+    std::filesystem::path prefix_;
+    PlayState state_ = PlayState::idle;
+    sq::data::JsonValue start_{};  ///< kept while a build runs first
+    std::uint16_t port_ = 0;
+    std::string secret_;
+    std::uint64_t build_after_ = 0;  ///< the Runner's id before our build
+    std::chrono::steady_clock::time_point since_{};
+    std::chrono::steady_clock::time_point next_try_{};
+    std::chrono::steady_clock::time_point next_time_{};
+    std::shared_ptr<Ending> ending_;
+    std::jthread ender_;
+    sq::console::BridgeClient link_;
+    std::deque<Pending> pending_;
+    std::vector<sq::console::BridgeEvent> events_;
+    std::string date_;
+    std::string said_;  ///< the status line last returned
+    std::string commands_json_;
+    std::vector<std::string> game_commands_;
+    bool took_over_ = false;
+};
+
+/// The process name of sqIDE's play window: its own (/proc/self/cmdline)
+/// and ":play".
+[[nodiscard]] std::string play_process_name();
+
+/// The pids of processes named `name` (/proc/*/cmdline), this user's.
+[[nodiscard]] std::vector<int> processes_named(std::string_view name);
+
+/// A secret for the editor link: `count` letters and digits from /dev/urandom.
+[[nodiscard]] std::string make_secret(std::size_t count = 32);
+
+/// A free port on 127.0.0.1, or 0.
+[[nodiscard]] std::uint16_t free_port();
+
+}  // namespace sqide

@@ -46,6 +46,14 @@ struct PluginCommand {
     std::string id;
     /// The program versions its cartridge was made for (`>=0.2 <0.3`); empty: any.
     std::string versions;
+    /// Where it runs: empty, the program (a `call`); `play`, the game in the
+    /// play window, sent over its editor link as one line (sqgame's game
+    /// commands, sqgame-plugin.md section 3).
+    std::string runs_in;
+    /// A `play` command's name in the game's console (`time_set`), and its
+    /// form there (`time_set <turns:int>`).
+    std::string console;
+    std::string form;
 };
 
 /// What the imported plugins offer, asked off the UI thread.
