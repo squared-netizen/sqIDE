@@ -14,6 +14,7 @@ draft is not built from.
 | The sqgame plugin | sqgame `docs/plans/sqgame.md` | draft |
 | squared's GUI components | squared `docs/plans/gui-components.md` | draft |
 | Files as a tab, and the + new-file wizard | [files-tab.md](files-tab.md) | answered 2026-12-23 |
+| App commands in the left pane | [left-pane.md](left-pane.md) | answered 2026-12-24 |
 | Backlog: issues logged for later | [backlog.md](backlog.md) | logged; not planned yet |
 
 Research: [../research/](../research/code-editor.md), [completion and fixes](../research/completion-and-fixes.md).
