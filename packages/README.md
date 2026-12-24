@@ -15,7 +15,12 @@ has its own folder, installs the same packages: the unpacker (the app's and
 `pkg`'s, `sq_app/src/unpack.cpp`) rewrites sqterm's folder to the app's in
 each file as it lands. A program is patched in place, so the app's folder
 must be no longer than sqterm's (`/data/data/dev.squared.sqide/files/usr` is
-one shorter).
+one shorter). `pkg` itself is such a program, so it keeps sqterm's folder
+backwards (`built_prefix()`), where the rewrite cannot reach it: pkg 3 held
+it as it reads, had it rewritten to sqIDE's when it landed there, and then
+took sqIDE's folder for sqterm's and rewrote nothing it installed after.
+`pkg relocate` rewrites what it left. A plan for packages that work in any
+app built on sqterm: docs/plans/packages-for-every-app.md.
 
 **Two kinds of package.** What `pkg` installs here are *sqterm packages*:
 programs and files for sqterm's prefix (zsh, llvm, sqmake, sqedit, and
@@ -312,6 +317,7 @@ pkg install ./zsh-5.9.2.tar       # or a file (what it needs, too, if an index k
 pkg remove runtimes               # refused while lldb is installed (--force to insist)
 pkg backup zsh /sdcard/Download   # zsh-5.9.2.tar: its files as a package again
 pkg clean                         # empty the internal archive
+pkg relocate                      # another app's folder: files still naming sqterm's, rewritten
 pkg info lldb                     # version, key, size, licence, needs, needed by, where its archive is
 pkg owns clang                    # which package installed bin/clang (or any path in the prefix)
 pkg install lldb --from sqterm    # one source only: archive, sqterm (the packages folder) or repo
