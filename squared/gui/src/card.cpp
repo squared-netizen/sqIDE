@@ -16,13 +16,81 @@ Card::Card( std::string title, Callback callback )
 void Card::set_title( std::string title )
 {
     title_ = std::move( title );
+    wrapped_inner_ = -1.0F;
     invalidate_layout();
 }
 
 void Card::set_lines( std::vector<std::string> lines )
 {
     lines_ = std::move( lines );
+    wrapped_inner_ = -1.0F;
     invalidate_layout();
+}
+
+void Card::wrap_for( Painter &painter, float inner, const FontResource *font ) const
+{
+    if( inner == wrapped_inner_ && font == wrapped_font_ ) {
+        return;
+    }
+    wrapped_inner_ = inner;
+    wrapped_font_ = font;
+    wrapped_title_ =
+        title_.empty() ? std::vector<std::string>{} : wrap_text( painter, title_, inner, font );
+    wrapped_lines_.clear();
+    for( const std::string &paragraph : lines_ ) {
+        wrapped_lines_.push_back( wrap_text( painter, paragraph, inner, font ) );
+    }
+}
+
+void Card::set_actions( std::vector<std::string> actions )
+{
+    actions_ = std::move( actions );
+    action_rects_.clear();
+    actions_width_ = -1.0F;
+    pressed_action_ = -1;
+    invalidate_layout();
+}
+
+Rectangle Card::action_bounds( std::size_t index ) const noexcept
+{
+    if( index >= action_rects_.size() ) {
+        return {};
+    }
+    const Rectangle &r = action_rects_[index];
+    return { actions_left_ + r.x, actions_top_ + r.y, r.width, r.height };
+}
+
+float Card::place_actions( Painter &painter, const Skin &skin, float inner ) const
+{
+    if( actions_.empty() ) {
+        return 0.0F;
+    }
+    const ButtonStyle &button = skin.button_style( "default" );
+    const float high = std::max( skin.minimum_touch_size, button.minimum_height );
+    const float gap = skin.spacing;
+    if( inner != actions_width_ || action_rects_.size() != actions_.size() ) {
+        actions_width_ = inner;
+        action_rects_.clear();
+        float x = 0.0F;
+        float y = 0.0F;
+        for( const std::string &label : actions_ ) {
+            const float wide = std::min(
+                inner, std::max( high, painter.measure_text( label, button.font.get() ).width +
+                                           ( 2.0F * button.horizontal_padding ) ) );
+            if( x > 0.0F && x + wide > inner ) {
+                x = 0.0F;
+                y += high + gap;
+            }
+            action_rects_.push_back( { x, y, wide, high } );
+            x += wide + gap;
+        }
+    }
+    // Kept relative to their first row; paint() places that row.
+    float bottom = 0.0F;
+    for( const Rectangle &r : action_rects_ ) {
+        bottom = std::max( bottom, r.y + r.height );
+    }
+    return bottom;
 }
 
 void Card::set_on_click( Callback callback )
@@ -67,6 +135,12 @@ float Card::height_at( Painter &painter, const Skin &skin, float width ) const
         height +=
             style.spacing +
             ( static_cast<float>( wrap_text( painter, paragraph, inner, font ).size() ) * line );
+    }
+    if( !actions_.empty() && std::isfinite( inner ) ) {
+        height += style.spacing + place_actions( painter, skin, inner );
+    } else if( !actions_.empty() ) {
+        height += style.spacing + std::max( skin.minimum_touch_size,
+                                            skin.button_style( "default" ).minimum_height );
     }
     return std::max(
         { skin.minimum_touch_size, height + style.padding, side + ( 2.0F * style.padding ) } );
@@ -117,18 +191,47 @@ void Card::paint( Painter &painter, const Skin &skin, float x, float y ) const
     }
     const float text_x = x + style.padding + beside;
     float at = y + style.padding;
-    if( !title_.empty() ) {
-        for( const std::string &part : wrap_text( painter, title_, inner, font ) ) {
-            painter.draw_text( part, text_x, at, font, style.title );
-            at += line;
-        }
+    // Wrapped once for its width and font, not every frame.
+    wrap_for( painter, inner, font );
+    for( const std::string &part : wrapped_title_ ) {
+        painter.draw_text( part, text_x, at, font, style.title );
+        at += line;
     }
-    for( const std::string &paragraph : lines_ ) {
+    for( const std::vector<std::string> &paragraph : wrapped_lines_ ) {
         at += style.spacing;
-        for( const std::string &part : wrap_text( painter, paragraph, inner, font ) ) {
+        for( const std::string &part : paragraph ) {
             painter.draw_text( part, text_x, at, font, style.text );
             at += line;
         }
+    }
+    if( !actions_.empty() ) {
+        // The action buttons, under the lines: the skin's default
+        // button, so they read as buttons on the card.
+        at += style.spacing;
+        static_cast<void>( place_actions( painter, skin, inner ) );
+        const ButtonStyle &button = skin.button_style( "default" );
+        const float base_x = text_x - x;
+        const float base_y = at - y;
+        for( std::size_t i = 0; i < action_rects_.size(); ++i ) {
+            const Rectangle &r = action_rects_[i];
+            const Rectangle at_card{ base_x + r.x, base_y + r.y, r.width, r.height };
+            const Rectangle on_stage{ x + at_card.x, y + at_card.y, r.width, r.height };
+            const DrawablePtr &bg =
+                static_cast<std::ptrdiff_t>( i ) == pressed_action_ && button.pressed
+                    ? button.pressed
+                    : button.normal;
+            if( bg ) {
+                bg->draw( painter, on_stage );
+            } else {
+                painter.stroke_rectangle( on_stage, skin.accent, 1.0F );
+            }
+            const Size text = painter.measure_text( actions_[i], button.font.get() );
+            painter.draw_text( actions_[i], on_stage.x + ( ( r.width - text.width ) * 0.5F ),
+                               on_stage.y + ( ( r.height - text.height ) * 0.5F ),
+                               button.font.get(), button.text );
+        }
+        actions_left_ = base_x;
+        actions_top_ = base_y;
     }
     painter.pop_clip();
 }
@@ -139,13 +242,36 @@ bool Card::pointer_event( const PointerEvent &event )
         return false;
     }
     const bool inside = contains( event.x, event.y );
+    // Which action's button is under the pointer (-1: none).
+    const auto action_at = [&]() -> std::ptrdiff_t {
+        for( std::size_t i = 0; i < action_rects_.size(); ++i ) {
+            const Rectangle &r = action_rects_[i];
+            const float ax = actions_left_ + r.x;
+            const float ay = actions_top_ + r.y;
+            if( event.x >= ax && event.x < ax + r.width && event.y >= ay &&
+                event.y < ay + r.height ) {
+                return static_cast<std::ptrdiff_t>( i );
+            }
+        }
+        return -1;
+    };
     switch( event.action ) {
         case PointerAction::down:
-            pressed_ = inside;
-            return pressed_;
+            pressed_action_ = inside ? action_at() : -1;
+            pressed_ = inside && pressed_action_ < 0;
+            return inside;
         case PointerAction::move:
-            return pressed_;
+            return pressed_ || pressed_action_ >= 0;
         case PointerAction::up: {
+            if( pressed_action_ >= 0 ) {
+                const std::ptrdiff_t was = pressed_action_;
+                pressed_action_ = -1;
+                if( inside && action_at() == was && action_ != nullptr ) {
+                    action_( action_context_, static_cast<std::size_t>( was ) );
+                    return true;
+                }
+                return false;
+            }
             const bool clicked = pressed_ && inside;
             pressed_ = false;
             if( clicked && callback_ ) {
@@ -155,6 +281,7 @@ bool Card::pointer_event( const PointerEvent &event )
         }
         case PointerAction::cancel:
             pressed_ = false;
+            pressed_action_ = -1;
             return false;
     }
     return false;

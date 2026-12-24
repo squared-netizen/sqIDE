@@ -47,9 +47,9 @@
 #include <unistd.h>
 
 #include "android_text.hpp"
-#include "api.hpp"
 #include "background.hpp"
 
+import sq.android;
 import sq.app;
 import sq.assets;
 import sq.files;
@@ -2502,10 +2502,14 @@ extern "C" JNIEXPORT void squared_on_create(ANativeActivity* activity, void* sav
     static_cast<void>(sq_android::background().attach(activity));
     // A paste, and the Paste key: SquaredActivity's dispatchKeyEvent.
     attach_keyboard(activity);
-    // sqterm's API for the sqterm-* commands (docs/install-api.md), once a
-    // process: launching apps from the shell, with no adb.
-    static_cast<void>(sq_android::api().start(activity));
+    // The tool API the sqterm-* commands ask Android through (squared's
+    // sq.android; docs/install-api.md), once a process: installing,
+    // launching and opening from the shell, with no adb.
+    static_cast<void>(sq::android::start_tool_api(activity, {.app_name = "sqIDE"}));
     ANativeActivity_onCreate(activity, saved_state, saved_state_size);
+    // The API follows onResume and onPause: Android shows an install's
+    // confirmation only while sqIDE is on screen.
+    sq::android::watch_tool_api(activity);
     glue_on_destroy = activity->callbacks->onDestroy;
     activity->callbacks->onDestroy = squared_on_destroy;
 }

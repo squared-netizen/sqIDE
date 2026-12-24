@@ -1,10 +1,17 @@
 # Installing and starting apps from sqterm (draft)
 
-Status: agreed (2026-11-22). Built: `status`, `launch`, `install` and
-`uninstall` in the app, and `sqterm-api`, `sqterm-launch`, `sqterm-install`
-and `sqterm-uninstall` (the sqterm-tools sqterm package, version 2); squared's
-`build/android.lua` uses them inside sqterm. Still to do: `open`, `usb` and
-`sqterm-adb`.
+> sqIDE has sqterm's shell, and serves the same API with the same code:
+> squared's `sq.android` (since 2026-12-24). This page is sqterm's; where it
+> says sqterm, sqIDE does the same (its provider's authority is
+> `dev.squared.sqide.files`).
+
+Status: agreed (2026-11-22). Built: `status`, `launch`, `install`,
+`uninstall` and `open` (2026-12-24) in the app, and `sqterm-api`,
+`sqterm-launch`, `sqterm-install`, `sqterm-uninstall` and `sqterm-open`
+(the sqterm-tools sqterm package, version 4); squared's `build/android.lua`
+uses them inside sqterm. Still to do: `usb` and `sqterm-adb`. The install
+hang of 2026-12-23/24 and its fix: "Waiting on the person", below. Since
+2026-12-24 the app's side is squared's `sq.android`, shared with sqIDE.
 
 ## What it is for
 
@@ -33,7 +40,9 @@ sqmake run ─► squared/build/android.lua ─► sqterm-install ─► sqterm 
                                             (commands)        startActivity
 ```
 
-1. **The app's side**, in sqterm (`sq_android/`): a small service on a Unix
+1. **The app's side**, squared's `sq.android` (its `docs/developer/android.md`;
+   sqterm's own `sq_android/api.cpp` until 2026-12-24, moved so sqIDE, which
+   has sqterm's shell, serves the same code): a small service on a Unix
    socket, `$PREFIX/var/run/sqterm.sock`. Only sqterm's own user can open it
    (it sits in the app's private files), which is exactly the user every
    shell and tool in sqterm runs as; nothing else on the phone can reach it.
@@ -45,7 +54,7 @@ sqmake run ─► squared/build/android.lua ─► sqterm-install ─► sqterm 
 
    | command | does |
    |---|---|
-   | `sqterm-open PATH\|URL` | hands a file or link to Android (an APK: the installer, as `termux-open`) |
+   | `sqterm-open [--send] [--chooser] [--content-type TYPE] PATH\|URL` | hands a file or link to Android (an APK: Android's own installer, as `termux-open`); `--send` shares it instead |
    | `sqterm-install APK` | installs, and waits for Android's answer |
    | `sqterm-uninstall PACKAGE` | Android asks, then it is gone |
    | `sqterm-launch PACKAGE` | starts an installed app (its launcher activity) |
@@ -65,13 +74,19 @@ sqmake run ─► squared/build/android.lua ─► sqterm-install ─► sqterm 
 ## The requests
 
 ```json
-{"sq": 1, "command": "open", "args": {"target": "/abs/path/file.pdf"}}
-{"sq": 1, "command": "install", "args": {"apk": "/abs/path/build/game.apk"}}
+{"sq": 1, "command": "open", "args": {"target": "/abs/path/file.pdf", "type": "application/pdf", "send": false, "chooser": false}}
+{"sq": 1, "command": "install", "args": {"apk": "/abs/path/build/game.apk"}, "progress": true}
 {"sq": 1, "command": "launch", "args": {"package": "dev.me.game"}}
 {"sq": 1, "command": "uninstall", "args": {"package": "dev.me.game"}}
 {"sq": 1, "command": "usb", "args": {"device": "/dev/bus/usb/001/002"}}
 {"sq": 1, "command": "status", "args": {}}
 ```
+
+A request with `"progress": true` gets, before its response, one line for
+each step a person would want to see, `{"sq": 1, "progress": "..."}`:
+handed to Android, waiting for sqterm to be on screen, the prompt showing,
+Android slow to ask (Play Protect). `sqterm-install` and `sqterm-uninstall`
+ask for them and print each as it comes.
 
 `install` takes the APK's absolute path (`sqterm-install` makes it so) and
 answers when Android has finished: `{"ok": true, "result":
@@ -99,9 +114,18 @@ the activity's VM.
   `STATUS_PENDING_USER_ACTION` carries Android's confirmation screen, which
   sqterm starts; the final status arrives the same way, and the request is
   answered then.
-- **Open**: an ACTION_VIEW intent. A file is offered through a small
-  ContentProvider in the shim dex (one class, read-only, for the one file
-  named), since Android gives other apps no file:// paths.
+- **Open**: an ACTION_VIEW intent (ACTION_SEND with `--send`). A file is
+  offered through squared's shim provider, `dev.squared.FileProvider`, as
+  `content://dev.squared.sqterm.files/TOKEN/NAME`, read only, with
+  FLAG_GRANT_READ_URI_PERMISSION, since Android gives other apps no file://
+  paths. TOKEN is random and known only to that open (the newest 64 are
+  kept), so a granted app reads the one file it was given. The provider's
+  `onCreate` answers true from the dex (it runs as the process starts,
+  before any native is registered); its other methods are native
+  (`getType`, `openFile`, `query` for the name and size). The type comes
+  from the extension (MimeTypeMap; `.apk` is
+  `application/vnd.android.package-archive`) unless `--content-type` says.
+  Like `launch`, it works only while sqterm is on screen.
 - **USB**: `UsbManager.requestPermission`, then `openDevice`; its file
   descriptor goes back over the socket.
 - **Start**: `PackageManager.getLaunchIntentForPackage`, then
@@ -117,6 +141,44 @@ What the manifest needs: `REQUEST_INSTALL_PACKAGES` (and
 `REQUEST_DELETE_PACKAGES`). The first time, Android sends the person to
 Settings, "Install unknown apps", to allow sqterm; `status` reports
 whether that has been done.
+
+## Waiting on the person (the hang of 2026-12-23/24)
+
+`sqmake --debug install` stopped at "asking Android to install ... (confirm
+on the screen)" and never went on; sometimes a prompt turned up much later.
+sqmake was not the cause: it runs the `install` action attached and waits
+for `sqterm-install`. Two things in the app were:
+
+1. **Android blocked the prompt.** Since Android 10, an app may start an
+   activity only while it has a window on screen (developer.android.com,
+   "Restrictions on starting activities from the background"); a blocked
+   start fails in silence, with only a line in the system log. sqterm
+   started the confirmation from its receiver whenever
+   STATUS_PENDING_USER_ACTION came, so after a long build, with sqterm out
+   of sight, it was dropped.
+2. **One stuck request held up every other.** The API served one
+   connection at a time and an install waited up to 10 minutes, even after
+   its command had gone (Ctrl+C, Ctrl+Z, a closed shell). Every retry, and
+   every `status`, queued behind it; when the old prompt did show, a
+   retry's came after it.
+
+Since 2026-12-24:
+
+- The API follows the activity's onResume and onPause. The confirmation is
+  started at once when sqterm is on screen, and otherwise kept and started
+  the moment sqterm comes back; the command says which.
+- Each connection has its own thread (8 at once), so `status`, `launch` and
+  `open` never wait behind an install.
+- A waiting install whose command has gone (a hang-up on the socket) is
+  abandoned (`PackageInstaller.abandonSession`), and a new install replaces
+  one still waiting, so a prompt never turns up with nobody waiting for it.
+  A result for a request nobody waits for is dropped, prompt and all.
+- At start the app abandons sessions an earlier process left, and request
+  ids come from the clock, so an old PendingIntent never answers a new
+  request.
+- With no prompt after 20 seconds, the command says Android may still be
+  checking the APK: Play Protect's scan of a sideloaded app is Android's
+  own, and can take a while; sqterm can only say so.
 
 ## The one real limit: a prompt on every install
 
@@ -137,7 +199,7 @@ decision (the foreground service rules, storage access).
 3. The commands (one package), `sqterm-launch` and `sqterm-install` first,
    and `squared/build/android.lua` using them inside sqterm.
 4. On the phone: `sqmake run` with Wireless debugging off.
-5. Later: `sqterm-open` (the ContentProvider), then `sqterm-usb` and
+5. `sqterm-open` (the ContentProvider; done 2026-12-24). Later: `sqterm-usb` and
    `sqterm-adb`.
 
 ## Decisions
