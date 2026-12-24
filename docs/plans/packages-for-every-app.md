@@ -1,6 +1,7 @@
 # Packages for every app built on sqterm
 
-A plan, Dec 24 2026. Status: proposed; one question for Jesse at the end.
+A plan, Dec 24 2026. Status: step 1 built; step 3's build folder decided
+(Jesse, Dec 24 3:15 PM: "Long stand-in folder").
 
 ## The goal
 
@@ -121,7 +122,7 @@ per app, and a package that can't move fails CI instead of failing on a phone.
   unpacking its own (no shared execution, which Android forbids anyway).
 - Signed packages, checked before rewriting.
 
-## The question
+## The question (answered)
 
 Should packages be built for a long placeholder folder (step 3), so any app
 on sqterm can install them, or stay built for sqterm's folder, which only
@@ -129,3 +130,5 @@ fits apps whose folder is no longer than sqterm's?
 
 I'd build for the placeholder: it's the one change that lets sqsprite and
 any later app use the packages, and it costs one rebuild of the release.
+
+Jesse's pick: **Long stand-in folder**.
