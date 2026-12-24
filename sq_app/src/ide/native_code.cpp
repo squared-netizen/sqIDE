@@ -1034,6 +1034,10 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     auto problems = std::make_unique<Scroller>(Scroller::Axis::y);
     problems->set_visible(false);
     problems_pane_ = &static_cast<Scroller&>(add_actor(std::move(problems)));
+    auto health = std::make_unique<Scroller>(Scroller::Axis::y);
+    health->set_visible(false);
+    health_pane_ = &static_cast<Scroller&>(add_actor(std::move(health)));
+    stage_.take_back(&NativeCode::took_back, this);  // the Health tab closes first
     drawers_.set(screen_items(stage_),
                  std::make_unique<CommandsDrawer>(stage_, use, [this] { open_commands(); }));
     // The left drawer: the workspace's files, after its card.
@@ -1055,6 +1059,10 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
 }
 
 NativeCode::~NativeCode() {
+    stage_.take_back(nullptr, nullptr);
+    for (auto& [ask, worker] : health_asks_) {
+        worker.request_stop();  // their programs stopped: the joins are short
+    }
     native_ctrl = nullptr;  // the key row goes with this widget
     if (native_awake == this) {
         native_awake = nullptr;
@@ -1897,11 +1905,12 @@ void NativeCode::show_problems_tab(bool shown) {
     if (shown) {
         show_tree(false);  // one pane in the code's place at a time
         show_commands(false);
+        close_health();  // gone, as when a file is shown
         problems_seen_ = ~std::uint64_t{0};  // filled now, as they stand
     }
     problems_shown_ = shown;
     problems_pane_->set_visible(shown);
-    view_->set_visible(!shown && !tree_shown_ && !commands_shown_);
+    view_->set_visible(!shown && !tree_shown_ && !commands_shown_ && !health_shown_);
     tabs_valid_ = false;
     invalidate_layout();
 }
@@ -3386,8 +3395,28 @@ void NativeCode::make_commands() {
         {"SqInstall", build("install")},
         {"SqProblems", [this] { show_all_problems(); }},
         {"SqPluginStop", [this] { stop_plugins(); }},
-        {"SqPluginCheck", [this] { check_plugins(); }},
+        // Each plugin's health in the Health tab; one, by its id or title.
+        {.name = "SqPluginCheck",
+         .run = {},
+         .with_args =
+             [this](std::string_view line) {
+                 const std::size_t from = line.find_first_not_of(" \t");
+                 check_plugins(from == std::string_view::npos
+                                   ? std::string_view{}
+                                   : line.substr(from, line.find_last_not_of(" \t") + 1 - from));
+             }},
         {"SqPluginTryLoad", [this] { try_load_library(); }},
+        // Every plugin off, kept for the next start; and back on.
+        {"SqPluginsOff",
+         [this] {
+             show_status(PluginLibraries::the().set_all_off(true));
+             PluginCatalog::the().reload();
+         }},
+        {"SqPluginsOn",
+         [this] {
+             show_status(PluginLibraries::the().set_all_off(false));
+             PluginCatalog::the().reload();
+         }},
         // A plugin's library the last start crashed in, back on (its id;
         // nothing: which are off).
         {.name = "SqPluginOn",
@@ -3476,6 +3505,13 @@ void NativeCode::follow_plugins() {
         show_status(news);
     }
     PluginCatalog& catalog = PluginCatalog::the();
+    // A file of a kind a removed plugin made says so, once, when shown.
+    if (const OpenFile* shown = shown_file(); shown != nullptr && shown->path != made_by_seen_) {
+        made_by_seen_ = shown->path;
+        if (std::string note = catalog.made_by(shown->path); !note.empty()) {
+            show_status(note);
+        }
+    }
     catalog.set_workspace(shown_workspace);  // its own plugins/, read when it changes
     static_cast<void>(catalog.follow());
     if (catalog.asking()) {
@@ -3535,6 +3571,13 @@ void NativeCode::run_plugin(const PluginCommand& command, std::string_view line)
         {"workspace", sq::data::JsonValue(shown_workspace)},
         {"settings", PluginCatalog::the().settings_of(command.id)},
     };
+    // Its own folder, the one place it keeps files: Remove deletes it.
+    if (sq::files::FileSystem* files = stage_.files(); files != nullptr) {
+        if (const std::string data = PluginCatalog::the().data_of(command.id); !data.empty()) {
+            context.emplace("data", sq::data::JsonValue(files->resolve_platform_path(
+                                        sq::files::FileType::Local, data)));
+        }
+    }
     if (const OpenFile* shown = shown_file(); shown != nullptr && view_->model() != nullptr) {
         const sq::gui::TextPosition caret = view_->caret();
         context.emplace("file", sq::data::JsonValue(workspace_name(shown->path)));
@@ -3607,24 +3650,156 @@ void NativeCode::stop_plugins() {
     }
 }
 
-void NativeCode::check_plugins() {
-    const std::vector<sq::PluginName>& plugins = PluginCatalog::the().plugins();
-    if (plugins.empty()) {
-        show_status("No plugins.");
+void NativeCode::check_plugins(std::string_view id) {
+    std::vector<sq::PluginName> plugins = PluginCatalog::the().plugins();
+    if (!id.empty()) {
+        std::erase_if(plugins, [id](const sq::PluginName& one) {
+            return one.id != id && one.title != id;
+        });
+        if (plugins.empty()) {
+            show_status(std::format("No plugin is called {}.", id));
+            return;
+        }
+    }
+    for (auto& [ask, worker] : health_asks_) {
+        worker.request_stop();  // the last asks, no longer wanted
+    }
+    health_asks_.clear();
+    health_.clear();
+    const PluginLibraries& libraries = PluginLibraries::the();
+    sq::files::FileSystem* files = stage_.files();
+    for (const sq::PluginName& plugin : plugins) {
+        sq::PluginHealth health{.id = plugin.id,
+                                .title = plugin.title,
+                                .program = plugin.program,
+                                .versions = plugin.versions,
+                                .library = plugin.library};
+        if (!plugin.library.empty()) {
+            const bool loaded = std::ranges::any_of(
+                libraries.loaded(), [&](const LoadedLibrary& one) { return one.id == plugin.id; });
+            const bool off = std::ranges::find(libraries.off(), plugin.id) != libraries.off().end();
+            health.library_state = loaded ? sq::LibraryState::loaded
+                                   : off  ? sq::LibraryState::off
+                                          : sq::LibraryState::not_loaded;
+            if (off) {
+                health.library_note = std::format(":SqPluginOn {} turns it on.", plugin.id);
+            } else if (!loaded) {
+                health.library_note =
+                    std::format("pkg install {} installs it; sqIDE loads it at its next start.",
+                                plugin.library);
+            }
+        }
+        health_.push_back(std::move(health));
+        if (plugin.program.empty()) {
+            continue;
+        }
+        // Its program's own `health`, on a thread of its own.
+        sq::data::JsonValue::Object context{{"workspace", sq::data::JsonValue(shown_workspace)}};
+        if (const std::string data = PluginCatalog::the().data_of(plugin.id);
+            files != nullptr && !data.empty()) {
+            context.emplace("data", sq::data::JsonValue(files->resolve_platform_path(
+                                        sq::files::FileType::Local, data)));
+        }
+        auto ask = std::make_shared<HealthAsk>();
+        ask->id = plugin.id;
+        std::jthread worker([ask, program = plugin.program,
+                             context = sq::data::JsonValue(std::move(context))](
+                                const std::stop_token& stop) {
+            const auto got = sq::tool::call({.program = program,
+                                             .command = "health",
+                                             .args = {},
+                                             .context = context,
+                                             .stop = stop,
+                                             .most_time = std::chrono::seconds{10}});
+            if (!got.has_value()) {
+                ask->found = got.error().code != sq::tool::ToolErrorCode::NotFound;
+                if (ask->found) {
+                    ask->failure = got.error().what();
+                }
+            } else if (!got->ok) {
+                ask->version = got->version;
+                ask->failure = got->message.empty() ? got->code : got->message;
+            } else {
+                ask->version = got->version;
+                ask->lines = sq::tool::health_of(got->result);
+            }
+            ask->done = true;
+        });
+        health_asks_.emplace_back(std::move(ask), std::move(worker));
+    }
+    health_open_ = true;
+    health_dirty_ = true;
+    show_health(true);
+}
+
+void NativeCode::show_health(bool shown) {
+    if (shown) {
+        show_tree(false);  // one pane in the code's place at a time
+        show_commands(false);
+        if (problems_shown_) {
+            problems_shown_ = false;
+            problems_pane_->set_visible(false);
+        }
+    }
+    health_shown_ = shown && health_open_;
+    health_pane_->set_visible(health_shown_);
+    view_->set_visible(!health_shown_ && !tree_shown_ && !commands_shown_ && !problems_shown_);
+    tabs_valid_ = false;
+    invalidate_layout();
+}
+
+void NativeCode::close_health() {
+    if (!health_open_) {
         return;
     }
-    // Each plugin's `health`, side by side: a list of what is wrong, or none.
-    for (const sq::PluginName& plugin : plugins) {
-        run_plugin({.ex = "SqPluginCheck " + plugin.title,
-                    .command = "health",
-                    .summary = {},
-                    .arguments = {},
-                    .program = plugin.program,
-                    .plugin = plugin.title,
-                    .id = plugin.id,
-                    .versions = plugin.versions},
-                   {});
+    for (auto& [ask, worker] : health_asks_) {
+        worker.request_stop();
     }
+    health_asks_.clear();
+    health_.clear();
+    health_open_ = false;
+    show_health(false);
+}
+
+void NativeCode::follow_health() {
+    if (!health_open_) {
+        return;
+    }
+    bool waiting = false;
+    for (auto& [ask, worker] : health_asks_) {
+        if (!ask->done) {
+            waiting = true;
+            continue;
+        }
+        const auto at = std::ranges::find(health_, ask->id, &sq::PluginHealth::id);
+        if (at == health_.end() || at->answered || !at->program_found) {
+            continue;  // taken already
+        }
+        at->program_found = ask->found;
+        at->version = ask->version;
+        at->failure = ask->failure;
+        at->lines = ask->lines;
+        at->answered = ask->found;
+        health_dirty_ = true;
+    }
+    if (waiting) {
+        request_frame_in(0.25);
+    }
+    if (!health_dirty_) {
+        return;
+    }
+    health_dirty_ = false;
+    static_cast<void>(health_pane_->set_content(sq::make_health_view(health_)));
+    invalidate_layout();
+}
+
+bool NativeCode::took_back(void* context) noexcept {
+    auto& self = *static_cast<NativeCode*>(context);
+    if (!self.health_open_) {
+        return false;
+    }
+    self.close_health();  // back to what was there before it
+    return true;
 }
 
 void NativeCode::try_load_library() {
@@ -4887,9 +5062,13 @@ void NativeCode::show_commands(bool shown) {
             problems_pane_->set_visible(false);
         }
     }
+    if (shown && health_shown_) {
+        health_shown_ = false;  // under Commands; its tab stays
+        health_pane_->set_visible(false);
+    }
     commands_shown_ = shown;
     commands_pane_->set_visible(shown);
-    view_->set_visible(!shown && !tree_shown_ && !problems_shown_);
+    view_->set_visible(!shown && !tree_shown_ && !problems_shown_ && !health_shown_);
     if (shown) {
         commands_pane_->opened();
     }
@@ -5322,8 +5501,10 @@ void NativeCode::disk_chosen(void* context, std::uint32_t id) {
 void NativeCode::fill_tabs() {
     OpenFiles* files = current();
     const std::size_t count = files != nullptr ? files->files.size() : 0;
-    bool same = tabs_valid_ && tabs_tree_ == (tree_shown_ || commands_shown_ || problems_shown_) &&
-                tabs_problems_ == problems_tab_on_ && tabs_files_ == files &&
+    bool same = tabs_valid_ &&
+                tabs_tree_ == (tree_shown_ || commands_shown_ || problems_shown_ || health_shown_) &&
+                tabs_problems_ == problems_tab_on_ && tabs_health_ == health_open_ &&
+                tabs_files_ == files &&
                 tabs_generation_ == generation && tabs_modified_.size() == count &&
                 (files == nullptr || tabs_index_ == files->shown);
     for (std::size_t i = 0; same && i < count; ++i) {
@@ -5340,8 +5521,9 @@ void NativeCode::fill_tabs() {
     for (std::size_t i = 0; i < count; ++i) {
         tabs_modified_[i] = files->files[i].text->modified();
     }
-    tabs_tree_ = tree_shown_ || commands_shown_ || problems_shown_;
+    tabs_tree_ = tree_shown_ || commands_shown_ || problems_shown_ || health_shown_;
     tabs_problems_ = problems_tab_on_;
+    tabs_health_ = health_open_;
     // Files first, whenever a workspace is shown: its tree in the view's place.
     const bool any = !shown_workspace.empty();
     tabs_->set_visible(any);
@@ -5359,11 +5541,13 @@ void NativeCode::fill_tabs() {
         std::string label = tab_name(file) + (file.text->modified() ? " ●" : "");
         auto tab = std::make_unique<Held<sq::gui::ToggleButton>>(
             [this, i](float x, float y) { ask_close(i, x, y); }, std::move(label),
-            !tree_shown_ && !commands_shown_ && !problems_shown_ && i == files->shown);
+            !tree_shown_ && !commands_shown_ && !problems_shown_ && !health_shown_ &&
+                i == files->shown);
         tab->set_on_change([this, i](bool /*checked*/) {
             show_tree(false);
             show_commands(false);
             show_problems_tab(false);
+            close_health();  // going to a file closes it
             if (OpenFiles* open = current(); open != nullptr && i < open->files.size()) {
                 open->shown = i;
                 ++generation;
@@ -5377,6 +5561,21 @@ void NativeCode::fill_tabs() {
         auto tab = std::make_unique<sq::gui::ToggleButton>("Problems", problems_shown_);
         tab->set_on_change([this](bool /*checked*/) {
             show_problems_tab(!problems_shown_);
+            tabs_valid_ = false;
+        });
+        row->add(std::move(tab)).pad(gap);
+    }
+    // The Health tab, while open (:SqPluginCheck): after the last tab; a
+    // long press closes it.
+    if (health_open_) {
+        auto tab = std::make_unique<Held<sq::gui::ToggleButton>>(
+            [this](float /*x*/, float /*y*/) {
+                close_health();
+                tabs_valid_ = false;
+            },
+            "Health", health_shown_);
+        tab->set_on_change([this](bool /*checked*/) {
+            show_health(true);
             tabs_valid_ = false;
         });
         row->add(std::move(tab)).pad(gap);
@@ -5452,8 +5651,12 @@ void NativeCode::show_tree(bool shown) {
         problems_shown_ = false;
         problems_pane_->set_visible(false);
     }
+    if (tree_shown_ && health_shown_) {
+        health_shown_ = false;
+        health_pane_->set_visible(false);
+    }
     files_pane_->set_visible(tree_shown_);
-    view_->set_visible(!tree_shown_ && !commands_shown_ && !problems_shown_);
+    view_->set_visible(!tree_shown_ && !commands_shown_ && !problems_shown_ && !health_shown_);
     invalidate_layout();
 }
 
@@ -5568,6 +5771,7 @@ void NativeCode::act(double delta_seconds) {
     follow_server(delta_seconds);
     follow_fixes();
     follow_problems_tab();
+    follow_health();
     follow_vim();
     follow_vim_edits();
     follow_vim_popup();
@@ -5651,7 +5855,7 @@ void NativeCode::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     view_->set_bounds(0.0F, 0.0F, width(), foot);
     for (sq::gui::Widget* pane :
          {static_cast<sq::gui::Widget*>(files_pane_), static_cast<sq::gui::Widget*>(commands_pane_),
-          static_cast<sq::gui::Widget*>(problems_pane_)}) {
+          static_cast<sq::gui::Widget*>(problems_pane_), static_cast<sq::gui::Widget*>(health_pane_)}) {
         if (pane->visible()) {
             pane->set_bounds(0.0F, 0.0F, width(), foot);
             pane->invalidate_layout();

@@ -52,6 +52,25 @@ void pin_lines(const std::vector<std::string>& lines) {
     static_cast<void>(kept->set(pins_key, sq::data::JsonValue(joined)));
 }
 
+void unpin_commands(const std::vector<std::string>& commands) {
+    if (commands.empty()) {
+        return;
+    }
+    std::vector<std::string> pins = pinned_lines();
+    const std::size_t before = pins.size();
+    std::erase_if(pins, [&commands](const std::string& line) {
+        std::string_view name = line;
+        if (name.starts_with(':')) {
+            name.remove_prefix(1);
+        }
+        name = name.substr(0, name.find(' '));
+        return std::ranges::find(commands, name) != commands.end();
+    });
+    if (pins.size() != before) {
+        pin_lines(pins);
+    }
+}
+
 std::string last_arguments(std::string_view name) {
     const sq::preferences::Preferences* kept = sqterm::preferences();
     if (kept == nullptr || name.empty()) {

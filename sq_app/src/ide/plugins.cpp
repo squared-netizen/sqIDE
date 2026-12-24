@@ -171,20 +171,62 @@ PluginCatalog& PluginCatalog::the() {
 void PluginCatalog::watch(sq::Settings& settings) {
     settings_ = &settings;
     settings.set_plugins_changed(
-        [](void* context) noexcept {
-            auto* settings = static_cast<sq::Settings*>(context);
+        [](void* /*context*/) noexcept {
             try {
-                std::vector<sq::PluginName> plugins = settings->plugins();
-                PluginLibraries::the().load(plugins);  // the imported ones' libraries
-                the().ask(std::move(plugins));
+                the().reload();
             } catch (...) {
                 // No memory or no thread: the plugins as they were offered.
             }
         },
         &settings);
-    std::vector<sq::PluginName> plugins = settings.plugins();
-    PluginLibraries::the().load(plugins);
+    // Remove leaves nothing: pins to its commands, its off-list line and
+    // its library go with it (told before the plugins changed, while its
+    // commands are still in the catalog).
+    settings.set_plugin_removed([](void*, const sq::RemovedPlugin& removed) noexcept {
+        try {
+            std::vector<std::string> gone;
+            for (const PluginCommand& command : the().commands()) {
+                if (command.id == removed.id) {
+                    gone.push_back(command.ex);
+                }
+            }
+            unpin_commands(gone);
+            PluginLibraries::the().removed(removed);
+        } catch (...) {
+            // No memory: what it left stays, as before Remove did this.
+        }
+    });
+    reload();
+}
+
+void PluginCatalog::reload() {
+    if (settings_ == nullptr) {
+        return;
+    }
+    // Every plugin off (:SqPluginsOff): none asked, none loaded.
+    std::vector<sq::PluginName> plugins =
+        PluginLibraries::the().all_off() ? std::vector<sq::PluginName>{} : settings_->plugins();
+    PluginLibraries::the().load(plugins);  // the imported ones' libraries
     ask(std::move(plugins));
+}
+
+std::string PluginCatalog::data_of(std::string_view id) const {
+    return settings_ != nullptr ? settings_->plugin_data(id) : std::string();
+}
+
+std::string PluginCatalog::made_by(std::string_view path) const {
+    const std::string extension = std::filesystem::path(path).extension().string();
+    if (settings_ == nullptr || extension.empty()) {
+        return {};
+    }
+    const std::optional<sq::FileKindOwner> owner = settings_->removed_kind(extension);
+    if (!owner.has_value()) {
+        return {};
+    }
+    return std::format(
+        "{} made this kind of file, and it is no longer imported: Settings, Plugins, "
+        "Import a plugin... brings it back.",
+        owner->title);
 }
 
 namespace {
@@ -266,8 +308,11 @@ void PluginCatalog::ask(std::vector<sq::PluginName> plugins) {
         }
     }
     answer->plugins = std::move(plugins);
-    // The workspace's own, after: read here, as they are small.
-    for (sq::PluginName& own : workspace_plugins(workspace_, answer->failures)) {
+    // The workspace's own, after: read here, as they are small (none while
+    // every plugin is off).
+    for (sq::PluginName& own :
+         PluginLibraries::the().all_off() ? std::vector<sq::PluginName>{}
+                                          : workspace_plugins(workspace_, answer->failures)) {
         answer->plugins.push_back(std::move(own));
     }
     if (undeclared.empty()) {
