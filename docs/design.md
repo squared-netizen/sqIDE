@@ -101,9 +101,25 @@ swipe, so Android's back gesture is left alone (the tags are kept out of it
 with system gesture exclusion). On a wide screen a drawer can stay pinned
 open beside the work (`set_pin_from`).
 
-- **The left drawer, on every screen**: Workspaces, this workspace's Home,
-  Settings, Terminal; Keyboard and Exit along its foot, in a thumb's reach.
-- **The right drawer, on the Code screen**: a tree of buttons:
+Their layout is [the left pane plan](../sq_app/docs/plans/left-pane.md)
+(answered 2026-12-24):
+
+- **The left drawer, on every screen**: a card titled sqIDE at the top,
+  folded; a tap opens the open workspace's folder and, on Code, its files
+  (a second tap folds them again; with none open, it goes to Workspaces).
+  Then Workspaces, this workspace's Home, Terminal, Settings; then the
+  Commands panel, while a workspace is open: your pins, only once you have
+  some, then Commands; Keyboard and Exit along its foot, in a thumb's
+  reach. A pin or Commands tapped runs in Code, which is shown first from
+  another screen.
+- **The right drawer, on every screen**: the open workspace's card at its
+  top (a tap: Home, Add kit, Close workspace), then what this screen does
+  (New, Refresh; Terminal here). On Code that card is all of it.
+- **The terminal** keeps its own left drawer (the sessions); the Commands
+  panel is in its right drawer, on every session, after a Code session's
+  actions (sqterm's `Drawer::panel`).
+- **The grid view's right drawer** (Vim in the terminal grid) is a tree of
+  nvim-sqide's actions:
 
   ```
   ▸ Files      tree · recent · search
@@ -144,7 +160,7 @@ Code → "Vim in the terminal-grid view", off).
   - the key row, as the grid view's, while the soft keyboard is up and the
     Settings key row is on: Esc, Tab, Ctrl (held for one key: an arrow for
     a word jump, or with Vim keys the next letter typed), the arrows and `:`.
-- **The left drawer:** the workspace's card, then its file tree, as cards
+- **The left drawer:** behind its sqIDE card, the workspace's file tree, as cards
   (since 2026-12-16; nvim-tree's tree, each file a card): a type icon and the
   name top left, ls -l's line under it (permissions, size or a folder's
   count, when it changed), an i at the top right that shows the full path,
@@ -156,9 +172,9 @@ Code → "Vim in the terminal-grid view", off).
   the finger is: New file, New folder, Import…, Copy path, Rename and Delete
   (Delete asks once more, in a second menu). A tap away closes a menu; its
   keys are the menu's own (j, k, Enter, an item's letter, Escape or q).
-- **The right drawer: the Commands pane** (since 2026-12-16). **Commands**,
-  the first button of the bottom bar where the thumb is, opens it, as its
-  tag does; it is put away in the drawer rather than over the code. At its
+- **The Commands pane** (since 2026-12-16), in the code's place.
+  **Commands**, the first button of the bottom bar where the thumb is,
+  opens it, as the Commands panel's button does in every left drawer. At its
   top a `:` line with Run; then Pinned, the pins in their order, each a row
   that runs its line when tapped, its box unpinning it and its arrows
   moving it; then every command in sections, each with its icon and how

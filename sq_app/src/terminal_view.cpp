@@ -622,31 +622,40 @@ void TerminalView::fill_drawers() {
     left->add(std::move(foot)).fill_x().grow_x().pad(sq::gui::Insets{.bottom = 8.0F});
     static_cast<void>(left_->set_content(std::move(left)));
 
-    // The right: the shown session's actions, while it has them.
+    // The right: the shown session's actions, while it has them; the
+    // app's panel after them, on every session (Drawer::panel).
     const bool actions = has_actions();
-    right_->set_visible(actions);
-    if (!actions) {
+    std::unique_ptr<sq::gui::Widget> panel =
+        d.panel != nullptr ? d.panel(stage_, *right_) : nullptr;
+    right_->set_visible(actions || panel != nullptr);
+    if (!actions && panel == nullptr) {
         return;
     }
     auto right = std::make_unique<sq::gui::Table>();
-    right->add(std::make_unique<sq::gui::Label>(sessions_[shown_session_].label))
-        .align(sq::gui::Alignment::start)
-        .pad(sq::gui::Insets{.left = 12.0F, .top = 16.0F, .right = 12.0F, .bottom = 8.0F});
-    right->row();
-    for (const SessionAction& action : d.actions) {
-        const std::string input = action.input;
-        right
-            ->add(std::make_unique<sq::gui::Button>(action.label,
-                                                    [this, input] {
-                                                        right_->close();
-                                                        send(input);
-                                                    }))
-            .fill_x()
-            .grow_x()
-            .pad(4.0F);
+    if (actions) {
+        right->add(std::make_unique<sq::gui::Label>(sessions_[shown_session_].label))
+            .align(sq::gui::Alignment::start)
+            .pad(sq::gui::Insets{.left = 12.0F, .top = 16.0F, .right = 12.0F, .bottom = 8.0F});
         right->row();
+        for (const SessionAction& action : d.actions) {
+            const std::string input = action.input;
+            right
+                ->add(std::make_unique<sq::gui::Button>(action.label,
+                                                        [this, input] {
+                                                            right_->close();
+                                                            send(input);
+                                                        }))
+                .fill_x()
+                .grow_x()
+                .pad(4.0F);
+            right->row();
+        }
     }
-    right->add(std::make_unique<sq::gui::Space>()).grow_y();
+    if (panel != nullptr) {
+        right->add(std::move(panel)).fill().grow().pad(4.0F);
+    } else {
+        right->add(std::make_unique<sq::gui::Space>()).grow_y();
+    }
     static_cast<void>(right_->set_content(std::move(right)));
 }
 

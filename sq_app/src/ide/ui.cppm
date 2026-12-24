@@ -123,11 +123,22 @@ struct Item {
 /// Look (squared's section, `ui.look`): Motif light, with its bevels.
 inline constexpr std::string_view default_look = "look.motif-light";
 
+/// What every left drawer holds after the screens: the Commands panel (the
+/// pins, only once there are some, then Commands), made for `drawer` on
+/// `stage`; nullptr while no workspace is open, as Code runs them. Set once,
+/// before any screen is made (start_drawers, in squared_main).
+using CommandsPanel = std::unique_ptr<sq::gui::Widget> (*)(sq::Stage& stage,
+                                                           sq::gui::Drawer& drawer);
+void set_commands_panel(CommandsPanel make) noexcept;
+
 /// The two drawers of a screen, squared's `Drawer`s, each behind a small tag
-/// on its edge: the left one the screens (Workspaces, Home, Terminal,
-/// Settings) with Keyboard and Exit along its foot, in a thumb's reach; the
-/// right one this screen's own items. Nothing opens by an edge swipe, so
-/// Android's back gesture is left alone.
+/// on its edge (docs/plans/left-pane.md). The left one: a card titled sqIDE
+/// at the top, folded until tapped, which opens the workspace's details
+/// (and Code's files); the screens (Workspaces, Home, Terminal, Settings);
+/// the Commands panel; Keyboard and Exit along its foot, in a thumb's
+/// reach. The right one: the open workspace's card at its top, on every
+/// screen, then this screen's own items (none on Code). Nothing opens by an
+/// edge swipe, so Android's back gesture is left alone.
 ///
 /// A screen's widget makes them its last children (`attach`, in its
 /// constructor), places them over its whole size in its layout (`place`),
@@ -144,12 +155,15 @@ public:
     /// The left drawer's items, and the right drawer's own content: for a
     /// screen with more there than a list of buttons (the GUI editor's tabs).
     void set(std::vector<Item> left, std::unique_ptr<sq::gui::Widget> right);
-    /// What the left drawer shows after the open workspace's card (Code's
-    /// file tree): made each time the drawer's content is, given the drawer.
+    /// What the sqIDE card shows once unfolded, after the workspace's folder
+    /// (Code's file tree): made each time the drawer's content is, given
+    /// the drawer.
     using LeftExtra = std::function<std::unique_ptr<sq::gui::Widget>(sq::gui::Drawer& drawer)>;
     void set_left_extra(LeftExtra extra) { left_extra_ = std::move(extra); }
     /// The right drawer, once attached; nullptr before, or with none.
     [[nodiscard]] sq::gui::Drawer* right() noexcept { return right_drawer_; }
+    /// Both closed, where open (a command run from the Commands panel).
+    void close() noexcept;
     /// The two drawers, made from the items, as `owner`'s last children.
     void attach(sq::gui::Widget& owner);
     /// Over the whole of the owner, `width` by `height`.
@@ -163,10 +177,12 @@ public:
 private:
     enum class Side : std::uint8_t { left, right };
     [[nodiscard]] std::unique_ptr<sq::gui::Drawer> make(Side side);
-    /// What a drawer shows: on the left, the open workspace's card first.
+    /// What a drawer shows: on the left, the sqIDE card first; on the right,
+    /// the open workspace's card.
     [[nodiscard]] std::unique_ptr<sq::gui::Table> make_content(Side side, sq::gui::Drawer* made);
-    /// The left drawer made again if the open workspace changed since.
-    void refresh();
+    /// The drawers made again if the open workspace changed since (or
+    /// `always`: the sqIDE card folded or unfolded).
+    void refresh(bool always = false);
     /// A small popup: what to do with the open workspace `name`.
     void ask_workspace(const std::string& name);
     /// The kits sqpg has, a button each: a tap adds it to the open workspace.
@@ -184,8 +200,10 @@ private:
     sq::gui::Drawer* right_drawer_ = nullptr;
     sq::gui::Button* keyboard_ = nullptr;
     sq::gui::SheetSlot sheets_;         ///< the open workspace's sheet, or a kit's
-    std::string shown_path_;            ///< the workspace the left drawer's card shows
+    std::string shown_path_;            ///< the workspace the drawers' cards show
     sq::gui::Widget* owner_ = nullptr;  ///< the screen's widget (attach)
+    bool custom_right_ = false;         ///< the right drawer holds a screen's own widget
+    std::unique_ptr<sq::gui::Widget> retired_;  ///< the left drawer's last content (refresh)
     static void changed(void* context, sq::gui::Drawer& drawer, bool open) noexcept;
 };
 

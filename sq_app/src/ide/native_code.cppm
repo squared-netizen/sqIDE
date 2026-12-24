@@ -76,10 +76,26 @@ inline constexpr auto code_wrap =
 
 /// Show `file` (a workspace's, relative to it or absolute; empty: the one
 /// shown, or the workspace's main.cpp) natively, at `line` (1-based; 0: where
-/// it was). Opened beside the files open already. False when it cannot be
-/// mapped. UI thread.
+/// it was). Opened beside the files open already. False when a file named
+/// cannot be mapped; with none named and no main.cpp, Code with no tab. UI
+/// thread.
 bool open_native_file(sq::Stage& stage, const std::string& workspace, const std::string& file,
                       std::int64_t line);
+
+/// What the Commands panel (in every left drawer, and the terminal's
+/// right) asks of Code: a line run, a line's pane (`pin`: its index among
+/// the pins; at `at`, in the root's units, where the finger was on Code, or
+/// a third of the way down), or the Commands pane. Taken as Code acts, so
+/// from any screen: the caller shows Code (code_editor's start_drawers).
+enum class CodeAsk : std::uint8_t { run, hold, pane };
+struct CodeAt {
+    float x = 0.0F;
+    float y = 0.0F;
+};
+void ask_code(CodeAsk ask, std::string line = {}, std::optional<std::size_t> pin = std::nullopt,
+              std::optional<CodeAt> at = std::nullopt);
+/// What ask_code left for Code forgotten (Code could not be shown).
+void forget_code_ask() noexcept;
 
 /// `nvim` asked to quit, unless a buffer has unsaved changes or a terminal's
 /// job is running: then it stays, and they with it.
@@ -172,8 +188,6 @@ private:
     /// it (`args`); false when there is none, or it takes no arguments and
     /// was given some.
     bool run_command(std::string_view name, std::string_view args = {});
-    /// The Commands pane, in the code's place (the right drawer closed).
-    void open_commands();
     /// The Commands pane shown (`shown`) in the code's place, or left.
     void show_commands(bool shown);
     /// A command tapped, in the drawer or the pane: run with its last

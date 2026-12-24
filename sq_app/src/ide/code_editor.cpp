@@ -1070,4 +1070,53 @@ std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage) {
     return std::make_unique<CodeEditor>(stage);
 }
 
+namespace {
+
+/// `ask` for Code: there at once where Code is shown, else Code shown first
+/// (the open workspace's, as it was left), which takes it as it acts.
+void in_code(sq::Stage& stage, CodeAsk ask, std::string line, std::optional<std::size_t> pin,
+             std::optional<CodeAt> at) {
+    const bool here = stage.showing<CodeScreen>();
+    ask_code(ask, std::move(line), pin, here ? at : std::nullopt);
+    if (here) {
+        return;
+    }
+    if (!workspace_open() || !open_native_file(stage, workspace_path(), {}, 0)) {
+        forget_code_ask();  // no Code to show it in
+        return;
+    }
+    go_code(stage);
+}
+
+}  // namespace
+
+std::unique_ptr<sq::gui::Widget> commands_panel(sq::Stage& stage, sq::gui::Drawer& drawer) {
+    if (grid_view() || !workspace_open()) {
+        return nullptr;
+    }
+    sq::Stage* on = &stage;
+    sq::gui::Drawer* made = &drawer;
+    const CommandUse use{
+        .run =
+            [on, made](std::string line) {
+                made->close();
+                in_code(*on, CodeAsk::run, std::move(line), std::nullopt, std::nullopt);
+            },
+        .hold =
+            [on, made](std::string line, float x, float y, std::optional<std::size_t> pin) {
+                if (!on->showing<CodeScreen>()) {
+                    made->close();  // its pane opens over Code
+                }
+                in_code(*on, CodeAsk::hold, std::move(line), pin, CodeAt{.x = x, .y = y});
+            }};
+    return std::make_unique<CommandsDrawer>(stage, use, [on, made] {
+        made->close();
+        in_code(*on, CodeAsk::pane, {}, std::nullopt, std::nullopt);
+    });
+}
+
+void start_drawers() noexcept {
+    set_commands_panel(&commands_panel);
+}
+
 }  // namespace sqide

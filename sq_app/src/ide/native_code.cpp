@@ -361,6 +361,15 @@ sq::gui::ToggleButton* native_ctrl = nullptr;
 /// focused widget alone), so the sink tells it.
 NativeCode* native_awake = nullptr;
 
+/// What the Commands panel asked of Code, for its next act (ask_code).
+struct PendingAsk {
+    CodeAsk ask = CodeAsk::run;
+    std::string line;
+    std::optional<std::size_t> pin;
+    std::optional<CodeAt> at;
+};
+std::optional<PendingAsk> pending_ask;
+
 /// nvim was asked something: the frames that take its answer, from now.
 void wake_native() noexcept {
     if (native_awake != nullptr) {
@@ -921,7 +930,7 @@ bool open_native_file(sq::Stage& stage, const std::string& workspace, const std:
     const Stamp disk = stamp_of(path);  // before the mapping: a change after it is seen
     sq::files::MapResult mapped = files->map(sq::files::FileType::Absolute, path);
     if (!mapped.has_value()) {
-        return !open.files.empty();
+        return file.empty() || !open.files.empty();  // none named: Code, with no tab
     }
     open.files.push_back({.path = path,
                           .text = std::make_unique<sq::code::EditText>(
@@ -1038,9 +1047,10 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     health->set_visible(false);
     health_pane_ = &static_cast<Scroller&>(add_actor(std::move(health)));
     stage_.take_back(&NativeCode::took_back, this);  // the Health tab closes first
-    drawers_.set(screen_items(stage_),
-                 std::make_unique<CommandsDrawer>(stage_, use, [this] { open_commands(); }));
-    // The left drawer: the workspace's files, after its card.
+    // The right drawer: the open workspace's card alone (Drawers); the
+    // Commands panel is the left drawer's, as on every screen (ask_code).
+    drawers_.set(screen_items(stage_), std::vector<Item>{});
+    // The left drawer: the workspace's files, behind its sqIDE card.
     drawers_.set_left_extra([this](sq::gui::Drawer& drawer) -> std::unique_ptr<sq::gui::Widget> {
         if (shown_workspace.empty()) {
             return nullptr;
@@ -1380,9 +1390,7 @@ void NativeCode::ask_rename() {
     rename_at_ = view_->caret();
     const std::string_view line = model->line(rename_at_.line);
     const auto [from, to] = word_at_caret();
-    if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
-    }
+    drawers_.close();
     auto sheet = new_sheet("Rename to");
     sheet->body()
         .add(std::make_unique<sq::gui::TextField>(std::string(line.substr(from, to - from))))
@@ -1443,9 +1451,7 @@ void NativeCode::ask_symbol() {
     }
     const std::string_view line = model->line(view_->caret().line);
     const auto [from, to] = word_at_caret();
-    if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
-    }
+    drawers_.close();
     auto sheet = new_sheet("Find symbol");
     sheet->body()
         .add(std::make_unique<sq::gui::TextField>(std::string(line.substr(from, to - from))))
@@ -2117,9 +2123,7 @@ void NativeCode::ask_git(std::string_view what, std::string_view path, bool untr
     if (shown_workspace.empty()) {
         return;
     }
-    if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
-    }
+    drawers_.close();
     auto& t = stage_.telegraph();
     const auto shot = t.snapshot(addresses::git_state);
     git_seen_ = shot ? shot->sequence : 0;
@@ -2284,9 +2288,7 @@ void NativeCode::ask_commit() {
     if (shown_workspace.empty()) {
         return;
     }
-    if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
-    }
+    drawers_.close();
     auto sheet = new_sheet("Commit all changes, with the message");
     sheet->body().add(std::make_unique<sq::gui::TextField>()).fill_x().grow_x().pad(4.0F);
     sheet->add_action(commit_action, "Commit");
@@ -3557,9 +3559,7 @@ void NativeCode::follow_plugins() {
 }
 
 void NativeCode::run_plugin(const PluginCommand& command, std::string_view line) {
-    if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
-    }
+    drawers_.close();
     std::string why;
     std::optional<sq::data::JsonValue> args = plugin_arguments(command, line, why);
     if (!args.has_value()) {
@@ -3925,9 +3925,7 @@ void NativeCode::go_to_line() {
     if (model == nullptr) {
         return;
     }
-    if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
-    }
+    drawers_.close();
     auto sheet = new_sheet("Go to line (1 to " + std::to_string(model->line_count()) + ")");
     sheet->body()
         .add(std::make_unique<sq::gui::TextField>(std::to_string(view_->caret().line + 1)))
@@ -4303,9 +4301,7 @@ void NativeCode::refactor(std::string_view line) {
     if (shown_workspace.empty()) {
         return;
     }
-    if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
-    }
+    drawers_.close();
     std::vector<std::string> words = words_of(line);
     if (words.empty()) {
         // Which recipe: each listed, a tap putting its name in the line.
@@ -4500,9 +4496,7 @@ void NativeCode::ask_replace() {
     if (shown_workspace.empty()) {
         return;
     }
-    if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
-    }
+    drawers_.close();
     save_all();  // what is planned over is what is shown (nvim writes while this is typed)
     std::string selected = view_->model() != nullptr ? view_->selected_text() : std::string();
     if (selected.find('\n') != std::string::npos) {
@@ -4783,9 +4777,7 @@ void NativeCode::open_find() {
     if (view_->model() == nullptr) {
         return;
     }
-    if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
-    }
+    drawers_.close();
     // What is selected, when it is on one line, is what to find.
     std::string selected = view_->selected_text();
     if (selected.find('\n') != std::string::npos) {
@@ -5047,13 +5039,6 @@ void NativeCode::Line::run(std::string_view line) {
     }
 }
 
-void NativeCode::open_commands() {
-    if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
-    }
-    show_commands(true);
-}
-
 void NativeCode::show_commands(bool shown) {
     if (shown) {
         show_tree(false);  // one pane in the code's place at a time
@@ -5099,9 +5084,7 @@ void NativeCode::use_command(std::string line) {
             return;
         }
     }
-    if (sq::gui::Drawer* right = drawers_.right()) {
-        right->close();
-    }
+    drawers_.close();
     if (commands_shown_) {
         show_commands(false);
     }
@@ -5115,9 +5098,7 @@ void NativeCode::hold_command(const std::string& line, float root_x, float root_
     const std::string name(rest.substr(0, std::min(rest.find(' '), rest.size())));
     open_command(*this, stage_, line, root_x, root_y, pin, takes_arguments(name),
                  [this](std::string run) {
-                     if (sq::gui::Drawer* right = drawers_.right()) {
-                         right->close();
-                     }
+                     drawers_.close();
                      if (commands_shown_) {
                          show_commands(false);
                      }
@@ -5727,7 +5708,39 @@ void NativeCode::follow_editing() {
                                                     : CompletionList::Shape::column);
 }
 
+void ask_code(CodeAsk ask, std::string line, std::optional<std::size_t> pin,
+              std::optional<CodeAt> at) {
+    pending_ask = PendingAsk{.ask = ask, .line = std::move(line), .pin = pin, .at = at};
+    if (native_awake != nullptr) {
+        native_awake->request_frame();  // shown now: taken in this act
+    }
+}
+
+void forget_code_ask() noexcept {
+    pending_ask.reset();
+}
+
 void NativeCode::act(double delta_seconds) {
+    if (pending_ask) {
+        // From the Commands panel, on this screen or another (it showed this).
+        const PendingAsk asked = std::move(*pending_ask);
+        pending_ask.reset();
+        switch (asked.ask) {
+            case CodeAsk::run:
+                use_command(asked.line);
+                break;
+            case CodeAsk::hold: {
+                const sq::gui::Rectangle here = sq::gui::root_bounds(*this);
+                const CodeAt at = asked.at.value_or(
+                    CodeAt{here.x + (here.width * 0.5F), here.y + (here.height * 0.3F)});
+                hold_command(asked.line, at.x, at.y, asked.pin);
+                break;
+            }
+            case CodeAsk::pane:
+                show_commands(true);
+                break;
+        }
+    }
     if (shown_ != generation) {
         // The file shown before keeps where it was left.
         if (OpenFiles* files = current()) {
