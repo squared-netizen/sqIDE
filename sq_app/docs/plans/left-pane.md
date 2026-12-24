@@ -63,14 +63,23 @@ one screen does sits beside it.
 - Nothing new runs at launch: the pins are the same list, drawn
   where the drawer is.
 
+## Built (2026-12-24)
+
+- A pin or Commands tapped on another screen shows Code first (the open
+  workspace's, as it was left; with no file open, Code with no tab) and
+  runs there, since Code's `:` line runs every command. A pin held there
+  opens its pane in the middle of Code.
+- The grid view (Vim in the terminal grid) has no Commands panel: its
+  right drawer keeps nvim-sqide's actions.
+
 ## Tasks (sqIDE, sqterm)
 
-- [ ] One commands panel (Commands button, pins only when pinned)
+- [x] One commands panel (Commands button, pins only when pinned)
       that any drawer can hold
-- [ ] sqIDE card at the top of the left drawer, folding the
+- [x] sqIDE card at the top of the left drawer, folding the
       workspace's files and details
-- [ ] Open workspace card at the top of the right drawer on every
+- [x] Open workspace card at the top of the right drawer on every
       sqIDE screen
-- [ ] sqterm's right drawer holds the commands panel on every session
-- [ ] docs/design.md's two drawers rewritten
+- [x] sqterm's right drawer holds the commands panel on every session
+- [x] docs/design.md's two drawers rewritten
 - [ ] Test build for your phone

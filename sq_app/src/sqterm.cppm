@@ -134,6 +134,11 @@ struct SessionAction {
 /// shown is one the app named (term.open_session) with a name starting
 /// `actions_for` ("code:"): its `actions`, each typed into it when tapped.
 ///
+/// `panel`: the app's own part of the right drawer, made for it, on every
+/// session (sqIDE's Commands panel), after the session's actions; the
+/// right drawer shows while there is either. None: sqterm's, which has
+/// none, and nullptr from it while the app has nothing there.
+///
 /// `message`: what a program in a session sent the app (OSC 7766,
 /// term.app_message): the session's name and the text, on the UI thread,
 /// while the terminal is shown (sqIDE's: `show ADDRESS` from neovim opens
@@ -143,6 +148,7 @@ struct Drawer {
     std::vector<DrawerButton> buttons;
     std::string actions_for;
     std::vector<SessionAction> actions;
+    std::unique_ptr<sq::gui::Widget> (*panel)(sq::Stage& stage, sq::gui::Drawer& drawer) = nullptr;
     void (*message)(sq::Stage& stage, std::string_view session, std::string_view text) = nullptr;
 };
 void set_drawer(Drawer drawer);

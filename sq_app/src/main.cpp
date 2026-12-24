@@ -116,11 +116,15 @@ void squared_main(sq::App& app) {
     // sqIDE's own sections, after sqterm's Terminal.
     static_cast<void>(sqterm::add_settings(sqide::code_settings()));
     static_cast<void>(sqterm::add_settings(sqide::editor_settings()));
-    // The right drawer of a Code session (Home's Code: "code:PATH"): nvim-sqide's actions.
+    // The Commands panel in every left drawer (docs/plans/left-pane.md).
+    sqide::start_drawers();
+    // The right drawer of a Code session (Home's Code: "code:PATH"): nvim-sqide's actions;
+    // of every session, the Commands panel after them (docs/plans/left-pane.md).
     sqterm::set_drawer({.title = std::string(sqterm::app_name),
                         .buttons = sqide::screens(),
                         .actions_for = "code:",
                         .actions = sqide::code_actions(),
+                        .panel = &sqide::commands_panel,
                         // neovim's :SqShow: the GUI editor, at that address.
                         .message = &sqide::app_message});
     // By their names: so Android can keep them.

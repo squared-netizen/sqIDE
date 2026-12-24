@@ -45,6 +45,16 @@ export namespace sqide {
 void open_code_editor(sq::Stage& stage, std::string workspace, std::string file = {},
                       std::int64_t line = 0);
 
+/// The Commands panel in every left drawer (Drawers, set_commands_panel):
+/// a pin or Commands tapped runs in Code, shown first where another screen
+/// is (CodeAsk); nothing in the grid view, whose right drawer has nvim's
+/// actions. In squared_main, before any screen is made.
+void start_drawers() noexcept;
+/// That panel, made for `drawer`: the terminal's right drawer has it too
+/// (sqterm's Drawer::panel). nullptr while no workspace is open.
+[[nodiscard]] std::unique_ptr<sq::gui::Widget> commands_panel(sq::Stage& stage,
+                                                              sq::gui::Drawer& drawer);
+
 /// The widget: nvim's grid, painted; keys, taps and drags, to it.
 class CodeEditor final : public sq::gui::Widget {
 public:

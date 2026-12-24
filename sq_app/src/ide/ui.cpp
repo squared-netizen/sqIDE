@@ -12,6 +12,9 @@ namespace {
 
 constexpr float margin = 16.0F;
 
+CommandsPanel left_commands = nullptr;  ///< start_drawers'
+bool sqide_unfolded = false;            ///< the sqIDE card, open: every screen's
+
 bool open_workspace = false;
 std::string open_path;    ///< the open workspace's folder
 std::string terminal_in;  ///< where the terminal's shell was last sent (a cd)
@@ -161,10 +164,12 @@ std::vector<Item> screen_items(sq::Stage& stage) {
 
 // ---- the drawers --------------------------------------------------------------------------------
 
-namespace {}  // namespace
+void set_commands_panel(CommandsPanel make) noexcept {
+    left_commands = make;
+}
 
 void Drawers::ask_workspace(const std::string& name) {
-    if (left_drawer_ == nullptr || sq::gui::popups_of(*left_drawer_) == nullptr) {
+    if (owner_ == nullptr || sq::gui::popups_of(*owner_) == nullptr) {
         return;
     }
     // At the foot of the screen, in a thumb's reach.
@@ -175,12 +180,11 @@ void Drawers::ask_workspace(const std::string& name) {
     sheet->add_action(close_workspace_action, "Close workspace");
     sheet->add_close("Cancel");
     sheet->set_on_run(&Drawers::sheet_ran, this);
-    static_cast<void>(sheets_.open(std::move(sheet), *left_drawer_));
+    static_cast<void>(sheets_.open(std::move(sheet), *owner_));
 }
 
 void Drawers::ask_kit() {
-    if (left_drawer_ == nullptr || sq::gui::popups_of(*left_drawer_) == nullptr ||
-        !workspace_open()) {
+    if (owner_ == nullptr || sq::gui::popups_of(*owner_) == nullptr || !workspace_open()) {
         return;
     }
     auto sheet = std::make_unique<sq::gui::Sheet>();
@@ -231,7 +235,7 @@ void Drawers::ask_kit() {
             }));
     }
     sheet->add_close("Cancel");
-    static_cast<void>(sheets_.open(std::move(sheet), *left_drawer_));
+    static_cast<void>(sheets_.open(std::move(sheet), *owner_));
 }
 
 void Drawers::sheet_ran(void* context, sq::gui::Sheet& /*sheet*/, std::uint32_t id) {
@@ -251,12 +255,20 @@ void Drawers::sheet_ran(void* context, sq::gui::Sheet& /*sheet*/, std::uint32_t 
     }
 }
 
-void Drawers::refresh() {
+void Drawers::refresh(bool always) {
     const std::string now = workspace_open() ? workspace_path() : std::string{};
-    if (left_drawer_ == nullptr || now == shown_path_) {
+    if (now == shown_path_ && !always) {
         return;
     }
-    static_cast<void>(left_drawer_->set_content(make_content(Side::left, left_drawer_)));
+    if (left_drawer_ != nullptr) {
+        // The old one kept until the next: the sqIDE card tapped is in it.
+        retired_ = left_drawer_->set_content(make_content(Side::left, left_drawer_));
+    }
+    // The right drawer's card, where its content is sqIDE's to make again
+    // (a screen's own widget there, the GUI editor's, stays as it was made).
+    if (right_drawer_ != nullptr && !always && !custom_right_) {
+        static_cast<void>(right_drawer_->set_content(make_content(Side::right, right_drawer_)));
+    }
 }
 
 std::unique_ptr<sq::gui::Drawer> Drawers::make(Side side) {
@@ -267,58 +279,92 @@ std::unique_ptr<sq::gui::Drawer> Drawers::make(Side side) {
     return drawer;
 }
 
+namespace {
+
+/// One button of a drawer's: the drawer closes, then it runs (it may leave
+/// this screen).
+std::unique_ptr<sq::gui::Button> drawer_button(const std::string& label, sq::gui::Drawer* made,
+                                               std::function<void()> tap) {
+    return std::make_unique<sq::gui::Button>(label, [made, tap = std::move(tap)] {
+        made->close();
+        if (tap) {
+            tap();
+        }
+    });
+}
+
+constexpr sq::gui::Insets card_pad{.left = 4.0F, .top = margin, .right = 4.0F, .bottom = 0.0F};
+
+}  // namespace
+
 std::unique_ptr<sq::gui::Table> Drawers::make_content(Side side, sq::gui::Drawer* made) {
     const bool left = side == Side::left;
     auto table = std::make_unique<sq::gui::Table>();
+    shown_path_ = workspace_open() ? workspace_path() : std::string{};
+    const std::string& path = shown_path_;
+    const std::string name = path.empty() ? std::string{} : path.substr(path.find_last_of('/') + 1);
     if (left) {
-        shown_path_ = workspace_open() ? workspace_path() : std::string{};
-    }
-    if (left && !shown_path_.empty()) {
-        // The open workspace, first: a tap offers what to do with it.
-        const std::string& path = shown_path_;
-        const std::string name = path.substr(path.find_last_of('/') + 1);
-        table
-            ->add([&] {
-                auto card = std::make_unique<sq::gui::Card>(name, [this, made, name] {
-                    made->close();
-                    ask_workspace(name);
-                });
-                card->set_lines({path});
-                return card;
-            }())
-            .fill_x()
-            .grow_x()
-            .pad(sq::gui::Insets{.left = 4.0F, .top = margin, .right = 4.0F, .bottom = 0.0F});
+        // sqIDE, first: folded, the workspace's details and files behind it.
+        auto card = std::make_unique<sq::gui::Card>("sqIDE", [this, made] {
+            if (!workspace_open()) {
+                made->close();
+                go_workspaces(stage_);  // none open: the cards, to open one
+                return;
+            }
+            sqide_unfolded = !sqide_unfolded;
+            refresh(true);  // made again; this card kept until the next time
+        });
+        card->set_lines({path.empty()     ? std::string("No workspace open")
+                         : sqide_unfolded ? name + "  (tap to fold)"
+                                          : name});
+        table->add(std::move(card)).fill_x().grow_x().pad(card_pad);
         table->row();
-    }
-    if (left && left_extra_ && made != nullptr) {
-        if (std::unique_ptr<sq::gui::Widget> extra = left_extra_(*made)) {
-            table->add(std::move(extra)).fill_x().grow_x();
+        if (sqide_unfolded && !path.empty()) {
+            auto folder = std::make_unique<sq::gui::Label>(path);
+            folder->set_muted(true);
+            folder->set_overflow(sq::gui::TextOverflow::wrap);
+            table->add(std::move(folder)).fill_x().grow_x().pad(margin);
             table->row();
+            if (left_extra_ && made != nullptr) {
+                if (std::unique_ptr<sq::gui::Widget> extra = left_extra_(*made)) {
+                    table->add(std::move(extra)).fill_x().grow_x();
+                    table->row();
+                }
+            }
         }
-    }
-    table->add(std::make_unique<sq::gui::Label>(left ? "sqIDE" : "Here"))
-        .align(sq::gui::Alignment::start)
-        .pad(margin);
-    table->row();
-    for (const Item& item : left ? left_ : right_) {
-        // The drawer closes, then the item runs: it may leave this screen.
-        const std::function<void()> tap = item.tap;
-        table
-            ->add(std::make_unique<sq::gui::Button>(item.label,
-                                                    [made, tap] {
-                                                        made->close();
-                                                        if (tap) {
-                                                            tap();
-                                                        }
-                                                    }))
-            .fill_x()
-            .grow_x()
-            .pad(4.0F);
+    } else if (!path.empty()) {
+        // The open workspace, on every screen: a tap offers what to do with it.
+        auto card = std::make_unique<sq::gui::Card>(name, [this, made, name] {
+            made->close();
+            ask_workspace(name);
+        });
+        card->set_lines({path});
+        table->add(std::move(card)).fill_x().grow_x().pad(card_pad);
         table->row();
     }
-    table->add(std::make_unique<sq::gui::Space>()).grow_y();  // the rest above the foot
-    table->row();
+    if (!left && !right_.empty()) {
+        table->add(std::make_unique<sq::gui::Label>("Here"))
+            .align(sq::gui::Alignment::start)
+            .pad(margin);
+        table->row();
+    }
+    for (const Item& item : left ? left_ : right_) {
+        table->add(drawer_button(item.label, made, item.tap)).fill_x().grow_x().pad(4.0F);
+        table->row();
+    }
+    // The Commands panel, below the screens: the pins grow down from its
+    // top, Commands at its foot. Or the rest of the room, above the foot.
+    std::unique_ptr<sq::gui::Widget> commands;
+    if (left && left_commands != nullptr && made != nullptr && !path.empty()) {
+        commands = left_commands(stage_, *made);
+    }
+    if (commands) {
+        table->add(std::move(commands)).fill().grow().pad(4.0F);
+        table->row();
+    } else if (left || !right_content_) {
+        table->add(std::make_unique<sq::gui::Space>()).grow_y();
+        table->row();
+    }
     if (left) {
         // Along the foot, in a thumb's reach: Keyboard and Exit.
         auto foot = std::make_unique<sq::gui::Table>();
@@ -328,12 +374,11 @@ std::unique_ptr<sq::gui::Table> Drawers::make_content(Side side, sq::gui::Drawer
         });
         keyboard_ = keyboard.get();
         foot->add(std::move(keyboard)).fill_x().grow_x().pad(4.0F);
-        foot->add(std::make_unique<sq::gui::Button>(
-                      "Exit",
-                      [made] {
-                          made->close();
-                          sqterm::quit_app();  // the model saves and stops; the app closes
-                      }))
+        foot->add(
+                drawer_button("Exit", made,
+                              [] {
+                                  sqterm::quit_app();  // the model saves and stops; the app closes
+                              }))
             .fill_x()
             .grow_x()
             .pad(4.0F);
@@ -376,10 +421,15 @@ void Drawers::attach(sq::gui::Widget& owner) {
         left_drawer_ = &static_cast<sq::gui::Drawer&>(owner.add_actor(make(Side::left)));
     }
     if (right_content_) {
+        // The screen's own widget, under the open workspace's card.
         auto drawer = std::make_unique<sq::gui::Drawer>(sq::gui::Drawer::Edge::right);
-        static_cast<void>(drawer->set_content(std::move(right_content_)));
+        std::unique_ptr<sq::gui::Table> content = make_content(Side::right, drawer.get());
+        content->add(std::move(right_content_)).fill().grow();
+        static_cast<void>(drawer->set_content(std::move(content)));
+        custom_right_ = true;
         right_drawer_ = &static_cast<sq::gui::Drawer&>(owner.add_actor(std::move(drawer)));
-    } else if (!right_.empty()) {
+    } else if (!right_.empty() || workspace_open()) {
+        // Code's has none of its own: the card alone, while one is open.
         right_drawer_ = &static_cast<sq::gui::Drawer&>(owner.add_actor(make(Side::right)));
     }
     for (sq::gui::Drawer* drawer : {left_drawer_, right_drawer_}) {
@@ -409,6 +459,14 @@ float Drawers::covering() const noexcept {
         return -std::max(0.0F, right_drawer_->width() - right_drawer_->panel_bounds().x);
     }
     return 0.0F;
+}
+
+void Drawers::close() noexcept {
+    for (sq::gui::Drawer* drawer : {left_drawer_, right_drawer_}) {
+        if (drawer != nullptr) {
+            drawer->close();
+        }
+    }
 }
 
 bool Drawers::open() const noexcept {
