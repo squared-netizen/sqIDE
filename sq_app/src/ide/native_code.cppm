@@ -250,6 +250,11 @@ private:
     void run_plugin(const PluginCommand& command, std::string_view line);
     /// Its answer shown once it is in: a note, or why not on the status line.
     void follow_plugin_run();
+    /// sqgame's test play (sqide:play): the play window's state in the
+    /// status line, its commands' answers as notes, and what the running
+    /// game offers checked against the plugin once it is up.
+    void follow_play();
+    bool play_checked_ = false;
     /// sqedit's replace.apply, done: the moved files' tabs follow, and what
     /// was made is said.
     void follow_refactor();
@@ -618,12 +623,15 @@ private:
     /// A plugin command being run: its answer, or why there is none.
     struct PluginRun {
         std::string title;  ///< `:SqgameMapOpen`
+        std::string plugin_id;  ///< its plugin's id: its settings (a play answer's link port)
         bool ok = false;
         std::string text;  ///< why not, when not ok
         sq::tool::ToolAnswer answer;
         std::shared_ptr<ReplacePlan> plan;  ///< an `edits` answer's, read off the UI thread
         std::atomic<bool> done = false;
     };
+    /// A plugin's `play` answer: start, stop, or the crash log.
+    void follow_play_answer(const PluginRun& run);
     /// The plugin commands running, side by side, each on a thread of its own.
     std::vector<std::pair<std::shared_ptr<PluginRun>, std::jthread>> plugin_runs_;
     /// Each running plugin command stopped (:SqPluginStop).

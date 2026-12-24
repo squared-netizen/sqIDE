@@ -37,6 +37,11 @@
 --                                 -- what talks to the device (build/android.lua)
 --     sqgui_gen = "sqgui-gen",    -- for sq_app/names.json, sq_app/layouts/
 --     sqconsole = "sqconsole",    -- `sqmake console`: a debug build's Console
+--     native = {},                -- more native libraries in the APK, each
+--                                 -- {name, srcs, uses}: libNAME.so beside the
+--                                 -- app's, built with its flags, linking the
+--                                 -- squared modules `uses` names ({"sq.plugin"}),
+--                                 -- not squared.all (squared's template 0.13.0)
 --   }
 --
 -- Kits and packages add to it through their own sq/build/kit_*.lua and
@@ -225,16 +230,17 @@ for _, lib in ipairs(a.libraries or {}) do
   deps[#deps + 1] = squared[lib] or error("app.libraries: squared has no library \"" .. tostring(lib) .. "\"", 0)
 end
 deps[#deps + 1] = squared.all
+local app_flags = {gen_flags, debug_flags, optimise and {"-O2"} or {"-O0", "-g"}, "-Wall", "-Wextra", "-Wpedantic", "-fPIC", "-fvisibility=hidden", "-DANDROID", "-I" .. glue, kit_flags, a.flags or {}}
+local runtime_link = {"-Wl,--exclude-libs,libsquared_font.a",
+                      "-Wl,--exclude-libs,libsquared_freetype.a", "-Wl,--exclude-libs,libc++.a:libc++abi.a:libunwind.a", "-pthread", "-landroid", "-llog"}
 local so = shlib{
   name = name,
   srcs = srcs,
   objs = {glue_obj},
   deps = deps,
   after = after,
-  flags = {gen_flags, debug_flags, optimise and {"-O2"} or {"-O0", "-g"}, "-Wall", "-Wextra", "-Wpedantic", "-fPIC", "-fvisibility=hidden", "-DANDROID", "-I" .. glue, kit_flags, a.flags or {}},
-  link = {"-Wl,--hash-style=both", "-Wl,--gc-sections", "-Wl,--no-undefined",
-          "-Wl,--exclude-libs,libsquared_font.a",
-          "-Wl,--exclude-libs,libsquared_freetype.a", "-Wl,--exclude-libs,libc++.a:libc++abi.a:libunwind.a", "-pthread", "-landroid", "-llog",
+  flags = app_flags,
+  link = {"-Wl,--hash-style=both", "-Wl,--gc-sections", "-Wl,--no-undefined", runtime_link,
           platform .. "/libEGL.so", platform .. "/libGLESv3.so", kit_link, a.link or {}},
 }
 
@@ -245,6 +251,33 @@ local stripped = toolchain.build .. "/apk/" .. name .. "/lib" .. name .. ".so"
 target{out = stripped, ins = {so}, desc = "strip lib" .. name .. ".so", cmds = {
   {t.llvm_bin .. "/llvm-objcopy", "--strip-unneeded", so, stripped},
 }}
+
+-- More native libraries in the APK (app.native): each built with the app's
+-- flags, against the squared modules it names alone, stripped as the app's.
+local apk_files = {{"lib/arm64-v8a/lib" .. name .. ".so", stripped}}
+for _, n in ipairs(a.native or {}) do
+  if type(n) ~= "table" or not n.name or not n.srcs then
+    error("build.lua: app.native: each {name = ..., srcs = {...}, uses = {...}}", 0)
+  end
+  local native_deps = {}
+  for _, u in ipairs(n.uses or {}) do
+    local lib = squared[(tostring(u):gsub("^sq%.", ""))]
+    native_deps[#native_deps + 1] = lib or error("app.native: squared has no module " .. tostring(u), 0)
+  end
+  local lib = shlib{
+    name = n.name,
+    srcs = n.srcs,
+    deps = native_deps,
+    flags = app_flags,
+    link = {"-Wl,--hash-style=both", "-Wl,--gc-sections", "-Wl,--no-undefined", runtime_link},
+  }
+  local out = toolchain.build .. "/apk/" .. n.name .. "/lib" .. n.name .. ".so"
+  target{out = out, ins = {lib}, desc = "strip lib" .. n.name .. ".so", cmds = {
+    {t.llvm_bin .. "/llvm-objcopy", "--strip-unneeded", lib, out},
+  }}
+  apk_files[#apk_files + 1] = {"lib/arm64-v8a/lib" .. n.name .. ".so", out}
+end
+apk_files[#apk_files + 1] = {"classes.dex", sq .. "/tools/dexgen/shims.dex"}
 
 -- The manifest: as written, or with the background service added
 -- (app.background), each change made once.
@@ -291,7 +324,7 @@ local built = apk{
   target_sdk = a.target_sdk or 28,
   debuggable = a.debuggable or mode.debug,
   key = a.key,
-  files = {{"lib/arm64-v8a/lib" .. name .. ".so", stripped}, {"classes.dex", sq .. "/tools/dexgen/shims.dex"}},
+  files = apk_files,
 }
 
 -- The verbs and Android's own words: squared's Android platform says what

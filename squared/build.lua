@@ -217,6 +217,7 @@ local tests = {
   {"gui", "tabbed_pane_test", {"gui"}},
   {"gui", "redraw_test", {"gui"}},
   {"gui", "card_test", {"gui"}},
+  {"gui", "button_test", {"gui"}},
   {"gui", "tree_test", {"gui"}},
   {"gui", "context_menu_test", {"gui"}},
   {"gui", "sheet_test", {"gui"}},
@@ -249,6 +250,7 @@ local tests = {
 
   {"console", "scrollback_test", {"console"}},
   {"console", "console_test", {"console"}},
+  {"console", "bridge_client_test", {"console"}},
   {"console", "layout_test", {"console"}},
   {"console", "dump_test", {"console"}},
   {"console", "renderer_test", {"console"}},

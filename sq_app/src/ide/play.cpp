@@ -1,0 +1,488 @@
+// sqIDE: the play window (play.cppm says how).
+
+module;
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+module sqide;
+
+import sq.console;
+import sq.data;
+import std;
+
+namespace sqide {
+
+namespace {
+
+using sq::data::JsonValue;
+using Clock = std::chrono::steady_clock;
+
+/// How long the play window has to start its link before it reads as gone.
+constexpr auto start_limit = std::chrono::seconds{10};
+/// How long a game has after SIGTERM before SIGKILL.
+constexpr auto end_limit = std::chrono::seconds{2};
+
+std::string read_all(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+/// The processes named `name` ended: SIGTERM, then SIGKILL after two seconds.
+void end_processes(std::string_view name) {
+    const std::vector<int> pids = processes_named(name);
+    for (const int pid : pids) {
+        ::kill(pid, SIGTERM);
+    }
+    const auto until = Clock::now() + end_limit;
+    while (Clock::now() < until && !processes_named(name).empty()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{50});
+    }
+    for (const int pid : processes_named(name)) {
+        ::kill(pid, SIGKILL);
+    }
+}
+
+/// One request to sqIDE's own tool API (squared's sq.android, at
+/// <prefix>/var/run/sqterm.sock): empty when it answered ok, else why not.
+std::string ask_tool_api(const std::filesystem::path& prefix, const std::string& request) {
+    const std::string path = (prefix / "var" / "run" / "sqterm.sock").string();
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    if (path.size() >= sizeof(address.sun_path)) {
+        return "the tool API's path is too long";
+    }
+    std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0 || ::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+        if (fd >= 0) {
+            ::close(fd);
+        }
+        return "sqIDE's tool API is not there (" + path + ")";
+    }
+    const std::string line = request + "\n";
+    std::size_t sent = 0;
+    while (sent < line.size()) {
+        const ssize_t n = ::send(fd, line.data() + sent, line.size() - sent, MSG_NOSIGNAL);
+        if (n <= 0) {
+            break;
+        }
+        sent += static_cast<std::size_t>(n);
+    }
+    ::shutdown(fd, SHUT_WR);
+    std::string response;
+    std::array<char, 4096> buffer{};
+    for (;;) {
+        const ssize_t n = ::read(fd, buffer.data(), buffer.size());
+        if (n <= 0) {
+            break;
+        }
+        response.append(buffer.data(), static_cast<std::size_t>(n));
+    }
+    ::close(fd);
+    const auto parsed = sq::data::parse_json(response);
+    if (!parsed.has_value()) {
+        return "sqIDE's tool API answered nothing readable";
+    }
+    const JsonValue* ok = parsed->find("ok");
+    if (ok != nullptr && ok->boolean_if() != nullptr && *ok->boolean_if()) {
+        return {};
+    }
+    const JsonValue* error = parsed->find("error");
+    const JsonValue* message = error != nullptr ? error->find("message") : nullptr;
+    return message != nullptr && message->string_if() != nullptr ? *message->string_if()
+                                                                  : std::string("it said no");
+}
+
+std::uint64_t whole_of(const JsonValue* v) {
+    if (v == nullptr) {
+        return 0;
+    }
+    if (const auto* u = v->unsigned_integer_if()) {
+        return *u;
+    }
+    if (const auto* s = v->signed_integer_if()) {
+        return *s > 0 ? static_cast<std::uint64_t>(*s) : 0;
+    }
+    return 0;
+}
+
+std::string json_text(const JsonValue* v) {
+    return v != nullptr && v->string_if() != nullptr ? *v->string_if() : std::string();
+}
+
+}  // namespace
+
+std::string play_process_name() {
+    std::string self = read_all("/proc/self/cmdline");
+    self = self.substr(0, self.find('\0'));
+    if (const std::size_t colon = self.find(':'); colon != std::string::npos) {
+        self.resize(colon);  // a process of its own: its app's name before ':'
+    }
+    return self + ":play";
+}
+
+std::vector<int> processes_named(std::string_view name) {
+    std::vector<int> out;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator("/proc", ec)) {
+        const std::string pid = entry.path().filename().string();
+        if (pid.empty() || !std::ranges::all_of(pid, [](char c) { return c >= '0' && c <= '9'; })) {
+            continue;
+        }
+        std::string cmdline = read_all(entry.path() / "cmdline");
+        cmdline = cmdline.substr(0, cmdline.find('\0'));
+        if (cmdline == name) {
+            out.push_back(std::stoi(pid));
+        }
+    }
+    return out;
+}
+
+std::string make_secret(std::size_t count) {
+    constexpr std::string_view letters =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    std::string out;
+    std::ifstream random("/dev/urandom", std::ios::binary);
+    while (out.size() < count) {
+        char c = 0;
+        if (!random.get(c)) {
+            break;
+        }
+        // 62 letters: bytes past 247 are dropped so each is as likely.
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte < 248) {
+            out.push_back(letters[byte % letters.size()]);
+        }
+    }
+    return out;
+}
+
+std::uint16_t free_port() {
+    const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        return 0;
+    }
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t length = sizeof(address);
+    std::uint16_t port = 0;
+    if (::bind(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0 &&
+        ::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &length) == 0) {
+        port = ntohs(address.sin_port);
+    }
+    ::close(fd);
+    return port;
+}
+
+PlayWindow& PlayWindow::the() {
+    static PlayWindow window;
+    return window;
+}
+
+PlayWindow::~PlayWindow() {
+    link_.close();
+}
+
+void PlayWindow::set_places(std::filesystem::path play_folder, std::filesystem::path prefix) {
+    play_ = std::move(play_folder);
+    prefix_ = std::move(prefix);
+}
+
+std::string PlayWindow::start(
+    const JsonValue& start, std::uint16_t port,
+    const std::function<void(std::vector<std::string>, std::string)>& run_build) {
+    if (play_.empty()) {
+        return "sqIDE has no files folder for the play window";
+    }
+    if (start.object_if() == nullptr) {
+        return "the plugin's start is not an object";
+    }
+    if (ending_ != nullptr && !ending_->done.load()) {
+        return "the last Run is still starting";
+    }
+    link_.close();
+    pending_.clear();
+    start_ = start;
+    port_ = port != 0 ? port : free_port();
+    if (port_ == 0) {
+        return "no free port for the editor link";
+    }
+    secret_ = make_secret();
+    if (secret_.size() != 32) {
+        return "no secret for the editor link (/dev/urandom)";
+    }
+    // A build first: Run goes on when the Runner says it is done.
+    if (const JsonValue* build = start.find("build"); build != nullptr) {
+        std::vector<std::string> argv;
+        if (const JsonValue::Array* words = build->find("argv") != nullptr
+                                                ? build->find("argv")->array_if()
+                                                : nullptr) {
+            for (const JsonValue& w : *words) {
+                if (w.string_if() != nullptr) {
+                    argv.push_back(*w.string_if());
+                }
+            }
+        }
+        if (!argv.empty()) {
+            state_ = PlayState::building;
+            since_ = Clock::now();
+            run_build(std::move(argv), json_text(build->find("title")));
+            return {};
+        }
+    }
+    launch();
+    return {};
+}
+
+void PlayWindow::launch() {
+    // The start file: the tool's, without `build`, with the link's port and secret.
+    JsonValue::Object file;
+    if (const JsonValue::Object* given = start_.object_if(); given != nullptr) {
+        for (const auto& [key, value] : *given) {
+            if (key != "build" && key != "bridge") {
+                file.emplace(key, value);
+            }
+        }
+    }
+    file.insert_or_assign("bridge", JsonValue(JsonValue::Object{
+                                        {"port", JsonValue(static_cast<std::uint64_t>(port_))},
+                                        {"secret", JsonValue(secret_)}}));
+    std::error_code ec;
+    std::filesystem::create_directories(play_, ec);
+    std::filesystem::remove(play_ / "host.txt", ec);
+    {
+        sq::data::JsonWriteOptions options;
+        options.pretty = true;
+        const auto written = sq::data::write_json(JsonValue(std::move(file)), options);
+        std::ofstream out(play_ / "start.json", std::ios::binary | std::ios::trunc);
+        out << (written.has_value() ? *written : std::string());
+    }
+    state_ = PlayState::starting;
+    since_ = Clock::now();
+    next_try_ = since_ + std::chrono::milliseconds{500};
+    took_over_ = false;
+    date_.clear();
+    commands_json_.clear();
+    game_commands_.clear();
+    // Off the UI thread: the old game ended (up to two seconds), then the
+    // play window asked for.
+    auto ending = std::make_shared<Ending>();
+    ending_ = ending;
+    if (ender_.joinable()) {
+        ender_.join();
+    }
+    ender_ = std::jthread([ending, prefix = prefix_, name = play_process_name()] {
+        end_processes(name);
+        ending->why = ask_tool_api(
+            prefix, R"({"sq": 1, "command": "activity", "args": {"class": "dev.squared.PlayActivity"}})");
+        ending->done = true;
+    });
+}
+
+std::string PlayWindow::stop() {
+    link_.close();
+    pending_.clear();
+    const std::string name = play_process_name();
+    const bool any = !processes_named(name).empty();
+    if (ender_.joinable()) {
+        ender_.join();
+    }
+    auto ending = std::make_shared<Ending>();
+    ending_ = ending;
+    ender_ = std::jthread([ending, name] {
+        end_processes(name);
+        ending->done = true;
+    });
+    if (state_ != PlayState::idle) {
+        state_ = PlayState::stopped;
+    }
+    return any ? "sqgame: stopped" : "No game is running.";
+}
+
+bool PlayWindow::send(std::string title, std::string_view line, std::string& why) {
+    if (state_ != PlayState::running || link_.state() != sq::console::BridgeClientState::connected) {
+        why = "No game is running; Run starts one.";
+        return false;
+    }
+    if (!link_.send(line)) {
+        why = "The game is not taking commands just now.";
+        return false;
+    }
+    pending_.push_back({.title = std::move(title), .internal = false, .text = {}, .error = false});
+    return true;
+}
+
+void PlayWindow::connect_link() {
+    if (!link_.connect(port_, secret_, true, (play_ / "pulled").string())) {
+        next_try_ = Clock::now() + std::chrono::milliseconds{500};
+    }
+}
+
+std::string PlayWindow::status_now() const {
+    switch (state_) {
+        case PlayState::idle:
+            return {};
+        case PlayState::building:
+            return "sqgame: building";
+        case PlayState::starting:
+            return "sqgame: starting";
+        case PlayState::running:
+            return date_.empty() ? "sqgame: running" : "sqgame: running, " + date_;
+        case PlayState::stopped: {
+            std::error_code ec;
+            if (took_over_) {
+                return "sqgame: another console took the game's link";
+            }
+            if (std::filesystem::exists(play_ / "host.txt", ec)) {
+                std::string why = read_all(play_ / "host.txt");
+                while (!why.empty() && (why.back() == '\n' || why.back() == '\r')) {
+                    why.pop_back();
+                }
+                return "sqgame: did not start: " + why;
+            }
+            return std::filesystem::exists(play_ / "crash.txt", ec)
+                       ? "sqgame: stopped (:SqgameLog shows the crash log)"
+                       : "sqgame: stopped";
+        }
+    }
+    return {};
+}
+
+std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>& answers) {
+    const Clock::time_point now = Clock::now();
+    if (state_ == PlayState::building && !runner.empty()) {
+        // The Runner's snapshot: our build is the first one after Run asked.
+        if (const auto parsed = sq::data::parse_json(runner); parsed.has_value()) {
+            const std::uint64_t id = whole_of(parsed->find("id"));
+            const std::string ran = json_text(parsed->find("state"));
+            if (build_after_ == 0 && ran == "running") {
+                build_after_ = id;
+            }
+            if (build_after_ != 0 && id == build_after_ && (ran == "done" || ran == "failed" || ran == "stopped")) {
+                build_after_ = 0;
+                if (ran == "done" && whole_of(parsed->find("status")) == 0) {
+                    launch();
+                } else {
+                    state_ = PlayState::stopped;
+                    answers.push_back({.title = "Run",
+                                       .text = "The build did not finish, so Run stopped. Home shows why.",
+                                       .error = true});
+                }
+            }
+        }
+    }
+    if (ending_ != nullptr && ending_->done.load()) {
+        if (!ending_->why.empty() && state_ == PlayState::starting) {
+            state_ = PlayState::stopped;
+            answers.push_back({.title = "Run",
+                               .text = "The play window did not open: " + ending_->why,
+                               .error = true});
+        }
+        ending_.reset();
+    }
+    if (state_ == PlayState::starting && ending_ == nullptr) {
+        if (link_.state() == sq::console::BridgeClientState::closed && now >= next_try_) {
+            connect_link();
+        }
+        std::error_code ec;
+        if (now - since_ > start_limit || std::filesystem::exists(play_ / "host.txt", ec)) {
+            link_.close();
+            state_ = PlayState::stopped;
+        }
+    }
+    events_.clear();
+    link_.poll(events_);
+    for (const sq::console::BridgeEvent& e : events_) {
+        using Kind = sq::console::BridgeEvent::Kind;
+        switch (e.kind) {
+            case Kind::connected:
+                state_ = PlayState::running;
+                // What the game offers, checked against the plugin.
+                if (link_.send("commands")) {
+                    pending_.push_back({.title = "commands", .internal = true, .text = {}, .error = false});
+                }
+                next_time_ = now;
+                break;
+            case Kind::line:
+                if (!pending_.empty()) {
+                    Pending& p = pending_.front();
+                    if (!p.text.empty()) {
+                        p.text += '\n';
+                    }
+                    p.text += e.level == sq::console::Level::error ? "error: " + e.text : e.text;
+                    p.error = p.error || e.level == sq::console::Level::error;
+                }
+                break;
+            case Kind::done:
+                if (!pending_.empty()) {
+                    Pending p = std::move(pending_.front());
+                    pending_.pop_front();
+                    if (p.title == "commands" && p.internal) {
+                        commands_json_ = p.text;
+                        game_commands_.clear();
+                        if (const auto list = sq::data::parse_json(commands_json_); list.has_value()) {
+                            if (const JsonValue* c = list->find("command");
+                                c != nullptr && c->array_if() != nullptr) {
+                                for (const JsonValue& one : *c->array_if()) {
+                                    game_commands_.push_back(json_text(one.find("console")));
+                                }
+                            }
+                        }
+                    } else if (p.title == "time" && p.internal) {
+                        date_ = p.text.substr(0, p.text.find('\n'));
+                    } else if (!p.internal) {
+                        answers.push_back({.title = std::move(p.title),
+                                           .text = p.text.empty() ? std::string("Done.") : std::move(p.text),
+                                           .error = p.error});
+                    }
+                }
+                break;
+            case Kind::file:
+                break;
+            case Kind::closed:
+                if (state_ == PlayState::running) {
+                    state_ = PlayState::stopped;
+                    // The game's process still there: another console took the link.
+                    took_over_ = !processes_named(play_process_name()).empty();
+                }
+                pending_.clear();
+                break;
+        }
+    }
+    // The game's date, once a second while it runs.
+    if (state_ == PlayState::running && now >= next_time_ && pending_.size() < 4) {
+        if (link_.send("time")) {
+            pending_.push_back({.title = "time", .internal = true, .text = {}, .error = false});
+        }
+        next_time_ = now + std::chrono::seconds{1};
+    }
+    const std::string shown = status_now();
+    if (shown == said_) {
+        return {};
+    }
+    said_ = shown;
+    return shown;
+}
+
+std::string PlayWindow::crash_log(std::string& why) const {
+    std::error_code ec;
+    for (const char* name : {"crash.txt", "crash-previous.txt"}) {
+        if (std::filesystem::exists(play_ / name, ec)) {
+            return read_all(play_ / name);
+        }
+    }
+    if (std::filesystem::exists(play_ / "host.txt", ec)) {
+        return read_all(play_ / "host.txt");
+    }
+    why = "No crash log: the last game did not crash.";
+    return {};
+}
+
+}  // namespace sqide

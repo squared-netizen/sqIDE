@@ -111,7 +111,10 @@ void take(const std::vector<sq::PluginName>& plugins, std::vector<PluginCommand>
                             .program = plugin->program,
                             .plugin = plugin->title,
                             .id = plugin->id,
-                            .versions = plugin->versions});
+                            .versions = plugin->versions,
+                            .runs_in = text_of(*item, "runs_in"),
+                            .console = text_of(*item, "console"),
+                            .form = text_of(*item, "form")});
     }
 }
 
@@ -477,6 +480,11 @@ std::string plugin_quickref(const PluginCommand& command) {
     out +=
         std::format("\n\n{} ({}'s {}).", command.summary.empty() ? "No summary" : command.summary,
                     command.plugin, command.command);
+    if (command.runs_in == "play") {
+        // A game command: typed as the game's console takes it.
+        out += std::format("\n\nRuns in the game in the play window, as its `{}`.",
+                           command.form.empty() ? command.console : command.form);
+    }
     for (const sq::tool::ToolArgument& argument : command.arguments) {
         out += std::format("\n  {}  {}{}", argument.name,
                            argument.type.empty() ? "text" : argument.type,

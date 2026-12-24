@@ -107,6 +107,11 @@ void squared_main(sq::App& app) {
         }
         sqide::PluginCatalog::the().watch(*settings);
     }
+    if (!app_folder.empty()) {
+        // sqgame's test play: the play window's files, and the prefix
+        // where its tool API's socket is (sqide:play).
+        sqide::PlayWindow::the().set_places(app_folder / "play", library_prefix);
+    }
     if (sqterm::preferences() == nullptr) {
         // No preferences, so no Settings to apply one: the default look all the same.
         if (const sq::gui::BuiltInLook* look = sq::gui::find_built_in_look(sqide::default_look)) {

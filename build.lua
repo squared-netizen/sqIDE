@@ -36,6 +36,10 @@ app = {
   -- And sq.android (the tool API the sqterm-* commands ask Android through:
   -- sqterm-install, sqterm-open; docs/install-api.md).
   libraries = {"settings", "icons", "nvim", "code", "text", "tool", "declare", "plugin", "android"},
+  -- The play window's host (sq_play/host.cpp; sqgame's test play): a small
+  -- library of its own in the APK, loaded in the play window's process,
+  -- which loads a game's library through sq.plugin and knows no game.
+  native = {{name = "sqplay", srcs = {"sq_play/host.cpp"}, uses = {"sq.plugin", "sq.data"}}},
 }
 local built = include("sq/build/template.lua")
 

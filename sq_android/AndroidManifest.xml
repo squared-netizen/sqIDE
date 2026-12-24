@@ -88,6 +88,27 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- dev.squared.PlayActivity: the play window (sqgame's test play,
+             sqgame docs/specs/test-play.md), a NativeActivity from squared's
+             shim dex in a process of its own, so a crash in a game never takes
+             sqIDE down; a task of its own, switched to as any window (recents,
+             split screen, picture-in-picture). Its library is the host,
+             libsqplay.so (sq_play/host.cpp), which loads the game's library
+             that files/play/start.json names. Started only by sqIDE itself
+             (its tool API's activity command): not exported. -->
+        <activity
+            android:name="dev.squared.PlayActivity"
+            android:label="sqgame"
+            android:process=":play"
+            android:taskAffinity="dev.squared.sqide.play"
+            android:launchMode="singleTask"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode">
+            <meta-data android:name="android.app.lib_name" android:value="sqplay" />
+            <meta-data android:name="android.app.func_name" android:value="sqplay_on_create" />
+        </activity>
         <!-- dev.squared.ResultReceiver: where Android sends an install's or an
              uninstall's result (PackageInstaller's IntentSender), whose
              onReceive is native (squared's sq.android). Not exported: only

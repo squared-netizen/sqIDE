@@ -3542,8 +3542,12 @@ void NativeCode::follow_plugins() {
                  .with_args = [this, command](std::string_view line) { run_plugin(command, line); },
                  .first = {}});
         }
-        if (groups.empty() || groups.back().first != command.plugin) {
-            groups.emplace_back(command.plugin, std::vector<std::string>{});
+        // A game's commands under a heading of their own ("sqgame: game"),
+        // listed always, run only while the game runs (sqgame-plugin.md 3).
+        const std::string group =
+            command.runs_in == "play" ? command.plugin + ": game" : command.plugin;
+        if (groups.empty() || groups.back().first != group) {
+            groups.emplace_back(group, std::vector<std::string>{});
         }
         groups.back().second.push_back(command.ex);
     }
@@ -3561,6 +3565,30 @@ void NativeCode::follow_plugins() {
 void NativeCode::run_plugin(const PluginCommand& command, std::string_view line) {
     drawers_.close();
     std::string why;
+    if (command.runs_in == "play") {
+        // A game command: the line as the game's console takes it, over the
+        // editor link (sqgame's editor-link.md, section 3).
+        PlayWindow& play = PlayWindow::the();
+        const std::vector<std::string>& offered = play.game_commands();
+        if (!offered.empty() && std::ranges::find(offered, command.console) == offered.end()) {
+            show_status(std::format("The running game does not offer {}; it is not sent.",
+                                    command.console));
+            return;
+        }
+        std::string sent = command.console;
+        if (const std::size_t start = line.find_first_not_of(" \t");
+            start != std::string_view::npos) {
+            sent += ' ';
+            sent += line.substr(start);
+        }
+        if (!play.send(":" + command.ex, sent, why)) {
+            show_status(why);
+            return;
+        }
+        show_status(":" + command.ex + "...");
+        request_frame_in(0.1);
+        return;
+    }
     std::optional<sq::data::JsonValue> args = plugin_arguments(command, line, why);
     if (!args.has_value()) {
         show_status(why);
@@ -3601,6 +3629,7 @@ void NativeCode::run_plugin(const PluginCommand& command, std::string_view line)
     }
     auto run = std::make_shared<PluginRun>();
     run->title = ":" + command.ex;
+    run->plugin_id = command.id;
     show_status(run->title + "... (:SqPluginStop stops it)");
     std::jthread worker([run, command, args = std::move(*args),
                          context = sq::data::JsonValue(std::move(context)),
@@ -3897,7 +3926,119 @@ void NativeCode::follow_plugin_run() {
                 run_argv_on_home(stage_, answer.argv,
                                  answer.title.empty() ? run->title : answer.title);
                 break;
+            case sq::tool::AnswerKind::play:
+                follow_play_answer(*run);
+                break;
         }
+    }
+}
+
+void NativeCode::follow_play_answer(const PluginRun& run) {
+    PlayWindow& play = PlayWindow::the();
+    switch (run.answer.action) {
+        case sq::tool::PlayAction::start: {
+            // The plugin's own link_port setting; 0 (or none) picks a free one.
+            std::uint16_t port = 0;
+            const sq::data::JsonValue settings = PluginCatalog::the().settings_of(run.plugin_id);
+            if (const sq::data::JsonValue* p = settings.find("link_port"); p != nullptr) {
+                if (const auto* n = p->unsigned_integer_if(); n != nullptr && *n <= 65535) {
+                    port = static_cast<std::uint16_t>(*n);
+                } else if (const auto* i = p->signed_integer_if(); i != nullptr && *i > 0 && *i <= 65535) {
+                    port = static_cast<std::uint16_t>(*i);
+                } else if (const auto* d = p->real_if(); d != nullptr && *d >= 1.0 && *d <= 65535.0) {
+                    port = static_cast<std::uint16_t>(*d);
+                }
+            }
+            const std::string why =
+                play.start(run.answer.start, port,
+                           [this, title = run.title](std::vector<std::string> argv, std::string named) {
+                               run_argv_on_home(stage_, std::move(argv),
+                                                named.empty() ? title + ": the build" : named);
+                           });
+            if (!why.empty()) {
+                show_status(why);
+            }
+            play_checked_ = false;
+            request_frame_in(0.1);
+            break;
+        }
+        case sq::tool::PlayAction::stop:
+            show_status(play.stop());
+            request_frame_in(0.1);
+            break;
+        case sq::tool::PlayAction::log: {
+            std::string why;
+            const std::string text = play.crash_log(why);
+            if (text.empty()) {
+                show_status(why);
+            } else {
+                show_note("The last game's crash log", text);
+            }
+            break;
+        }
+    }
+}
+
+void NativeCode::follow_play() {
+    PlayWindow& play = PlayWindow::the();
+    if (!play.busy()) {
+        return;
+    }
+    std::string runner;
+    if (play.state() == PlayState::building) {
+        if (const auto shot = stage_.telegraph().snapshot(addresses::output)) {
+            runner.assign(reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size());
+        }
+    }
+    std::vector<PlayAnswer> answers;
+    if (const std::string said = play.follow(runner, answers); !said.empty()) {
+        show_status(said);
+    }
+    for (const PlayAnswer& answer : answers) {
+        show_note(answer.title, answer.text);
+    }
+    // What the running game offers, against what its plugin declares: a
+    // command in one and not the other is said, never run blindly
+    // (editor-link.md, section 4).
+    if (play.state() != PlayState::running) {
+        play_checked_ = false;
+    } else if (!play_checked_ && !play.game_commands().empty()) {
+        play_checked_ = true;
+        const std::vector<std::string>& offered = play.game_commands();
+        std::vector<std::string> declared;
+        for (const PluginCommand& command : PluginCatalog::the().commands()) {
+            if (command.runs_in == "play") {
+                declared.push_back(command.console);
+            }
+        }
+        std::string missing;
+        std::string extra;
+        for (const std::string& name : declared) {
+            if (std::ranges::find(offered, name) == offered.end()) {
+                missing += (missing.empty() ? "" : ", ") + name;
+            }
+        }
+        for (const std::string& name : offered) {
+            if (std::ranges::find(declared, name) == declared.end()) {
+                extra += (extra.empty() ? "" : ", ") + name;
+            }
+        }
+        if (!missing.empty() || !extra.empty()) {
+            std::string text;
+            if (!missing.empty()) {
+                text += "The plugin declares commands this game does not offer, so they are not "
+                        "sent: " + missing + ".";
+            }
+            if (!extra.empty()) {
+                text += std::string(text.empty() ? "" : "\n\n") +
+                        "This game offers commands the plugin does not declare (type them in "
+                        "the game's console): " + extra + ".";
+            }
+            show_note("The game and its plugin differ", text);
+        }
+    }
+    if (play.busy()) {
+        request_frame_in(0.25);
     }
 }
 
@@ -5796,6 +5937,7 @@ void NativeCode::act(double delta_seconds) {
     follow_refactor();
     follow_plugins();
     follow_plugin_run();
+    follow_play();
     if (OpenFiles* files = current()) {
         const OpenFile* file = shown_file();
         const auto debug = debugging.find(shown_workspace);
