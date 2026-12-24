@@ -201,4 +201,7 @@ JDK only for signing.
 in a diff, editable without an image editor. `res/mipmap-hdpi/ic_launcher.png`
 is the legacy fallback for API < 26 and draws the same shape.
 
-Replace both when you have a real icon.
+sqIDE's icon is sqterm's mark (the % and the cursor block) between a wrench
+and a hammer, on sqterm's dark background (`res/values/colors.xml`). Why and
+how it was picked: `docs/icon.md`. Change the vector first, then render the
+PNG from it at 72 px (the centre 72 of the 108 units).
