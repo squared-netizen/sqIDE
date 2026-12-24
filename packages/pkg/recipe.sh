@@ -16,7 +16,7 @@
 # yyjson and zstd's decoder, the same files as squared's and sq_app's
 # copies: pkg links them from there, once.
 
-version=3
+version=4
 license="sqterm's own"
 file=
 top=
@@ -49,4 +49,10 @@ recipe_build() {
   SQTERM_PKG_VERSION=$version SQ_BUILD_FILE=packages/pkg/build.lua sq_android_build "$ROOT" "$here/obj" pkg
   mkdir -p "$out"
   cp "$here/obj/pkg" "$out/pkg"
+  # pkg must not hold sqterm's folder as it reads: unpacked into another
+  # app's folder, its copy would be rewritten to that app's, and pkg would
+  # take that folder for sqterm's and rewrite nothing (pkg 3 in sqIDE).
+  if "$SQEDIT" match -q -F "$SQ_PREFIX" "$out/pkg"; then
+    echo "pkg: it holds $SQ_PREFIX as it reads (unpack.cpp keeps it backwards)" >&2; return 1
+  fi
 }

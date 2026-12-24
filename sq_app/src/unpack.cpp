@@ -9,7 +9,7 @@
 // the prefix (an absolute name, a ".."). SQ-INF/, the package's manifest,
 // goes to a directory of the caller's choosing.
 //
-// Packages are built for sqterm's folder (built_prefix), and some keep it:
+// Packages are built for sqterm's folder (built_prefix()), and some keep it:
 // zsh's /etc/zshrc, git's exec path, tic's terminfo, #! lines. Unpacked into
 // another app's folder (sqIDE's), each file is rewritten to that folder as it
 // lands (relocate): text whole, a program in place, each C string holding
@@ -116,12 +116,16 @@ struct Place {
     return here.found && here == place_of(b);
 }
 
+/// sqterm's folder, backwards (built_prefix(): why).
+constexpr std::string_view built_backwards = "rsu/selif/mretqs.derauqs.ved/atad/atad/";
+
 [[nodiscard]] std::string relocate_target(std::string_view prefix) {
+    const std::string built = built_prefix();
     std::string p(prefix);
     while (p.size() > 1 && p.back() == '/') {
         p.pop_back();
     }
-    if (p == built_prefix) {
+    if (p == built) {
         return {};
     }
     // Android hands an app /data/user/0/<app>/files: the same folder as
@@ -133,14 +137,14 @@ struct Place {
             p = data;
         }
     }
-    if (p == built_prefix || same_place(p, built_prefix)) {
+    if (p == built || same_place(p, built)) {
         return {};  // sqterm's folder by another name
     }
     return p;
 }
 
 [[nodiscard]] std::string relocate(const std::string& path, std::string_view to) {
-    const std::string_view from = built_prefix;
+    const std::string_view from = built_prefix();
     const int fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC);
     if (fd < 0) {
         return errno_text("cannot open", path);
@@ -440,7 +444,7 @@ private:
                 return;
             case '2':
                 static_cast<void>(::unlink(path_.c_str()));
-                if (::symlink((to_.empty() ? std::string(link) : replaced(link, built_prefix, to_))
+                if (::symlink((to_.empty() ? std::string(link) : replaced(link, built_prefix(), to_))
                                   .c_str(),
                               path_.c_str()) != 0) {
                     error_ = errno_text("cannot link", path_);
@@ -578,6 +582,11 @@ std::string unpack(std::string_view archive, std::string_view prefix, std::strin
         error = tar.error();
     }
     return error;
+}
+
+const char* built_prefix() noexcept {
+    static const std::string built(built_backwards.rbegin(), built_backwards.rend());
+    return built.c_str();
 }
 
 int relocation_of(const char* prefix, char* out, unsigned long out_size) {

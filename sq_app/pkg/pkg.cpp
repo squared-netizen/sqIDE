@@ -28,6 +28,10 @@
 //   pkg backup NAME [DIR]            its installed files as a package again,
 //                                    DIR/NAME-VERSION.tar (default: here)
 //   pkg clean                        empty the internal archive
+//   pkg relocate [NAME...]           in another app's folder (sqIDE's): each
+//                                    installed package's files (or those
+//                                    named) that still name sqterm's folder,
+//                                    rewritten to this one, as install does
 //
 // --from SOURCE (install, upgrade, update, search) looks in one source
 // only: archive (the internal archive, with the index last settled on),
@@ -1332,6 +1336,85 @@ int cmd_backup(std::string_view name, const std::string& dir) {
     return 0;
 }
 
+/// Whether the file at `path` holds `text` (read whole; a package's files
+/// are read once each).
+bool holds(const std::string& path, std::string_view text) {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    std::string data;
+    std::array<char, 65536> buffer{};
+    for (;;) {
+        const ssize_t n = ::read(fd, buffer.data(), buffer.size());
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        data.append(buffer.data(), static_cast<std::size_t>(n));
+    }
+    ::close(fd);
+    return data.find(text) != std::string::npos;
+}
+
+/// pkg relocate [NAME...]: what an unpacker that did not rewrite left in
+/// another app's folder (pkg 3 there, whose own copy of sqterm's folder had
+/// been rewritten, so it took this folder for sqterm's), rewritten now as an
+/// install rewrites: each file that still names sqterm's folder, and each
+/// link that points into it.
+int cmd_relocate(const std::vector<std::string>& names) {
+    std::array<char, PATH_MAX> to{};
+    if (sqterm::relocation_of(prefix.c_str(), to.data(), to.size()) == 0) {
+        std::printf("pkg: %s is sqterm's own folder: nothing to rewrite\n", prefix.c_str());
+        return 0;
+    }
+    const std::string_view built = sqterm::built_prefix();
+    std::map<std::string, Manifest> chosen;
+    if (names.empty()) {
+        chosen = installed_all();
+    } else {
+        for (const std::string& name : names) {
+            std::string error;
+            auto m = installed(name, error);
+            if (!m) return fail(error);
+            chosen.emplace(name, std::move(*m));
+        }
+    }
+    std::size_t rewritten = 0;
+    int failed = 0;
+    for (const auto& [name, m] : chosen) {
+        std::size_t here = 0;
+        for (const std::string& f : m.files) {
+            const std::string path = prefix + "/" + f;
+            struct stat st{};
+            if (::lstat(path.c_str(), &st) != 0) continue;
+            if (S_ISLNK(st.st_mode)) {
+                std::array<char, PATH_MAX> link{};
+                const ssize_t n = ::readlink(path.c_str(), link.data(), link.size() - 1);
+                if (n <= 0) continue;
+                const std::string target(link.data(), static_cast<std::size_t>(n));
+                if (!target.starts_with(built)) continue;
+                const std::string now = std::string(to.data()) + target.substr(built.size());
+                if (::unlink(path.c_str()) != 0 || ::symlink(now.c_str(), path.c_str()) != 0) {
+                    std::fprintf(stderr, "pkg: %s\n", errno_text("cannot relink", path).c_str());
+                    ++failed;
+                    continue;
+                }
+                ++here;
+            } else if (S_ISREG(st.st_mode) && holds(path, built)) {
+                std::array<char, 512> error{};
+                if (sqterm::relocate_file(path.c_str(), to.data(), error.data(), error.size()) != 0) {
+                    std::fprintf(stderr, "pkg: %s\n", error.data());
+                    ++failed;
+                    continue;
+                }
+                ++here;
+            }
+        }
+        if (here > 0) std::printf("pkg: %s: %zu file(s) rewritten to %s\n", name.c_str(), here, to.data());
+        rewritten += here;
+    }
+    if (failed > 0) return fail(std::to_string(failed) + " file(s) not rewritten");
+    std::printf("pkg: %s\n", rewritten == 0 ? "nothing named sqterm's folder" : "done");
+    return 0;
+}
+
 // The package's version (packages/pkg/recipe.sh gives it).
 #ifndef SQTERM_PKG_VERSION
 #define SQTERM_PKG_VERSION "unknown"
@@ -1352,6 +1435,7 @@ int usage(std::FILE* out = stderr, int status = 2) {
                  "       pkg remove NAME [--force]\n"
                  "       pkg backup NAME [DIR]\n"
                  "       pkg clean\n"
+                 "       pkg relocate [NAME...]\n"
                  "       pkg --help | --version\n"
                  "SOURCE: archive (pkg's own), sqterm (/sdcard/sqterm/packages), repo (the release)\n");
     return status;
@@ -1377,7 +1461,7 @@ std::size_t distance(std::string_view a, std::string_view b) {
 /// (`pkg istall` means install), rather than only print the usage.
 int unknown(const std::string& cmd) {
     static constexpr std::string_view commands[] = {"list", "info", "files", "owns", "update", "upgrade", "search",
-                                                    "install", "remove", "backup", "clean"};
+                                                    "install", "remove", "backup", "clean", "relocate"};
     for (const std::string_view c : commands) {
         if (c == cmd) return usage();  // a known command, wrong arguments
     }
@@ -1481,6 +1565,7 @@ int main(int argc, char** argv) {
     }
     if (cmd == "remove" && args.size() == 2) return cmd_remove(args[1], force);
     if (cmd == "clean" && args.size() == 1) return cmd_clean();
+    if (cmd == "relocate") return cmd_relocate({args.begin() + 1, args.end()});
     if (cmd == "backup" && (args.size() == 2 || args.size() == 3)) {
         return cmd_backup(args[1], args.size() == 3 ? args[2] : std::string("."));
     }
