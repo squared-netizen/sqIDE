@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The Squared mark: a square ring with a smaller solid square centred inside
-  it. A square, squared.
+  sqIDE's mark: sqterm's mark (zsh's % and the cursor block) between a
+  wrench and a hammer. sqterm is the base sqIDE is built on; the tools say
+  this one is for making things. Background in res/values/colors.xml.
 
-  This file is YOURS (ownership class: seeded). It is a vector path rather than
-  a PNG on purpose — the default icon is text, reviewable in a diff, and
-  editable without an image editor on a phone.
+  This file is YOURS (ownership class: seeded). A vector path rather than a
+  PNG on purpose: text, reviewable in a diff, editable without an image editor
+  on a phone.
 
-  Adaptive icons are cropped to the centre 72 of 108 units by the launcher, so
-  all geometry stays inside 18..90. res/mipmap-hdpi/ic_launcher.png is the
+  Adaptive icons are cropped to the centre 72 of 108 units by the launcher, and
+  a round mask keeps only the centre circle of 66, so all geometry stays
+  inside that circle. Each tool is drawn upright around 0,0 and placed by its
+  group (translate, rotate, scale). res/mipmap-hdpi/ic_launcher.png is the
   legacy fallback for API < 26 and draws the same shape.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -17,10 +20,57 @@
         android:viewportWidth="108"
         android:viewportHeight="108">
 
-    <path
-        android:fillColor="#FFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M26,26 h56 v56 h-56 z
-                          M35,35 h38 v38 h-38 z
-                          M46,46 h16 v16 h-16 z" />
+    <!-- The wrench, left, leaning out: an open jaw on a round head. -->
+    <group
+        android:translateX="36"
+        android:translateY="57"
+        android:rotation="-10"
+        android:scaleX="0.52"
+        android:scaleY="0.52">
+        <path
+            android:fillColor="#E6E1FF"
+            android:pathData="M-4.5,-15.96 L-4.5,28 A4.5,4.5 0 0 0 4.5,28
+                              L4.5,-15.96 A11,11 0 0 0 4.5,-36.04 L4.5,-28
+                              A4.5,4.5 0 0 1 -4.5,-28 L-4.5,-36.04
+                              A11,11 0 0 0 -4.5,-15.96 Z" />
+    </group>
+
+    <!-- The hammer, right, leaning out, its face outward: handle, face,
+         neck and peen. Mirrored (scaleX negative) so the peen points in. -->
+    <group
+        android:translateX="71"
+        android:translateY="57"
+        android:rotation="10"
+        android:scaleX="-0.52"
+        android:scaleY="0.52">
+        <path
+            android:fillColor="#E6E1FF"
+            android:pathData="M-4,-24 h8 v52 a4,4 0 0 1 -8,0 z
+                              M-17,-38 h8 v17 h-8 z
+                              M-9,-35 h18 v11 h-18 z
+                              M9,-35 L18,-32 L18,-27 L9,-24 z" />
+    </group>
+
+    <!-- sqterm's mark, as in sqterm's icon, at 0.4 around its centre 51.5,54,
+         moved to the icon's centre 54,54. -->
+    <group
+        android:pivotX="51.5"
+        android:pivotY="54"
+        android:translateX="2.5"
+        android:scaleX="0.4"
+        android:scaleY="0.4">
+        <!-- The %: two rings and the stroke between them. -->
+        <path
+            android:fillColor="#E6E1FF"
+            android:fillType="evenOdd"
+            android:pathData="M28,43 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0 z
+                              M31,43 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0 z
+                              M42,65 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0 z
+                              M45,65 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0 z
+                              M47,36 h6 l-22,36 h-6 z" />
+        <!-- The cursor: a solid block after the prompt. -->
+        <path
+            android:fillColor="#05D9E8"
+            android:pathData="M60,36 h18 v36 h-18 z" />
+    </group>
 </vector>
