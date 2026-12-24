@@ -33,7 +33,9 @@ app = {
   -- (its Find with a pattern), and sq.tool (:SqRefactor asks sqedit), and
   -- sq.declare (what plugins declare, merged), and sq.plugin (the
   -- libraries plugins carry, loaded into the app: sq_app/src/ide/libraries.cpp).
-  libraries = {"settings", "icons", "nvim", "code", "text", "tool", "declare", "plugin"},
+  -- And sq.android (the tool API the sqterm-* commands ask Android through:
+  -- sqterm-install, sqterm-open; docs/install-api.md).
+  libraries = {"settings", "icons", "nvim", "code", "text", "tool", "declare", "plugin", "android"},
 }
 local built = include("sq/build/template.lua")
 

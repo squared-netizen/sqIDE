@@ -51,7 +51,7 @@
     <!-- sqterm-install and sqterm-uninstall (docs/install-api.md): installing
          and removing apps through PackageInstaller, which Android confirms
          with the person each time. The first install sends them to Settings,
-         "Install unknown apps", to allow sqterm once. -->
+         "Install unknown apps", to allow sqIDE once. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
@@ -90,10 +90,21 @@
         </activity>
         <!-- dev.squared.ResultReceiver: where Android sends an install's or an
              uninstall's result (PackageInstaller's IntentSender), whose
-             onReceive is native (sq_android/api.cpp). Not exported: only
-             the PendingIntent sqterm made can reach it. -->
+             onReceive is native (squared's sq.android). Not exported: only
+             the PendingIntent sqIDE made can reach it. -->
         <receiver
             android:name="dev.squared.ResultReceiver"
             android:exported="false" />
+        <!-- dev.squared.FileProvider: sqterm-open (docs/install-api.md) hands
+             a file to another app (a viewer, Android's installer) as a
+             content:// URI, read only, through a token only that open knows.
+             Its methods are native (squared's sq.android). Not exported: an
+             app reads only the one file it was granted. The authority is the
+             package's, and ".files". -->
+        <provider
+            android:name="dev.squared.FileProvider"
+            android:authorities="dev.squared.sqide.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
