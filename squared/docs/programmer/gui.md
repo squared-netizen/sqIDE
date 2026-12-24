@@ -317,6 +317,14 @@ been laid out at its largest: its working sizes are kept between layouts.
 them again), and `Table::kept_count()` says how many sets there are, one a
 depth.
 
+**A child taken out comes out of its container's layout too.**
+`remove_actor(child)` or `clear()` on a `LinearLayout`, `Table`,
+`ScrollPane` or `MarginContainer` drops the child's slot, cell or content
+along with it, and lays out what is left. A game that rebuilds a list each
+turn can take the old rows out this way. Before this, the container kept
+pointers to the freed children and laid them out on the next frame (found by
+sqgame's look pane, December 2026).
+
 `ScrollPane`, `TextField` and `List` answer `actor_cast` (below) by their
 own type.
 
@@ -337,7 +345,7 @@ own type.
 | `Choice` | `squared/gui/choice.cppm` | One value from a short list: a box showing it, which opens the list as a popup (scene2d's `SelectBox`, ImGui's `Combo`; 1.10.0) |
 | `NumberField` | `squared/gui/number_field.cppm` | A number stepped (− and +), dragged along (finer with a second finger) and typed (a tap; the number keyboard), clamped and snapped (ImGui's `DragFloat`; 1.11.0) |
 | `HelpMarker` | `squared/gui/help_marker.cppm` | ImGui's "(?)": a tap opens a card of its text (a popup), closed by a tap anywhere; `wrap_text` wraps words to a width (1.13.0) |
-| `Card` | `squared/gui/card.cppm` | A panel with a title over quieter lines, each a paragraph wrapped to its width, tapped as a whole as a button is (Enter or Space while focused): a list of things to choose from, a column of them. Prefers its lines unwrapped; its height at a width (`height_for_width`) is what they wrap to (1.30.0, 1.47.0) |
+| `Card` | `squared/gui/card.cppm` | A panel with a title over quieter lines, each a paragraph wrapped to its width, tapped as a whole as a button is (Enter or Space while focused): a list of things to choose from, a column of them. Prefers its lines unwrapped; its height at a width (`height_for_width`) is what they wrap to (1.30.0, 1.47.0). `set_picture( drawable, size )` puts a picture at its left, a square `size` across (the touch size when 0), the text beside it and the card at least as tall (1.68.0) |
 | `CardStyle` | `squared/gui/src/card_style.cppm` | Style data for a Card: its panel and its pressed panel, the title's and the lines' colours, the padding, the spacing (1.30.0) |
 | `Tree`, `TreeModel`, `TreeItem` | `squared/gui/tree.cppm` | Rows that open and close: files, an outline, a scene. One widget draws every row; a branch's children are asked of the model when it opens and dropped when it shuts. Tap, hold, drag and keys (j, k, h, l, g, G too); `reload( id )` when the model's data changes, keeping what was open and chosen (1.66.0). See [A tree](#a-tree) |
 | `TreeStyle` | `squared/gui/src/tree_style.cppm` | Style data for a Tree: the chosen and pressed rows, the expander marks or drawables, the colours, the row height, the indent; `default` touch-high, `dense` for a keyboard (1.66.0) |
@@ -350,7 +358,8 @@ own type.
 | `LayoutClass` | `squared/gui/layout_class.cppm` | The window's size classes, as Android's: width compact (under 600 dp), medium (to 840), expanded; height compact (under 480), medium (to 900), expanded. In dp from the screen's density, not squared's units (every shorter side is 720 of those, so a tablet reads as a big phone). A widget reads `layout_class_of( *this )` in its layout; the Stage sets it, and a change lays the content out again (1.17.0) |
 | `TabbedPane` | `squared/gui/tabbed_pane.cppm` | Pages, one shown, chosen by tabs along the bottom (a thumb's reach); `add_tab`, `remove_tab`, `select`, `set_on_change`; `set_closable`: an "x" on each tab tells `set_on_close`'s callback, which removes it or not (1.16.0). The skin's `quiet` style (1.19.0): words in a thin band at the foot, touched in the whole strip, the shown tab lit and lined, no strip for one tab |
 | `Slider` | `squared/gui/slider.cppm` | Draggable one-axis value selector with an optional gradient fill |
-| `Joystick` | `squared/gui/joystick.cppm` | A knob dragged from the centre: a rate, told each frame while held (in steps with motion reduced) |
+| `Joystick` | `squared/gui/joystick.cppm` | A knob dragged from the centre: a rate, told each frame while held (in steps with motion reduced); or a pad of 4 or 8 directions that steps, repeats held, and taps |
+| `SwipeKey` | `squared/gui/swipe_key.cppm` | A key that is nine keys: a tap its centre's, a swipe one of eight directions'; every label laid out so none meets another |
 | `TrackPad` | `squared/gui/track_pad.cppm` | A laptop's track pad: movement times a speed, and taps (counted, for double taps) |
 | `LayoutView` | `squared/gui/layout_view.cppm` | A layout shown for an editor: inert widgets on a screen of their own size, a camera, a pointer, the selected node outlined, empty cells checkered; the selected node dragged (`set_on_grab`); `set_preview`: as the app shows it (1.14.0) |
 
@@ -443,6 +452,31 @@ of the way it came is reported; a lift inside the slop is a tap,
 `set_on_tap( tapped, context )` counting taps closer together than
 `multi_tap_seconds` (1, then 2 for a double). Both are styled by the skin's
 `Touchpad$TouchpadStyle` (`background`, `knob`), libGDX's name.
+
+A `Joystick` with `set_directions( 8 )` (or 4) is a pad, a game's
+direction keys: `set_on_step( step, context )` calls `step( context,
+direction, repeat )`, 0 north and on clockwise, at once when the knob leaves
+the dead zone or crosses into another direction (a slide from east to
+north-east steps north-east without a lift), then held, `repeat` true, after
+`set_repeat( delay, interval )` (0.3 and 0.15 seconds) and every interval.
+In the dead zone a lift is a tap (`set_on_tap`), unless it had stepped or
+been held `Joystick::long_press` (0.4) seconds (`set_on_long_press`, told
+once). `set_label( direction, text )` draws a word at each direction and
+the centre (-1); the one pointed at in the skin's `text`, the rest muted.
+`set_directions( 0 )` makes it a rate again.
+
+A `SwipeKey( centre )` is a key with up to nine actions: `set_label(
+direction, text )` for each of eight swipes (0 north, clockwise) and the
+tap (-1), and `set_on_chosen( chosen, context )` hears `-1` for a tap or
+the direction swiped, a drag of `SwipeKey::swipe_share` (a quarter) of its
+shorter side; a swipe toward a direction with no label chooses nothing.
+Each direction's label sits in its edge's or corner's third, at
+`edge_scale` (0.6) and smaller when it would not fit there; the centre's
+takes the middle third (the whole width when no west or east label takes a
+side), cut with "…" to fit, so no label meets another. Held still
+`SwipeKey::hold` (0.4) seconds it shows its edge labels full size, the
+centre's hidden, and a lift then chooses nothing, so a player can look
+before they swipe. Its background is a button style's (`set_style`).
 
 **An editor's view of a layout.** `LayoutView::show( layout, skin, hooks )`
 builds a layout as a screen would, but nothing in it acts: the view takes

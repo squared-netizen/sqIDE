@@ -6,13 +6,20 @@
 //                            and wait for Android's answer
 //   sqterm-uninstall PACKAGE uninstall an app (Android asks)
 //   sqterm-launch PACKAGE    start an installed app (its launcher activity)
+//   sqterm-open [--send] [--chooser] [--content-type TYPE] PATH|URL
+//                            hand a file or a link to Android, as termux-open:
+//                            the app for it opens it (an APK: Android's own
+//                            installer), or with --send, a share sheet
 //   sqterm-api JSON          one request as given, its response printed
 //                            (what the commands are made of; for testing)
 //
 // Each sends one JSON request (the SDK's tool protocol: squared's
 // docs/developer/sdk-tools.md), prints what came back, and exits 0 when the
 // app said ok, 1 when it said no, 2 when sqterm's API could not be reached
-// (not in sqterm, or an older sqterm).
+// (not in sqterm, or an older sqterm). sqterm-install and sqterm-uninstall
+// ask for progress lines and print each as it comes, so a wait on Android
+// always says what it waits on; Ctrl+C ends the wait, and sqterm abandons
+// the install so its prompt does not turn up later.
 
 #include <errno.h>
 #include <limits.h>
@@ -26,8 +33,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "yyjson.h"
 
@@ -40,6 +49,8 @@ int usage() {
                  "usage: sqterm-install APK       install an APK (Android asks first)\n"
                  "       sqterm-uninstall PACKAGE uninstall an app (Android asks)\n"
                  "       sqterm-launch PACKAGE    start an installed app\n"
+                 "       sqterm-open [--send] [--chooser] [--content-type TYPE] PATH|URL\n"
+                 "                                hand a file or a link to the app for it (as termux-open)\n"
                  "       sqterm-api JSON          one request to sqterm's API, its response\n");
     return 2;
 }
@@ -50,8 +61,20 @@ std::string socket_path() {
     return p + "/var/run/sqterm.sock";
 }
 
-/// The request sent, the response read whole: false (said) when the API
-/// cannot be reached.
+/// One line of a progress stream, {"sq": 1, "progress": "..."}: its text
+/// printed, true; false for any other line.
+bool print_progress(std::string_view line) {
+    yyjson_doc* doc = yyjson_read(line.data(), line.size(), 0);
+    yyjson_val* root = doc != nullptr ? yyjson_doc_get_root(doc) : nullptr;
+    const char* text = root != nullptr ? yyjson_get_str(yyjson_obj_get(root, "progress")) : nullptr;
+    if (text != nullptr) std::fprintf(stderr, "%s: %s\n", program.c_str(), text);
+    if (doc != nullptr) yyjson_doc_free(doc);
+    return text != nullptr;
+}
+
+/// The request sent, the response read: false (said) when the API cannot be
+/// reached. Progress lines, when the request asked for them, are printed as
+/// they come; the response is the line after them.
 bool ask(const std::string& request, std::string& response) {
     const std::string path = socket_path();
     sockaddr_un address{};
@@ -73,39 +96,72 @@ bool ask(const std::string& request, std::string& response) {
     const std::string line = request + "\n";
     std::size_t sent = 0;
     while (sent < line.size()) {
-        const ssize_t n = ::write(fd, line.data() + sent, line.size() - sent);
+        const ssize_t n = ::send(fd, line.data() + sent, line.size() - sent, MSG_NOSIGNAL);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
         sent += static_cast<std::size_t>(n);
     }
     ::shutdown(fd, SHUT_WR);
+    std::string pending;
     char buffer[4096];
     for (;;) {
         const ssize_t n = ::read(fd, buffer, sizeof(buffer));
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
-        response.append(buffer, static_cast<std::size_t>(n));
+        pending.append(buffer, static_cast<std::size_t>(n));
+        // Whole lines: progress printed now, anything else kept.
+        std::size_t newline;
+        while ((newline = pending.find('\n')) != std::string::npos) {
+            const std::string one = pending.substr(0, newline + 1);
+            pending.erase(0, newline + 1);
+            if (!print_progress(one)) response += one;
+        }
     }
+    if (!pending.empty() && !print_progress(pending)) response += pending;
     ::close(fd);
+    if (response.empty()) {
+        std::fprintf(stderr, "%s: sqterm closed the connection with no answer (sqterm restarted?)\n", program.c_str());
+        response = "{}";
+    }
     return true;
 }
 
-/// A request: {"sq": 1, "command": COMMAND, "args": {KEY: VALUE}}, written by
-/// yyjson so any text is quoted right.
-std::string request_of(const char* command, const char* key, const char* value) {
+/// A request: {"sq": 1, "command": COMMAND, "args": {KEY: VALUE, ...}},
+/// written by yyjson so any text is quoted right; "progress": true when the
+/// command prints Android's steps as they come.
+std::string request_of(const char* command, std::initializer_list<std::pair<const char*, const char*>> texts,
+                       std::initializer_list<std::pair<const char*, bool>> flags = {}, bool progress = false) {
     yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
     yyjson_mut_val* root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
     yyjson_mut_obj_add_int(doc, root, "sq", 1);
     yyjson_mut_obj_add_str(doc, root, "command", command);
+    if (progress) yyjson_mut_obj_add_bool(doc, root, "progress", true);
     yyjson_mut_val* args = yyjson_mut_obj(doc);
-    if (key != nullptr) yyjson_mut_obj_add_str(doc, args, key, value);
+    for (const auto& [key, value] : texts) {
+        if (value != nullptr) yyjson_mut_obj_add_str(doc, args, key, value);
+    }
+    for (const auto& [key, value] : flags) {
+        if (value) yyjson_mut_obj_add_bool(doc, args, key, true);
+    }
     yyjson_mut_obj_add_val(doc, root, "args", args);
     char* text = yyjson_mut_write(doc, 0, nullptr);
     std::string out = text != nullptr ? text : "";
     std::free(text);
     yyjson_mut_doc_free(doc);
     return out;
+}
+
+/// A link rather than a path: a scheme before any slash (https:, mailto:).
+bool is_link(std::string_view target) {
+    const auto colon = target.find(':');
+    if (colon == std::string_view::npos || colon == 0) return false;
+    for (const char c : target.substr(0, colon)) {
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' ||
+              c == '.'))
+            return false;
+    }
+    return true;
 }
 
 /// Exits as the response says: 0 ok, 1 an error (its message said). On ok,
@@ -155,7 +211,7 @@ int main(int argc, char** argv) {
     std::string response;
     if (name == "sqterm-launch") {
         if (argc != 2) return usage();
-        if (!ask(request_of("launch", "package", argv[1]), response)) return 2;
+        if (!ask(request_of("launch", {{"package", argv[1]}}), response)) return 2;
         const std::string done = std::string("started ") + argv[1];
         return outcome(response, done.c_str());
     }
@@ -168,15 +224,50 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "%s: %s: %s\n", program.c_str(), argv[1], std::strerror(errno));
             return 1;
         }
-        std::fprintf(stderr, "%s: asking Android to install %s (confirm on the screen)\n", program.c_str(), path);
-        if (!ask(request_of("install", "apk", path), response)) return 2;
+        std::fprintf(stderr, "%s: asking Android to install %s\n", program.c_str(), path);
+        if (!ask(request_of("install", {{"apk", path}}, {}, true), response)) return 2;
         return outcome(response, "installed", true);
     }
     if (name == "sqterm-uninstall") {
         if (argc != 2) return usage();
-        std::fprintf(stderr, "%s: asking Android to uninstall %s (confirm on the screen)\n", program.c_str(), argv[1]);
-        if (!ask(request_of("uninstall", "package", argv[1]), response)) return 2;
+        std::fprintf(stderr, "%s: asking Android to uninstall %s\n", program.c_str(), argv[1]);
+        if (!ask(request_of("uninstall", {{"package", argv[1]}}, {}, true), response)) return 2;
         return outcome(response, "uninstalled", true);
+    }
+    if (name == "sqterm-open") {
+        bool send = false, chooser = false;
+        const char* type = nullptr;
+        const char* target = nullptr;
+        for (int i = 1; i < argc; ++i) {
+            const std::string_view a = argv[i];
+            if (a == "--send") {
+                send = true;
+            } else if (a == "--chooser") {
+                chooser = true;
+            } else if (a == "--content-type" && i + 1 < argc) {
+                type = argv[++i];
+            } else if (a == "--view") {
+                send = false;
+            } else if (target == nullptr && (a.empty() || a.front() != '-' || a == "-")) {
+                target = argv[i];
+            } else {
+                return usage();
+            }
+        }
+        if (target == nullptr) return usage();
+        // A file: its absolute path, whatever the shell's directory.
+        char path[PATH_MAX];
+        if (!is_link(target)) {
+            if (::realpath(target, path) == nullptr) {
+                std::fprintf(stderr, "%s: %s: %s\n", program.c_str(), target, std::strerror(errno));
+                return 1;
+            }
+            target = path;
+        }
+        if (!ask(request_of("open", {{"target", target}, {"type", type}}, {{"send", send}, {"chooser", chooser}}), response))
+            return 2;
+        const std::string done = std::string("opened ") + target;
+        return outcome(response, done.c_str());
     }
     if (name == "sqterm-api") {
         if (argc != 2) return usage();
@@ -184,6 +275,6 @@ int main(int argc, char** argv) {
         std::fputs(response.c_str(), stdout);
         return outcome(response, nullptr);
     }
-    std::fprintf(stderr, "%s: not one of the sqterm-* commands (sqterm-install, sqterm-uninstall, sqterm-launch, sqterm-api)\n", program.c_str());
+    std::fprintf(stderr, "%s: not one of the sqterm-* commands (sqterm-install, sqterm-uninstall, sqterm-launch, sqterm-open, sqterm-api)\n", program.c_str());
     return 2;
 }
