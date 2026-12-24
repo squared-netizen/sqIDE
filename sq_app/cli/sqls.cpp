@@ -4,7 +4,7 @@
 // says, which sqterm's zshrc sets to follow its theme. sqterm bundles the
 // icons' font (Nerd Fonts' Symbols Only).
 //
-//   sqls [-a] [-A] [-l] [-1] [-d] [-r] [-t] [-S] [--tree [-L N]] [--no-icons]
+//   sqls [-a] [-A] [-l] [-1] [-d] [-r] [-R] [-t] [-S] [--tree [-L N]] [--no-icons]
 //        [--color=auto|always|never] [PATH...]
 //
 //   -a        every name, . and .. too       -A   every name but . and ..
@@ -12,6 +12,7 @@
 //   -1        one name a line                -d   a folder itself, not its contents
 //   -r        reversed                       -t   newest first   -S   largest first
 //   --tree    the folders under it as a tree (-L N: N levels deep)
+//   -R        recursive: --tree, 12 levels deep (-L N still sets the depth)
 //   --no-icons, or SQLS_ICONS=0: names only, coloured
 //
 // Folders come first, then names case-blind. With no terminal (a pipe), one
@@ -51,6 +52,7 @@ struct Options {
     bool by_size = false;     // -S
     bool tree = false;        // --tree
     int levels = 1 << 20;     // -L
+    bool levels_set = false;  // -L given, so -R keeps it
     bool icons = true;
     bool color = true;
 };
@@ -391,7 +393,7 @@ struct Writer {
 
 int usage() {
     fprintf(stderr,
-            "usage: sqls [-a] [-A] [-l] [-1] [-d] [-r] [-t] [-S] [--tree [-L N]] [--no-icons]\n"
+            "usage: sqls [-a] [-A] [-l] [-1] [-d] [-r] [-R] [-t] [-S] [--tree [-L N]] [--no-icons]\n"
             "            [--color=auto|always|never] [PATH...]\n");
     return 2;
 }
@@ -402,6 +404,7 @@ int main(int argc, char** argv) {
     Options o;
     std::string color = "auto";
     std::vector<std::string> paths;
+    bool recursive = false;  // -R: --tree, 12 levels unless -L says
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--") {
@@ -416,6 +419,7 @@ int main(int argc, char** argv) {
             color = a.size() > 8 ? std::string(a.substr(8)) : "always";
         } else if (a == "-L" && i + 1 < argc) {
             o.levels = std::max(1, atoi(argv[++i]));
+            o.levels_set = true;
         } else if (a == "--help" || a == "-h") {
             usage();
             return 0;
@@ -428,6 +432,7 @@ int main(int argc, char** argv) {
                     case '1': o.one = true; break;
                     case 'd': o.directory = true; break;
                     case 'r': o.reverse = true; break;
+                    case 'R': recursive = true; break;
                     case 't': o.by_time = true; break;
                     case 'S': o.by_size = true; break;
                     case 'h': break;  // sizes are always human
@@ -439,6 +444,10 @@ int main(int argc, char** argv) {
         } else {
             paths.emplace_back(a);
         }
+    }
+    if (recursive) {
+        o.tree = true;
+        if (!o.levels_set) o.levels = 12;
     }
     const bool tty = isatty(STDOUT_FILENO) != 0;
     o.color = color == "always" || (color == "auto" && tty);
