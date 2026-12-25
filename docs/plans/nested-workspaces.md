@@ -1,7 +1,7 @@
 # Workspaces inside a workspace
 
-A plan, Dec 25 2026. Status: research done; question 1 answered, the rest
-open (one at a time, in the order of "Open questions" below). Nothing is
+A plan, Dec 25 2026. Status: research done; questions 1 and 4 answered, 2
+and 3 open (one at a time, in the order of "Open questions" below). Nothing is
 built yet.
 
 ## The goal
@@ -99,10 +99,10 @@ What this says for sqIDE:
 1. **One definition.** Every tool above marks a project with one file
    (`.project`, `build.gradle`, `.xcodeproj`). squared's is
    `SQ-INF/manifest.json`. Using it keeps square, sqIDE and sqpg agreeing.
-2. **Found, not declared**, as VS Code's git scan and Eclipse do:
-   nothing to keep in step by hand. Declared lists (Gradle, Xcode) suit
-   builds that depend on each other, which the player and sqgame already
-   handle in their build files.
+2. **Found or declared.** VS Code's git scan finds nested ones, with
+   nothing to keep in step by hand; Gradle (`settings.gradle`) and Xcode
+   list them, so nothing shows that was not meant to and nothing is
+   walked. Jesse chose declared (question 4).
 3. **Shown once, beside or under the parent, never twice**: Eclipse's
    Hierarchical view is the one users asked for.
 4. **A way to leave one out** (IntelliJ's ignore), for copies such as the
@@ -114,21 +114,30 @@ The recommended answers below are my picks; the open questions decide them.
 
 ### square (its own repository)
 
-- **`find` looks inside workspaces.** It keeps walking a workspace's folders
-  for more workspaces (still skipping hidden folders, `build/` and
-  `node_modules`, still four folders deep counted from the workspace that
-  holds it), and each card gains `"inside": PATH`, the workspace that holds
-  it. The list stays flat, so sqIDE today keeps working and simply shows
-  more cards until it reads `inside`.
+- **The outer manifest lists what it holds** (question 4): a list of
+  folders, relative to the workspace, in its square section:
+  `consumers.square.holds: ["player"]`. Each must hold its own
+  `SQ-INF/manifest.json` of kind `workspace` (question 1). Nothing is
+  found by scanning: a nested workspace that is not listed (today the
+  GridWorld research copy) does not show.
+- **`find` reads that list.** For each workspace it finds, it reads the
+  listed folders and adds a card for each, with `"inside": PATH`, the
+  workspace that holds it (and so on down, a held workspace's own list
+  too). The list stays flat, so sqIDE today keeps working and simply shows
+  more cards until it reads `inside`. A listed folder that is missing or
+  has no workspace manifest goes in `problems`, with why.
 - **`info` says what a workspace holds**: `"holds": [{"path", "title"}]`,
-  for Home.
+  for Home, from the same list.
+- **`verify`** reports a listed folder that is not a workspace.
 
 ### sqgame
 
 - **The player gets its manifest**: `player/SQ-INF/manifest.json`, kind
   `workspace`, `id` `local.sqgame.player`, made from
   `template.android.cpp@0.11.0`, with the Android template's roles. Then
-  `square info`, `roles` and `find` know it, and so does sqIDE.
+  `square info` and `roles` know it.
+- **sqgame's manifest lists it**: `"holds": ["player"]` in its square
+  section, so `find` shows it, and so does sqIDE.
 
 ### sqIDE
 
@@ -144,9 +153,11 @@ The recommended answers below are my picks; the open questions decide them.
 ### Sprints and tasks
 
 1. **Sprint A: find them** (square, sqgame)
-   - square: `find` walks inside workspaces; cards carry `inside`; tests.
-   - square: `info` lists `holds`.
-   - sqgame: the player's manifest.
+   - square: the `holds` list in the manifest (spec and reading it).
+   - square: `find` follows `holds`; cards carry `inside`; bad entries in
+     `problems`; tests.
+   - square: `info` lists `holds`; `verify` checks it.
+   - sqgame: the player's manifest, and `holds` in sqgame's.
 2. **Sprint B: show them** (sqIDE; needs your sign-off on the layout first)
    - Workspaces: the parent card's `holds:` line; held cards nested.
    - Home: the Inside row; the held one's "in sqgame" line and way back.
@@ -155,14 +166,15 @@ The recommended answers below are my picks; the open questions decide them.
 
 ## Extension options (later, not in the sprints)
 
-- **Hide one**: a list in the parent's manifest
-  (`consumers.square.hide: ["docs/research/gridworld/workspace"]`), set from
-  a Hide button on its card.
+- **Add or remove one from sqIDE**: an Add and a Remove on Home that edit
+  the outer manifest's `holds` (through square, `square hold DIR` and
+  `square release DIR`), so nobody edits JSON by hand.
 - **Make one from Home**: New inside the open workspace (`sqpg new -o
-  sqgame/NAME`), so a new player-like part is born with its manifest.
+  sqgame/NAME`), so a new player-like part is born with its manifest and
+  is added to the outer `holds`.
 - **Adopt a folder**: a `square adopt DIR --template ID` that writes the
-  manifest for a folder that has a build but no `SQ-INF/`, offered on Home
-  when a folder with a `build.lua` is found inside.
+  manifest for a folder that has a build but no `SQ-INF/`, and lists it in
+  the outer `holds`.
 - **Build together**: the parent's Build also builds what it holds (a
   composite build, Gradle's `includeBuild`), when a build needs it.
 - **The plugin knows its player**: the sqgame plugin's Run reads the play
@@ -188,6 +200,10 @@ Asked one at a time; each answer is written here with the date.
    buttons switch to act on the held one.
 4. **Which ones show?** (a) every one found, with Hide later (my pick); (b)
    only the ones the parent's manifest lists.
+   **Answered Dec 25, Jesse: "inner workspaces must be listed in the
+   outters manifest".** So (b): the outer manifest's `holds` is the list,
+   and no folder scan finds them. With question 1, an inner workspace needs
+   both its own manifest and a line in the outer one.
 
 ## Notes
 
