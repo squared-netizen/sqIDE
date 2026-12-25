@@ -53,6 +53,10 @@ prefix = $SQ_PREFIX
 # SHELL_PATH and the fallback (docs/plans/packages-for-every-app.md, step 4).
 RUNTIME_PREFIX = YesPlease
 SHELL_PATH = $SQ_PREFIX/bin/bash
+# No pager: output prints straight to the terminal (Jesse, Dec 25: "Print
+# it straight"). There is no less, and git takes "cat" as no pager at all;
+# core.pager or GIT_PAGER still choose one.
+DEFAULT_PAGER = cat
 NO_GETTEXT = YesPlease
 NO_TCLTK = YesPlease
 NO_PERL = YesPlease
