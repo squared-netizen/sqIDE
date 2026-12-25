@@ -160,7 +160,7 @@ private:
     std::vector<sq::gui::Button*> palette_buttons_;  ///< by entry; the problems' last
     std::vector<sq::gui::Button*> tool_buttons_;     ///< by Tool
     std::vector<sq::gui::Label*> detail_labels_;
-    sq::gui::Label* message_label_ = nullptr;
+    sq::gui::SelectableText* message_label_ = nullptr;
     sq::gui::Widget* canvas_slot_ = nullptr;  ///< the Table's cell the canvas covers
     Canvas* canvas_ = nullptr;
     Overlay* overlay_ = nullptr;

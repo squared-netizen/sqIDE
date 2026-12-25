@@ -188,6 +188,9 @@ private:
     /// it (`args`); false when there is none, or it takes no arguments and
     /// was given some.
     bool run_command(std::string_view name, std::string_view args = {});
+    /// Why `:name` is not a command here, for the status line: plugins off,
+    /// still being read, or not offered (and the first plugin that failed).
+    [[nodiscard]] std::string why_no_command(std::string_view name) const;
     /// The Commands pane shown (`shown`) in the code's place, or left.
     void show_commands(bool shown);
     /// A command tapped, in the drawer or the pane: run with its last
@@ -211,16 +214,16 @@ private:
     void open_find();
     /// `what` found next (or, `back`, before) the selection, selected; how
     /// many there are, said in `said`.
-    void find_next(std::string_view what, bool back, sq::gui::Label& said);
+    void find_next(std::string_view what, bool back, sq::gui::SelectableText& said);
     /// find_next with `what` read as a pattern (sq.text's, as sqedit's):
     /// the match found next or before, selected (with Vim keys, nvim's
     /// cursor put at its start).
-    void find_pattern_next(std::string_view what, bool back, sq::gui::Label& said);
+    void find_pattern_next(std::string_view what, bool back, sq::gui::SelectableText& said);
     /// Find's Replace (`all`: Replace all) with `what` a pattern and `with`
     /// its replacement ({1}, {name}, {0}): made in the text as one undo step
     /// (with Vim keys, in nvim's buffer).
     void replace_pattern(std::string_view what, std::string_view with, bool all,
-                         sq::gui::Label& said);
+                         sq::gui::SelectableText& said);
     /// :SqReplace: what to find and what to put in its place, in every file
     /// of the workspace; Preview plans the changes (on a thread of their own)
     /// and shows each, and only then are they made.
@@ -552,7 +555,7 @@ private:
     std::optional<std::size_t> fixes_opened_line_;
     /// A problem row's line whose fixes show once its file is open there.
     std::optional<std::size_t> fixes_line_;
-    sq::gui::Label* find_said_ = nullptr;
+    sq::gui::SelectableText* find_said_ = nullptr;
     /// Find reads what to find as a pattern: its Pattern box, kept while Code is.
     bool find_pattern_ = false;
     /// :SqReplace's fields, while its sheet is open.
@@ -776,7 +779,7 @@ private:
     sq::gui::TextPosition ghost_caret_{};
     std::uint64_t ghost_version_ = 0;
     /// nvim's command line, its last message, or its mode's: over the tabs.
-    sq::gui::Label* status_ = nullptr;
+    sq::gui::SelectableText* status_ = nullptr;
     /// nvim's command line while one is open (`:`, `/`, a prompt), in the
     /// status line's place: a read-only field that shows nvim's cursor,
     /// selects and copies, and sends a paste to nvim.

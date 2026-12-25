@@ -30,12 +30,6 @@ std::string label_of(std::string_view verb) {
     return std::string(verb);
 }
 
-std::unique_ptr<sq::gui::Label> muted(std::string text) {
-    auto label = std::make_unique<sq::gui::Label>(std::move(text));
-    label->set_muted(true);
-    return label;
-}
-
 }  // namespace
 
 // ---- the output ---------------------------------------------------------------------------------
@@ -105,7 +99,7 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
         .pad(sq::gui::Insets{.left = margin, .top = margin, .right = margin});
     body->row();
     const sq::gui::Insets sides{.left = margin, .right = margin};
-    auto subtitle = muted({});
+    auto subtitle = message_text(stage, {}, true);
     subtitle_label_ = subtitle.get();
     body->add(std::move(subtitle)).fill_x().grow_x().pad(sides);
     body->row();
@@ -114,15 +108,15 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     actions_ = actions.get();
     body->add(std::move(actions)).fill_x().grow_x().pad(margin);
     body->row();
-    auto message = std::make_unique<sq::gui::Label>();
+    auto message = message_text(stage);
     message_label_ = message.get();
     body->add(std::move(message)).fill_x().grow_x().pad(sides);
     body->row();
-    auto state = std::make_unique<sq::gui::Label>();
+    auto state = message_text(stage);
     state_label_ = state.get();
     body->add(std::move(state)).fill_x().grow_x().pad(sides);
     body->row();
-    auto command = muted({});
+    auto command = message_text(stage, {}, true);
     command_label_ = command.get();
     body->add(std::move(command)).fill_x().grow_x().pad(sides);
     body->row();
@@ -368,8 +362,8 @@ void HomeView::show_actions() {
 
 void HomeView::show_state() {
     title_label_->set_text(title_.empty() ? std::string_view("Home") : std::string_view(title_));
-    subtitle_label_->set_text(subtitle_);
-    message_label_->set_text(message_);
+    set_message(*subtitle_label_, subtitle_);
+    set_message(*message_label_, message_);
     const bool running = run_state_ == "running";
     stop_->set_visible(running);
     for (const Action& a : buttons_) {
@@ -383,8 +377,8 @@ void HomeView::show_state() {
         for (const std::string& r : ran_) {
             ran += (ran.empty() ? "" : "  ·  ") + r;
         }
-        state_label_->set_text({});
-        command_label_->set_text(ran);
+        set_message(*state_label_, {});
+        set_message(*command_label_, ran);
     } else {
         const bool plain = running || run_state_ == "done" || run_state_ == "stopped";
         std::string said = plain ? run_state_ : "failed (" + std::to_string(run_status_) + ")";
@@ -392,8 +386,8 @@ void HomeView::show_state() {
             said += "  ·  " + std::to_string(n) + (n == 1 ? " problem" : " problems") +
                     ": tap one to open it, hold to copy";
         }
-        state_label_->set_text(run_title_ + "  |  " + said + (copied_ ? "  ·  Copied" : ""));
-        command_label_->set_text("ran: " + run_command_);
+        set_message(*state_label_, run_title_ + "  |  " + said + (copied_ ? "  ·  Copied" : ""));
+        set_message(*command_label_, "ran: " + run_command_);
     }
     invalidate_layout();
 }

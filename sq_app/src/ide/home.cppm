@@ -147,11 +147,11 @@ private:
     Drawers drawers_;
     sq::gui::Table* body_ = nullptr;
     sq::gui::Label* title_label_ = nullptr;
-    sq::gui::Label* subtitle_label_ = nullptr;
+    sq::gui::SelectableText* subtitle_label_ = nullptr;
     sq::gui::Flow* actions_ = nullptr;
-    sq::gui::Label* message_label_ = nullptr;
-    sq::gui::Label* state_label_ = nullptr;
-    sq::gui::Label* command_label_ = nullptr;
+    sq::gui::SelectableText* message_label_ = nullptr;
+    sq::gui::SelectableText* state_label_ = nullptr;
+    sq::gui::SelectableText* command_label_ = nullptr;
     // The output: wrapped, never cut; a tap opens a problem's line; it
     // selects as every squared text does (a hold, handles, a tap to grow,
     // Copy in the menu). It follows the end until a finger scrolls

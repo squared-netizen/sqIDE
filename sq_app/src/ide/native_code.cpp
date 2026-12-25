@@ -1011,9 +1011,10 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
         },
         this);
     completions_ = &static_cast<CompletionList&>(add_actor(std::move(list)));
-    auto status = std::make_unique<sq::gui::Label>();
+    // Why a command was refused, a plugin's news: whole and copyable.
+    auto status = message_text(stage);
     status->set_visible(false);
-    status_ = &static_cast<sq::gui::Label&>(add_actor(std::move(status)));
+    status_ = &static_cast<sq::gui::SelectableText&>(add_actor(std::move(status)));
     auto cmdline = std::make_unique<sq::gui::TextField>();
     cmdline->set_read_only(true);
     cmdline->set_caret_shown(true);
@@ -2587,7 +2588,7 @@ void NativeCode::show_status(const std::string& said) {
         invalidate_layout();
     }
     if (said != status_->text() || said.empty() == status_->visible()) {
-        status_->set_text(said);
+        set_message(*status_, said);
         status_->set_visible(!said.empty());
         invalidate_layout();
     }
@@ -4078,7 +4079,7 @@ void NativeCode::go_to_line() {
     show_sheet(std::move(sheet));
 }
 
-void NativeCode::find_next(std::string_view what, bool back, sq::gui::Label& said) {
+void NativeCode::find_next(std::string_view what, bool back, sq::gui::SelectableText& said) {
     const sq::gui::TextModel* model = view_->model();
     if (what.empty() || model == nullptr) {
         return;
@@ -4106,7 +4107,7 @@ void NativeCode::find_next(std::string_view what, bool back, sq::gui::Label& sai
     said.set_text(std::to_string(before + 1) + " of " + std::to_string(all));
 }
 
-void NativeCode::find_pattern_next(std::string_view what, bool back, sq::gui::Label& said) {
+void NativeCode::find_pattern_next(std::string_view what, bool back, sq::gui::SelectableText& said) {
     const sq::gui::TextModel* model = view_->model();
     auto pattern = sq::text::Pattern::compile(what);
     if (!pattern.has_value()) {
@@ -4159,7 +4160,7 @@ void NativeCode::find_pattern_next(std::string_view what, bool back, sq::gui::La
 }
 
 void NativeCode::replace_pattern(std::string_view what, std::string_view with, bool all,
-                                 sq::gui::Label& said) {
+                                 sq::gui::SelectableText& said) {
     const sq::gui::TextModel* model = view_->model();
     if (what.empty() || model == nullptr) {
         return;
@@ -4948,9 +4949,8 @@ void NativeCode::open_find() {
     pattern_box->set_on_change([this](bool on) { find_pattern_ = on; });
     body->add(std::move(pattern_box)).align(sq::gui::Alignment::start).pad(4.0F);
     body->row();
-    auto said_label = std::make_unique<sq::gui::Label>();
-    said_label->set_muted(true);
-    sq::gui::Label* said = said_label.get();
+    auto said_label = message_text(stage_, {}, true);
+    sq::gui::SelectableText* said = said_label.get();
     body->add(std::move(said_label)).fill_x().grow_x().pad(4.0F);
     body->row();
     // Replace and Replace all keep the sheet open: a row of their own, over
@@ -5175,9 +5175,30 @@ void NativeCode::Line::run(std::string_view line) {
         }
     }
     if (!code_.run_command(name, args)) {
-        code_.said_ = "With Vim keys off, only sqIDE's :Sq commands run: " + std::string(line);
+        code_.said_ = code_.why_no_command(name);
         code_.show_status(code_.said_);
     }
+}
+
+std::string NativeCode::why_no_command(std::string_view name) const {
+    const std::string asked = ":" + std::string(name);
+    if (PluginLibraries::the().all_off()) {
+        return asked + " is not here: plugins are off, so none of their commands are. " +
+               ":SqPluginsOn turns them on.";
+    }
+    const PluginCatalog& catalog = PluginCatalog::the();
+    if (catalog.asking()) {
+        return asked + " is not here yet: the plugins are still being read. Try it again in a "
+                       "moment.";
+    }
+    std::string said = asked + " is not one of sqIDE's commands or the plugins' (" +
+                       std::to_string(catalog.commands().size()) + " plugin commands, for " +
+                       (shown_workspace.empty() ? std::string("no workspace") : shown_workspace) +
+                       "). With Vim keys off, Code runs only those.";
+    if (const std::vector<std::string> failures = catalog.failures(); !failures.empty()) {
+        said += " A plugin could not be read: " + failures.front();
+    }
+    return said;
 }
 
 void NativeCode::show_commands(bool shown) {
@@ -5898,6 +5919,9 @@ void NativeCode::act(double delta_seconds) {
         tabs_valid_ = false;  // checked as the files have it, not as a tap left it
         if (tree_shown_ && tree_root_ != shown_workspace) {
             show_tree(true);  // another workspace's files: its tree
+        } else if (shown_file() == nullptr && !tree_shown_ && !commands_shown_ &&
+                   !problems_shown_ && !health_shown_) {
+            show_tree(true);  // no file open: its files, to open one (not an empty screen)
         }
     }
     fill_tabs();

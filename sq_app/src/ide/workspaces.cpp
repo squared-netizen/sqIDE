@@ -592,12 +592,10 @@ void WorkspacesView::show_cards() {
     if (!have_cards_) {
         list->add(std::make_unique<sq::gui::Label>("Looking for workspaces...")).pad(margin);
     } else if (!message_.empty()) {
-        list->add(std::make_unique<sq::gui::Label>(message_)).pad(margin);
+        list->add(message_text(stage_, message_)).fill_x().grow_x().pad(margin);
     }
     if (!said_.empty()) {
-        auto said = std::make_unique<sq::gui::Label>(said_);
-        said->set_muted(true);
-        said->set_overflow(sq::gui::TextOverflow::wrap);
+        auto said = message_text(stage_, said_, true);
         list->row();
         list->add(std::move(said)).fill_x().grow_x().pad(margin);
     }
@@ -722,10 +720,10 @@ void WorkspacesView::ask_clone() {
 void WorkspacesView::ask_remove(const Card& card) {
     asked_ = card;
     auto sheet = new_sheet("Delete " + (card.title.empty() ? card.id : card.title) + "?");
-    auto said = std::make_unique<sq::gui::Label>(
-        card.path +
-        (card.form == "compressed" ? " goes." : " and everything in it go. It cannot be undone."));
-    said->set_overflow(sq::gui::TextOverflow::wrap);
+    auto said =
+        message_text(stage_, card.path + (card.form == "compressed"
+                                              ? " goes."
+                                              : " and everything in it go. It cannot be undone."));
     sheet->body().add(std::move(said)).fill_x().grow_x();
     // Cancel first: the main one (Ctrl+Enter) only closes.
     sheet->add_close("Cancel");
