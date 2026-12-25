@@ -12,7 +12,10 @@
 //                   the templates sqpg knows (ws.templates, each with its
 //                   parameters), and `sqpg new` (ws.create), which opens the
 //                   workspace it made.
-//   WorkspacesView  the widget: the cards as buttons in a list that scrolls;
+//   WorkspacesView  the widget: the cards as buttons in a list that scrolls,
+//                   a workspace another holds indented under it, joined by
+//                   a thin line (docs/plans/nested-workspaces.md; square
+//                   lists it right after its holder, with "inside");
 //                   a tap shows what one is and what can be done with it:
 //                   Open (and Home), Terminal here, Export (.sq: ws.export),
 //                   Close (the open one), Delete (asked twice: ws.remove).
@@ -139,6 +142,7 @@ private:
         std::string title;
         std::string version;
         std::string template_id;
+        std::string inside;  ///< the workspace that holds it (square's "inside"), or ""
     };
 
     void read_cards(std::string_view json);
