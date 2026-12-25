@@ -73,7 +73,7 @@ export LS_COLORS='rs=0:di=1;96:ln=95:mh=95:pi=33:so=35:do=35:bd=1;33:cd=1;33:or=
 ':*.o=90:*.a=90:*.so=90:*.pcm=90:*.d=90:*.log=90:*.tmp=90:*.part=90:*~=90'
 # The aliases (ls is sqls, ll, la, lt, cls, .., git's and the SDK's): a
 # file of their own, $PREFIX/etc/zsh/aliases.zsh; ~/.zshrc can change any.
-_sqterm_aliases=${PREFIX:-/data/data/dev.squared.sqterm/files/usr}/etc/zsh/aliases.zsh
+_sqterm_aliases=${PREFIX:-@SQ_PREFIX@}/etc/zsh/aliases.zsh
 [[ -r $_sqterm_aliases ]] && source $_sqterm_aliases
 unset _sqterm_aliases
 
@@ -126,7 +126,7 @@ PROMPT="%(?..%F{9}${_sqterm_fail}%?%f )%F{14}${_sqterm_dir}%~%f\${vcs_info_msg_0
 # The two plugins, each a package of its own, used when installed. The rest
 # of a line offered in grey as it is typed (the right arrow or End takes
 # it), from the history, then from completion.
-_sqterm_plugins=${PREFIX:-/data/data/dev.squared.sqterm/files/usr}/share/zsh/plugins
+_sqterm_plugins=${PREFIX:-@SQ_PREFIX@}/share/zsh/plugins
 if [[ -r $_sqterm_plugins/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
   ZSH_AUTOSUGGEST_STRATEGY=(history completion)
   ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=200

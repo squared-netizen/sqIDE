@@ -47,6 +47,11 @@ AR = $AR
 CFLAGS = $CFLAGS $CPPFLAGS -include $ROOT/packages/git/android_compat.h
 LDFLAGS = $LDFLAGS
 prefix = $SQ_PREFIX
+# Its folders (system config, exec path, templates) found from where the
+# program is (/proc/self/exe), not the folder it was built for: the same
+# package works in any app's folder with nothing of git's to rewrite but
+# SHELL_PATH and the fallback (docs/plans/packages-for-every-app.md, step 4).
+RUNTIME_PREFIX = YesPlease
 SHELL_PATH = $SQ_PREFIX/bin/bash
 NO_GETTEXT = YesPlease
 NO_TCLTK = YesPlease
@@ -85,13 +90,15 @@ MAK
   "$SQEDIT" match -q -F "$SQ_PREFIX/bin/bash" "$g" ||
     { echo "git: $SQ_PREFIX/bin/bash is not in git; its shells:" >&2
       "$SQEDIT" match -o 'shell <- (!S [^"%c])* S  S <- "bin/" (!"sh" [a-z])* "sh"' "$g" | sort -u | head >&2; return 1; }
+  "$SQEDIT" match -q -F /proc/self/exe "$g" ||
+    { echo "git: not built with RUNTIME_PREFIX (no /proc/self/exe in it)" >&2; return 1; }
   local first
   first=$(head -n 1 "$dest$SQ_PREFIX/libexec/git-core/git-filter-branch")
   case $first in
     "#!$SQ_PREFIX/bin/bash"*) ;;
     *) echo "git: git-filter-branch starts $first" >&2; return 1 ;;
   esac
-  echo "git: arm64, curl, mbedtls and zlib linked in, $SQ_PREFIX/bin/bash for its scripts"
+  echo "git: arm64, curl, mbedtls and zlib linked in, its folders found from /proc/self/exe, $SQ_PREFIX/bin/bash for its scripts"
 }
 
 recipe_after() {

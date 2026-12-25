@@ -84,7 +84,7 @@ recipe_after() {
   rm -f "bin/zsh-$version"
   ln -s zsh "bin/zsh-$version"
   mkdir -p etc share/licenses/zsh
-  cp "$ROOT/packages/zsh/zshrc" etc/zshrc
+  "$SQEDIT" sub -F @SQ_PREFIX@ "$SQ_PREFIX" "$ROOT/packages/zsh/zshrc" > etc/zshrc  # the folder it is built for: rewritten as it lands
   mkdir -p etc/zsh
   cp "$ROOT/packages/zsh/aliases.zsh" etc/zsh/aliases.zsh
   # Its licence travels with it.

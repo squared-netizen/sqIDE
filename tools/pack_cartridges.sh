@@ -16,7 +16,9 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 WORK=$ROOT/build/packages
 OUT=$WORK/cartridges
 TOOL=$WORK/cartridge-tool
-SQ_PREFIX=/data/data/dev.squared.sqterm/files/usr
+# The folder the packages are built for (build.sh's placeholder): where
+# each install is, under build/packages/<name>/dest.
+SQ_PREFIX=$(bash "$ROOT/packages/build.sh" --prefix)
 LLVM_BIN=${LLVM_BIN:-/usr/lib/llvm-23/bin}
 say() { printf '== %s\n' "$*"; }
 fail() { printf 'pack_cartridges: %s\n' "$*" >&2; exit 1; }

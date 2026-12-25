@@ -24,6 +24,8 @@
 #   bash packages/build.sh --index      write the index for the archives
 #                                       already in sq_android/assets/packages/
 #   bash packages/build.sh --list       the packages and their versions
+#   bash packages/build.sh --prefix     the folder they are built for (the
+#                                       placeholder: tools/pack_cartridges.sh)
 #
 # Two ways to fill sq_android/assets/packages/, both starting with a
 # deliberate download:
@@ -69,10 +71,20 @@ lock_value() {
   done < "$LOCK"
 }
 
-# Where the app's prefix is: what every program is built to find its files
-# under. The app's getFilesDir() is /data/user/0/dev.squared.sqterm/files,
-# the same directory as /data/data/...; Termux names its own the same way.
-SQ_PREFIX=/data/data/dev.squared.sqterm/files/usr
+# The folder every program is built to find its files under: a placeholder
+# no app has, 127 characters (docs/plans/packages-for-every-app.md, step 3).
+# Each app built on sqterm (sqterm, sqIDE, ...) has it rewritten to its own
+# folder, files/usr in its getFilesDir(), as a package lands
+# (sq_app/src/unpack.cpp), from the manifest's built_prefix: text whole, a
+# program's C strings in place, which needs the app's folder no longer than
+# this. "/_sqterm_placeholder" padded with "_placehold" to 123, then "/usr".
+SQ_PLACEHOLDER=/_sqterm_placeholder
+while [ ${#SQ_PLACEHOLDER} -lt 123 ]; do SQ_PLACEHOLDER=${SQ_PLACEHOLDER}_placehold; done
+SQ_PLACEHOLDER=${SQ_PLACEHOLDER:0:123}/usr
+SQ_PREFIX=$SQ_PLACEHOLDER
+# The folder packages were built for before (sqterm's): none may keep it, as
+# nothing rewrites it from a package whose manifest names the placeholder.
+SQ_OLD_PREFIX=/data/data/dev.squared.sqterm/files/usr
 # The packages' API level: the oldest Android they run on. 28, not sqterm's
 # SQ_MIN_SDK: the Android 5.1 tablet is no longer a target (2026-11-15), and
 # 28 is sqterm's target SDK, which it must keep to run programs from its own
@@ -93,12 +105,13 @@ while [ $# -gt 0 ]; do
     --host-test) HOST_TEST=1 ;;
     --keys) MODE=keys ;;
     --index) MODE=index ;;
+    --prefix) echo "$SQ_PREFIX"; exit 0 ;;
     --list)
       for name in $ORDER; do
         (. "$RECIPES/$name/recipe.sh"; printf '  %-10s %s\n' "$name" "$version")
       done
       exit 0 ;;
-    -h | --help) head -n 43 "$0" | tail -n +2; exit 0 ;;
+    -h | --help) head -n 45 "$0" | tail -n +2; exit 0 ;;
     -*) fail "unknown option: $1 (see --help)" ;;
     *) [ -f "$RECIPES/$1/recipe.sh" ] || fail "no recipe: packages/$1/recipe.sh"
        names+=("$1") ;;
@@ -252,6 +265,46 @@ use_dependency() {
   LDFLAGS="$LDFLAGS -L$dir/lib"
 }
 
+# Which of what a package keeps holds the folder it was built for, into
+# $holders, a line each: "program PATH" (a NUL in its first 8 KB: its C
+# strings rewritten in place) or "text PATH" (rewritten whole). In the install
+# (the current directory). The package is refused when it can't be moved:
+# a link into the prefix that isn't relative (tar keeps a link's target in
+# 100 bytes, and the placeholder is 127), a file that names the build
+# machine's install folder ($dest), or one that keeps sqterm's old folder.
+# The files of what the package keeps that hold $1, a line each ("PATH").
+files_holding() {
+  local line
+  while IFS= read -r line; do
+    [ "${line##*:}" = 0 ] || echo "${line%:*}"
+  done < <(find $keep -type f -print0 | LC_ALL=C sort -z | xargs -0 -r "$SQEDIT" match -c -F "$1")
+}
+
+find_holders() {
+  local link
+  while IFS= read -r link; do
+    case $(readlink "$link") in
+      "$SQ_PREFIX"*) fail "$name: $link links to $(readlink "$link"); make it relative in recipe_after" ;;
+    esac
+  done < <(find $keep -type l)
+  local path
+  while IFS= read -r path; do
+    if [ "$(head -c 8192 "$path" | tr -d '\000' | wc -c)" = "$(head -c 8192 "$path" | wc -c)" ]; then
+      echo "text $path"
+    else
+      echo "program $path"
+    fi
+  done < <(files_holding "$SQ_PREFIX") > "$holders"
+  local bad
+  bad=$(files_holding "$dest")
+  [ -z "$bad" ] || fail "$name: ${bad%%$'\n'*} names the build's install folder ($dest)"
+  if [ "$SQ_PREFIX" != "$SQ_OLD_PREFIX" ]; then
+    bad=$(files_holding "$SQ_OLD_PREFIX")
+    [ -z "$bad" ] || fail "$name: ${bad%%$'\n'*} keeps sqterm's old folder ($SQ_OLD_PREFIX); build it for \$SQ_PREFIX"
+  fi
+  return 0
+}
+
 # SQ-INF/manifest.json, in the install (the current directory): the
 # squared-cartridge envelope (sqcart's spec, kind "package"), and for sqterm
 # the package's key, API level, what it was built with and every file it
@@ -265,7 +318,18 @@ write_manifest() {
     printf '{\n  "format": "squared-cartridge",\n  "format_version": 2,\n  "kind": "package",\n'
     printf '  "id": "%s",\n  "version": "%s",\n  "license": "%s",\n' "$name" "$version" "$license"
     printf '  "consumers": {\n    "sqterm": {\n      "key": "%s",\n      "api": %s,\n' "$key" "$SQ_API"
-    printf '      "built_with": [%s],\n      "files": [\n' "$with"
+    printf '      "built_with": [%s],\n' "$with"
+    # The folder it was built for, and the files that keep it (find_holders):
+    # what the unpackers rewrite, and the app checks at each start.
+    printf '      "built_prefix": "%s",\n      "holds_prefix": {' "$SQ_PREFIX"
+    local comma= path kind
+    while read -r kind path; do
+      [ -n "$path" ] || continue
+      path=${path//\\/\\\\}; path=${path//\"/\\\"}
+      printf '%s\n        "%s": "%s"' "$comma" "$path" "$kind"; comma=,
+    done < "$holders"
+    [ -z "$comma" ] || printf '\n      '
+    printf '},\n      "files": [\n'
     # Each a JSON string, a comma after all but the last.
     find $keep ! -type d | LC_ALL=C sort | {
       local f comma=
@@ -286,7 +350,7 @@ build_one() {
   unset -f recipe_patch recipe_build recipe_after 2>/dev/null || true
   version= url= mirrors= sha256= file= top= depends= keep= inputs= license= bundled= git= tag= also= extra=
   . "$recipe_dir/recipe.sh"
-  local here=$WORK/$name key
+  local here=$WORK/$name key holders=$WORK/$name/holders
   key=$(package_key "$name")
   # Up to date: built from this key, its archive and its install still here
   # (a package that depends on it builds against the install).
@@ -373,6 +437,7 @@ build_one() {
       magic=; LC_ALL=C read -r -n 4 magic < "$program" || true
       if [ "$magic" = $'\x7fELF' ]; then $STRIP "$program" 2>/dev/null || true; fi
     done
+    find_holders
     write_manifest )
   mkdir -p "$into"
   local archive=$into/$name-$version.tar.zst

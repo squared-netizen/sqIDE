@@ -8,8 +8,10 @@
 # CI adds an archive to the release for every key a package has had
 # (<name>-<version>-<key>.tar.zst), and never removes one: a recipe changed
 # ten times leaves ten. This keeps those the recipes in this folder ask for
-# (`bash packages/build.sh --keys`), as tarballs and as cartridges (.sq), and
-# the `index` and `index-3` pkg reads, and nothing
+# (`bash packages/build.sh --keys`), as tarballs and as cartridges (.sq), the
+# `index-4` pkg 5 reads, and `index` and `index-3` with every archive they
+# name: the last packages built for sqterm's folder, which pkg 4 and older
+# install (CI no longer rewrites those two), and nothing
 # else, so run it from an up-to-date main: a checkout that is behind would
 # delete what main needs,
 # and one that is ahead would keep what main does not. It refuses to delete
@@ -59,6 +61,20 @@ while read -r name version key _; do
 done < <(bash "$ROOT/packages/build.sh" --keys)
 [ ${#wanted[@]} -gt 0 ] || fail "no keys from packages/build.sh --keys"
 
+# What pkg 4 and older install: the archives the release's index (tarballs)
+# and index-3 (cartridges) name, as they were left.
+frozen=$(mktemp -d)
+trap 'rm -rf "$frozen"' EXIT
+for list in index index-3; do
+  curl -fsSL -o "$frozen/$list" "https://github.com/$SQ_PACKAGES_REPO/releases/download/$RELEASE/$list" ||
+    fail "cannot read the release's $list (it keeps what pkg 4 and older install)"
+  [ "$list" = index ] && type=.tar.zst || type=.sq
+  while read -r name version key _; do
+    case $name in sqterm | '') continue ;; esac
+    wanted["$name-$version-$key$type"]=1
+  done < "$frozen/$list"
+done
+
 # What the release has: id and name of each asset.
 assets=$(gh api --paginate "repos/$SQ_PACKAGES_REPO/releases/tags/$RELEASE" \
            --jq '.assets[] | "\(.id) \(.name)"') || fail "cannot read the release $RELEASE"
@@ -67,9 +83,9 @@ kept=0 stale=0
 while read -r id asset; do
   [ -n "$id" ] || continue
   archive=${asset%.sha256}
-  # The indexes pkg reads (CI rewrites them on every run on main): index
-  # for the tarballs, index-3 for the cartridges.
-  if [ -n "${wanted[$archive]:-}" ] || [ "$asset" = index ] || [ "$asset" = index-3 ]; then
+  # The indexes pkg reads: index-4 (CI rewrites it on every run on main),
+  # and index and index-3 as they were left.
+  if [ -n "${wanted[$archive]:-}" ] || [ "$asset" = index ] || [ "$asset" = index-3 ] || [ "$asset" = index-4 ]; then
     kept=$((kept + 1))
     continue
   fi

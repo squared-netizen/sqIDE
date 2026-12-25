@@ -92,7 +92,7 @@ std::string cart_text(const sq::cart::Error& e) {
 
 /// One entry, into `full`, through a part file.
 std::optional<std::string> install_entry(const sq::cart::Archive& a, const sq::cart::Entry& e, const std::string& full,
-                                         const std::string& to) {
+                                         const std::string& from, const std::string& to) {
     if (!make_parents(full)) return os_error("cannot make the folders of", full);
     const std::string part = full + ".sqterm-part";
     const mode_t mode = (e.flags & sq::cart::flag::x) ? 0755 : 0644;
@@ -117,10 +117,10 @@ std::optional<std::string> install_entry(const sq::cart::Archive& a, const sq::c
     }
     ::fchmod(fd, mode);  // as asked, whatever the umask
     if (::close(fd) != 0) return os_error("cannot write", part);
-    // Another app's folder (sqIDE's): sqterm's, in what the file keeps, made its.
+    // The folder it was built for, in what the file keeps, made the app's.
     if (!to.empty()) {
         std::array<char, 512> why{};
-        if (sqterm::relocate_file(part.c_str(), to.c_str(), why.data(), why.size()) != 0) {
+        if (sqterm::relocate_file(part.c_str(), from.c_str(), to.c_str(), why.data(), why.size()) < 0) {
             ::unlink(part.c_str());
             return std::string(why.data());
         }
@@ -154,14 +154,20 @@ std::optional<std::string> unpack(const char* archive, const char* prefix, const
         }
     }
     const std::string root(prefix);
+    // The folder it was built for (built_prefix; sqterm's when it names none).
+    const sq::data::JsonValue* built = sqterm ? sqterm->find("built_prefix") : nullptr;
+    const std::string* built_text = built ? built->string_if() : nullptr;
+    if (built && (!built_text || !built_text->starts_with('/')))
+        return "SQ-INF/manifest.json: consumers.sqterm.built_prefix is not a folder";
+    const std::string from = built_text ? *built_text : std::string(sqterm::built_prefix());
     std::array<char, 4096> relocated{};
-    const std::string to = sqterm::relocation_of(prefix, relocated.data(), relocated.size()) != 0
+    const std::string to = sqterm::relocation_of(prefix, from.c_str(), relocated.data(), relocated.size()) != 0
                                ? std::string(relocated.data())
                                : std::string();
     for (const sq::cart::Entry& e : *live) {
         if (e.path.starts_with("SQ-INF/")) continue;
         if (!plain_path(e.path)) return std::format("a file outside the prefix: {}", e.path);
-        if (auto why = install_entry(*a, e, root + "/" + e.path, to)) return why;
+        if (auto why = install_entry(*a, e, root + "/" + e.path, from, to)) return why;
     }
     if (links) {
         for (const auto& [path, target] : *links->object_if()) {

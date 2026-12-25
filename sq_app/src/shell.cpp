@@ -37,6 +37,8 @@ module;
 
 module sqterm;
 
+import sqterm.unpack;
+
 namespace sqterm {
 
 namespace {
@@ -111,9 +113,27 @@ void Shell::environment() {
 }
 
 void Shell::install(sq::messaging::Telegraph& t) {
-    if (places_.staged.empty()) {
+    if (!places_.staged.empty()) {
+        unpack_staged(t);
+    }
+    // Every start: what a package still holds of the folder it was built for
+    // (one an older pkg left unrewritten), rewritten to this app's. Only the
+    // files each manifest lists are read (docs/plans/packages-for-every-app.md,
+    // step 5).
+    if (places_.prefix.empty()) {
         return;
     }
+    std::array<char, 512> error{};
+    const long rewritten = repair_prefix(places_.prefix.c_str(), error.data(), error.size());
+    if (rewritten < 0) {
+        say("[" + places_.name + ": " + std::string(error.data()) + "]\r\n");
+    } else if (rewritten > 0) {
+        say("[" + places_.name + ": " + std::to_string(rewritten) +
+            " file(s) rewritten to this app's folder]\r\n");
+    }
+}
+
+void Shell::unpack_staged(sq::messaging::Telegraph& t) {
     bool all = true;
     for (const Staged& package : places_.staged) {
         std::array<char, 128> line{};

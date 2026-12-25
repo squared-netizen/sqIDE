@@ -28,10 +28,13 @@
 //   pkg backup NAME [DIR]            its installed files as a package again,
 //                                    DIR/NAME-VERSION.tar (default: here)
 //   pkg clean                        empty the internal archive
-//   pkg relocate [NAME...]           in another app's folder (sqIDE's): each
-//                                    installed package's files (or those
-//                                    named) that still name sqterm's folder,
-//                                    rewritten to this one, as install does
+//   pkg relocate [--all] [NAME...]   each installed package's files (or
+//                                    those named) that still name the folder
+//                                    it was built for, rewritten to this
+//                                    app's, as install does: the files its
+//                                    manifest lists (an older one's, every
+//                                    file once), as the app does at each
+//                                    start; --all: every file, always
 //
 // --from SOURCE (install, upgrade, update, search) looks in one source
 // only: archive (the internal archive, with the index last settled on),
@@ -275,10 +278,13 @@ struct Available {
 
 /// Index versions: 1 (no needs), 2 (a sixth field: needs, comma-separated,
 /// or -), 3 (the same, its archives cartridges, .sq: the release's index-3;
-/// pkg's own merged index marks a tarball with a seventh field, "tar").
+/// pkg's own merged index marks a tarball with a seventh field, "tar"), 4
+/// (as 3: the release's index-4, packages whose manifests name the folder
+/// they were built for, which pkg 5 reads and pkg 4 and older never see).
 constexpr std::string_view index_header_1 = "sqterm release index 1";
 constexpr std::string_view index_header_2 = "sqterm release index 2";
 constexpr std::string_view index_header_3 = "sqterm release index 3";
+constexpr std::string_view index_header_4 = "sqterm release index 4";
 
 /// The index pkg last settled on (pkg update), all sources merged.
 std::string index_path() { return prefix + "/var/lib/sqterm/release-index"; }
@@ -346,7 +352,7 @@ std::optional<std::vector<Available>> parse_index(const std::string& text, std::
                 fields = 5;
             } else if (line == index_header_2) {
                 fields = 6;
-            } else if (line == index_header_3) {
+            } else if (line == index_header_3 || line == index_header_4) {
                 fields = 6;
                 three = true;
             } else {
@@ -608,10 +614,11 @@ std::optional<std::vector<Available>> refresh_index(std::string& error, bool qui
     std::optional<std::vector<Available>> release;
     std::string offline = "--from sqterm";
     if (from != Source::sqterm) {
-        // index-3 (the cartridges) first; a release from before it has only
-        // index (the tarballs).
+        // index-4 (the cartridges that name their build folder) first; a
+        // release from before it has index-3 (cartridges built for sqterm's
+        // folder), and one from before that only index (the tarballs).
         const std::string part = index_path() + ".download";
-        for (const char* name : {"index-3", "index"}) {
+        for (const char* name : {"index-4", "index-3", "index"}) {
             const std::string url = release_base() + "/" + name;
             if (const int status = curl_to(url, part, false); status == 0) {
                 release = read_index(part, offline);
@@ -1336,82 +1343,40 @@ int cmd_backup(std::string_view name, const std::string& dir) {
     return 0;
 }
 
-/// Whether the file at `path` holds `text` (read whole; a package's files
-/// are read once each).
-bool holds(const std::string& path, std::string_view text) {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return false;
-    std::string data;
-    std::array<char, 65536> buffer{};
-    for (;;) {
-        const ssize_t n = ::read(fd, buffer.data(), buffer.size());
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        data.append(buffer.data(), static_cast<std::size_t>(n));
-    }
-    ::close(fd);
-    return data.find(text) != std::string::npos;
-}
-
 /// pkg relocate [NAME...]: what an unpacker that did not rewrite left in
-/// another app's folder (pkg 3 there, whose own copy of sqterm's folder had
+/// this app's folder (pkg 3 in sqIDE's, whose own copy of sqterm's folder had
 /// been rewritten, so it took this folder for sqterm's), rewritten now as an
-/// install rewrites: each file that still names sqterm's folder, and each
-/// link that points into it.
-int cmd_relocate(const std::vector<std::string>& names) {
-    std::array<char, PATH_MAX> to{};
-    if (sqterm::relocation_of(prefix.c_str(), to.data(), to.size()) == 0) {
-        std::printf("pkg: %s is sqterm's own folder: nothing to rewrite\n", prefix.c_str());
-        return 0;
-    }
-    const std::string_view built = sqterm::built_prefix();
-    std::map<std::string, Manifest> chosen;
+/// install rewrites: in every file and link each package installed, the
+/// folder its manifest says it was built for (sqterm's when it names none).
+/// Without --all, as the app does at each start: the files a manifest lists,
+/// and for a manifest without the list every file once.
+int cmd_relocate(const std::vector<std::string>& names, bool all) {
+    std::vector<std::string> chosen;
     if (names.empty()) {
-        chosen = installed_all();
+        for (const auto& [name, m] : installed_all()) chosen.push_back(name);
     } else {
         for (const std::string& name : names) {
             std::string error;
-            auto m = installed(name, error);
-            if (!m) return fail(error);
-            chosen.emplace(name, std::move(*m));
+            if (!installed(name, error)) return fail(error);
+            chosen.push_back(name);
         }
     }
-    std::size_t rewritten = 0;
+    long rewritten = 0;
     int failed = 0;
-    for (const auto& [name, m] : chosen) {
-        std::size_t here = 0;
-        for (const std::string& f : m.files) {
-            const std::string path = prefix + "/" + f;
-            struct stat st{};
-            if (::lstat(path.c_str(), &st) != 0) continue;
-            if (S_ISLNK(st.st_mode)) {
-                std::array<char, PATH_MAX> link{};
-                const ssize_t n = ::readlink(path.c_str(), link.data(), link.size() - 1);
-                if (n <= 0) continue;
-                const std::string target(link.data(), static_cast<std::size_t>(n));
-                if (!target.starts_with(built)) continue;
-                const std::string now = std::string(to.data()) + target.substr(built.size());
-                if (::unlink(path.c_str()) != 0 || ::symlink(now.c_str(), path.c_str()) != 0) {
-                    std::fprintf(stderr, "pkg: %s\n", errno_text("cannot relink", path).c_str());
-                    ++failed;
-                    continue;
-                }
-                ++here;
-            } else if (S_ISREG(st.st_mode) && holds(path, built)) {
-                std::array<char, 512> error{};
-                if (sqterm::relocate_file(path.c_str(), to.data(), error.data(), error.size()) != 0) {
-                    std::fprintf(stderr, "pkg: %s\n", error.data());
-                    ++failed;
-                    continue;
-                }
-                ++here;
-            }
+    for (const std::string& name : chosen) {
+        std::array<char, 512> error{};
+        const long here =
+            sqterm::repair_package(prefix.c_str(), record_of(name).c_str(), all ? 1 : 0, error.data(), error.size());
+        if (here < 0) {
+            std::fprintf(stderr, "pkg: %s: %s\n", name.c_str(), error.data());
+            ++failed;
+            continue;
         }
-        if (here > 0) std::printf("pkg: %s: %zu file(s) rewritten to %s\n", name.c_str(), here, to.data());
+        if (here > 0) std::printf("pkg: %s: %ld file(s) rewritten\n", name.c_str(), here);
         rewritten += here;
     }
-    if (failed > 0) return fail(std::to_string(failed) + " file(s) not rewritten");
-    std::printf("pkg: %s\n", rewritten == 0 ? "nothing named sqterm's folder" : "done");
+    if (failed > 0) return fail(std::to_string(failed) + " package(s) not rewritten");
+    std::printf("pkg: %s\n", rewritten == 0 ? "nothing named another folder" : "done");
     return 0;
 }
 
@@ -1435,7 +1400,7 @@ int usage(std::FILE* out = stderr, int status = 2) {
                  "       pkg remove NAME [--force]\n"
                  "       pkg backup NAME [DIR]\n"
                  "       pkg clean\n"
-                 "       pkg relocate [NAME...]\n"
+                 "       pkg relocate [--all] [NAME...]\n"
                  "       pkg --help | --version\n"
                  "SOURCE: archive (pkg's own), sqterm (/sdcard/sqterm/packages), repo (the release)\n");
     return status;
@@ -1495,9 +1460,9 @@ int main(int argc, char** argv) {
     if (p == nullptr || *p != '/') return fail("PREFIX is not set (sqterm's shell sets it)");
     prefix = p;
     records = prefix + "/var/lib/sqterm/pkg";
-    // Options anywhere after the command: --consume, --force, --from SOURCE.
+    // Options anywhere after the command: --consume, --force, --all, --from SOURCE.
     std::vector<std::string> args;
-    bool consume = false, force = false;
+    bool consume = false, force = false, all = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
         std::string_view source;
@@ -1505,6 +1470,8 @@ int main(int argc, char** argv) {
             consume = true;
         } else if (arg == "--force") {
             force = true;
+        } else if (arg == "--all") {
+            all = true;
         } else if (arg == "--from" || arg.starts_with("--from=")) {
             if (arg == "--from") {
                 if (i + 1 >= argc) return fail("--from needs a source: archive, sqterm or repo");
@@ -1531,6 +1498,7 @@ int main(int argc, char** argv) {
     if (from != Source::any && !sourced) return fail("--from is for install, upgrade, update and search");
     if (consume && cmd != "install") return fail("--consume is for install");
     if (force && cmd != "remove") return fail("--force is for remove");
+    if (all && cmd != "relocate") return fail("--all is for relocate");
     if (cmd == "list" && args.size() == 1) return cmd_list();
     if (cmd == "info" && args.size() == 2) return cmd_info(args[1]);
     if (cmd == "files" && args.size() == 2) return cmd_files(args[1]);
@@ -1565,7 +1533,7 @@ int main(int argc, char** argv) {
     }
     if (cmd == "remove" && args.size() == 2) return cmd_remove(args[1], force);
     if (cmd == "clean" && args.size() == 1) return cmd_clean();
-    if (cmd == "relocate") return cmd_relocate({args.begin() + 1, args.end()});
+    if (cmd == "relocate") return cmd_relocate({args.begin() + 1, args.end()}, all);
     if (cmd == "backup" && (args.size() == 2 || args.size() == 3)) {
         return cmd_backup(args[1], args.size() == 3 ? args[2] : std::string("."));
     }

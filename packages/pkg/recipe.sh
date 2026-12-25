@@ -16,7 +16,7 @@
 # yyjson and zstd's decoder, the same files as squared's and sq_app's
 # copies: pkg links them from there, once.
 
-version=4
+version=5
 license="sqterm's own"
 file=
 top=
