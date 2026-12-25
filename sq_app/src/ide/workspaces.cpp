@@ -17,6 +17,10 @@ namespace {
 
 constexpr float margin = 16.0F;
 constexpr float card_gap = 10.0F;
+/// A held workspace's card: indented one step under its holder's, its line
+/// this far in, the card the rest of the step past it.
+constexpr float held_line_in = 8.0F;
+constexpr float held_indent = 24.0F;
 
 }  // namespace
 
@@ -578,7 +582,8 @@ void WorkspacesView::read_cards(std::string_view json) {
                               .id = text_of(w.find("id")),
                               .title = text_of(w.find("title")),
                               .version = text_of(w.find("version")),
-                              .template_id = text_of(w.find("template"))});
+                              .template_id = text_of(w.find("template")),
+                              .inside = text_of(w.find("inside"))});
         }
     }
     if (cards_.empty()) {
@@ -615,10 +620,24 @@ void WorkspacesView::show_cards() {
         auto card = std::make_unique<sq::gui::Card>(c.title.empty() ? c.id : c.title,
                                                     [this, c] { ask(c); });
         card->set_lines({std::move(what), c.path});
-        list->add(std::move(card))
+        if (c.inside.empty()) {
+            list->add(std::move(card))
+                .fill_x()
+                .grow_x()
+                .pad(sq::gui::Insets{.left = margin, .top = card_gap, .right = margin});
+            continue;
+        }
+        // Held by the card above (square lists it there): indented one
+        // step, a thin line down its left joining it to its holder's.
+        auto held = std::make_unique<sq::gui::Table>();
+        held->add(std::make_unique<sq::gui::Separator>(sq::gui::Direction::vertical))
+            .fill_y()
+            .pad(sq::gui::Insets{.left = margin + held_line_in});
+        held->add(std::move(card))
             .fill_x()
             .grow_x()
-            .pad(sq::gui::Insets{.left = margin, .top = card_gap, .right = margin});
+            .pad(sq::gui::Insets{.left = held_indent - held_line_in, .top = card_gap});
+        list->add(std::move(held)).fill_x().grow_x().pad(sq::gui::Insets{.right = margin});
     }
     list->row();
     list->add(std::make_unique<sq::gui::Space>()).grow_y();
@@ -722,9 +741,15 @@ void WorkspacesView::ask_clone() {
 void WorkspacesView::ask_remove(const Card& card) {
     asked_ = card;
     auto sheet = new_sheet("Delete " + (card.title.empty() ? card.id : card.title) + "?");
-    auto said = std::make_unique<sq::gui::Label>(
+    std::string what =
         card.path +
-        (card.form == "compressed" ? " goes." : " and everything in it go. It cannot be undone."));
+        (card.form == "compressed" ? " goes." : " and everything in it go. It cannot be undone.");
+    if (!card.inside.empty()) {
+        // Its holder still lists it: square says so until the list drops it.
+        what += " " + std::filesystem::path(card.inside).filename().string() +
+                "'s manifest still lists it under holds.";
+    }
+    auto said = std::make_unique<sq::gui::Label>(std::move(what));
     said->set_overflow(sq::gui::TextOverflow::wrap);
     sheet->body().add(std::move(said)).fill_x().grow_x();
     // Cancel first: the main one (Ctrl+Enter) only closes.

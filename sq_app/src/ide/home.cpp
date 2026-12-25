@@ -262,6 +262,7 @@ void HomeView::read_home_json(std::string_view json) {
     ran_.clear();
     message_.clear();
     key_path_.clear();
+    holder_.clear();
     const auto parsed = sq::data::parse_json(json);
     if (!parsed.has_value()) {
         message_ = "square's answer is not JSON";
@@ -315,10 +316,20 @@ void HomeView::read_home_json(std::string_view json) {
             if (const std::string from = text_of(made->find("template")); !from.empty()) {
                 subtitle_ += "  |  " + from;
             }
+        }        // Held by another (square's "inside", docs/plans/nested-workspaces.md):
+        // which one, and a button back to it.
+        holder_ = text_of(info->find("inside"));
+        if (!holder_.empty()) {
+            subtitle_ += "  |  in " + std::filesystem::path(holder_).filename().string();
         }
     }
     if (!path_.empty()) {
         buttons_.push_back({.label = "Code", .argv = {}, .does = Action::Does::code});
+    }
+    if (!holder_.empty()) {
+        buttons_.push_back({.label = "Open " + std::filesystem::path(holder_).filename().string(),
+                            .argv = {holder_},
+                            .does = Action::Does::holder});
     }
     if (has_layouts(path_)) {
         buttons_.push_back({.label = "GUI editor", .argv = {}, .does = Action::Does::editor});
@@ -556,6 +567,14 @@ void HomeView::run(std::size_t action) {
     const Action b = buttons_[action];  // a copy: showing again replaces them
     if (b.does == Action::Does::code) {
         open_code();
+        return;
+    }
+    if (b.does == Action::Does::holder) {
+        // Opened as any card is: Home shows it once the model has it.
+        if (!b.argv.empty()) {
+            static_cast<void>(
+                stage_.telegraph().do_(addresses::open, std::string_view(b.argv.front())));
+        }
         return;
     }
     if (b.does == Action::Does::editor) {

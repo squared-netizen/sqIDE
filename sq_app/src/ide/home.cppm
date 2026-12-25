@@ -97,6 +97,7 @@ private:
             kit_theirs,       ///< take the kit's
             kit_beside,       ///< the kit's beside them, as .new
             kit_cancel,       ///< not added
+            holder,           ///< open the workspace that holds this one (argv: its path)
         };
         std::string label;
         std::vector<std::string> argv;  ///< what it runs
@@ -171,6 +172,7 @@ private:
     std::string path_;
     std::string title_;
     std::string subtitle_;  ///< id, version, what it was made from
+    std::string holder_;    ///< the workspace that holds this one (square info's "inside"), or ""
     std::vector<Action> buttons_;
     std::vector<std::string> ran_;  ///< "ran: square ..." lines, from opening it
     std::string message_;           ///< opening, or square's error

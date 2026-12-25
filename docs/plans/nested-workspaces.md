@@ -3,7 +3,9 @@
 A plan, Dec 25 2026. Status: research done; questions 1, 2 and 4 answered,
 3 answered in another conversation (to be written here). Sprint A built
 (square PR 21, sqgame PR 254); square 0.9.0 waits on its tag. Sprint B's
-layout below waits on Jesse's sign-off (one at a time, in the order of "Open questions" below). Nothing is
+layout signed off (Jesse, Dec 25: "start on the nested workspace plan")
+and built in sqIDE. Question 3 is taken as (a), tap opens it as its own
+workspace, until Jesse's answer elsewhere is found (one at a time, in the order of "Open questions" below). Nothing is
 built yet.
 
 ## The goal
@@ -152,8 +154,9 @@ The recommended answers below are my picks; the open questions decide them.
   The held cards move with their parent when the list is sorted newest
   first. The exact look (indent width, a line joining them) goes in the
   layout spec for your sign-off.
-- **Home**: a held workspace's Home says which one holds it (`in sqgame`),
-  with a way back to it.
+- **Home**: a held workspace's Home says which one holds it (`in sqgame`
+  after its template), with a button back to it (`Open sqgame`, after
+  Code).
 - **Opening one** makes it the open workspace, as any card does: its own
   Home, its own nvim on Code, the terminal `cd`s into it.
 
@@ -164,12 +167,12 @@ The recommended answers below are my picks; the open questions decide them.
  ┌──────────────────────────────────────────┐
  │ sqgame                                   │
  │ local.sqgame 0.1.0 · template.package    │
- │ ~/sqgame                                 │
+ │ /data/.../files/home/sqgame              │
  └──────────────────────────────────────────┘
    │ ┌──────────────────────────────────────┐
    └─│ player                               │
      │ local.sqgame.player 0.1.0 · android  │
-     │ ~/sqgame/player                      │
+     │ /data/.../home/sqgame/player         │
      └──────────────────────────────────────┘
  ┌──────────────────────────────────────────┐
  │ vkcheck  ...                             │
@@ -179,7 +182,6 @@ The recommended answers below are my picks; the open questions decide them.
   lines), indented one step (24 px at the default scale) under its holder,
   with a thin line in the skin's quiet colour joining it to the holder's
   left edge.
-- Its path line is shortened to `~/` as every card's is.
 - Held cards follow their holder in the order its manifest lists them, and
   move with it when the list is sorted newest first; they are never shown
   at the top level.
