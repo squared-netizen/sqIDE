@@ -1,7 +1,7 @@
 # Workspaces inside a workspace
 
-A plan, Dec 25 2026. Status: research done; questions 1 and 4 answered, 2
-and 3 open (one at a time, in the order of "Open questions" below). Nothing is
+A plan, Dec 25 2026. Status: research done; questions 1, 2 and 4 answered,
+3 open (one at a time, in the order of "Open questions" below). Nothing is
 built yet.
 
 ## The goal
@@ -122,13 +122,15 @@ The recommended answers below are my picks; the open questions decide them.
   GridWorld research copy) does not show.
 - **`find` reads that list.** For each workspace it finds, it reads the
   listed folders and adds a card for each, with `"inside": PATH`, the
-  workspace that holds it (and so on down, a held workspace's own list
-  too). The list stays flat, so sqIDE today keeps working and simply shows
+  workspace that holds it. **One level deep only** (question 2): a held
+  workspace's own `holds` is not followed, and `find` puts it in
+  `problems`. The list stays flat, so sqIDE today keeps working and simply shows
   more cards until it reads `inside`. A listed folder that is missing or
   has no workspace manifest goes in `problems`, with why.
 - **`info` says what a workspace holds**: `"holds": [{"path", "title"}]`,
   for Home, from the same list.
-- **`verify`** reports a listed folder that is not a workspace.
+- **`verify`** reports a listed folder that is not a workspace, and a held
+  workspace that lists workspaces of its own (one level deep only).
 
 ### sqgame
 
@@ -141,12 +143,15 @@ The recommended answers below are my picks; the open questions decide them.
 
 ### sqIDE
 
-- **Workspaces screen**: a workspace that holds others says so on its card,
-  one quiet line (`holds: player`); the held ones are not separate cards at
-  the top level (Eclipse's lesson: once, under the parent).
-- **Home**: a row **Inside** with a button per held workspace (Player),
-  beside the role buttons; a tap opens it. A held workspace's Home says
-  which one holds it, with a button back to it.
+- **Workspaces screen** (question 2): each held workspace is its own card,
+  indented under the card of the workspace that holds it, in the order the
+  outer manifest lists them; any number of them, one level only. They are
+  not repeated at the top level (Eclipse's lesson: once, under the parent).
+  The held cards move with their parent when the list is sorted newest
+  first. The exact look (indent width, a line joining them) goes in the
+  layout spec for your sign-off.
+- **Home**: a held workspace's Home says which one holds it (`in sqgame`),
+  with a way back to it.
 - **Opening one** makes it the open workspace, as any card does: its own
   Home, its own nvim on Code, the terminal `cd`s into it.
 
@@ -159,8 +164,8 @@ The recommended answers below are my picks; the open questions decide them.
    - square: `info` lists `holds`; `verify` checks it.
    - sqgame: the player's manifest, and `holds` in sqgame's.
 2. **Sprint B: show them** (sqIDE; needs your sign-off on the layout first)
-   - Workspaces: the parent card's `holds:` line; held cards nested.
-   - Home: the Inside row; the held one's "in sqgame" line and way back.
+   - Workspaces: held cards indented under their parent, one level.
+   - Home: the held one's "in sqgame" line and way back.
    - The left drawer's sqIDE card: the open workspace's parent, when it has
      one.
 
@@ -195,6 +200,9 @@ Asked one at a time; each answer is written here with the date.
 2. **Where do they show?** (a) on the parent's Home as an Inside row, plus a
    line on its card (my pick); (b) as their own cards in the Workspaces
    list, indented under the parent; (c) Home only.
+   **Answered Dec 25, Jesse: "Indented cards under the main workspace.
+   Their can be any number of nested workspaces but only one deep."** So
+   (b), with any number held and one level only.
 3. **What does opening one do?** (a) it becomes the open workspace, with a
    way back to the parent (my pick); (b) the parent stays open and Home's
    buttons switch to act on the held one.
