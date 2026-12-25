@@ -2,17 +2,24 @@
 # workspace from a template, kits and packages (`sqpg new`), offline.
 #
 #   share/squared-pg/sqpg        the program (libc++ linked in, Lua 5.4 in)
-#   share/squared-pg/sqcart      sqcart's CLI, which travels with sqpg
 #   share/squared-pg/lua/        its workflows (the control layer)
 #   share/squared-pg/resources/  what it generates from: squared's templates,
 #                                kits, packages and assets, and its own
-#   bin/sqpg, bin/sqcart         links to them: sqpg finds its resources
+#   bin/sqpg                     a link to it: sqpg finds its resources
 #                                beside its own (real) path
+#   bin/sqcart                   the sqcart package's link, listed here too
+#                                (the same link) until pkg stops deleting,
+#                                on an upgrade, a file another package lists:
+#                                so upgrading squared-pg leaves it in place
+#
+# sqcart's CLI was built and carried here until 2026-12-24; it is the sqcart
+# package now, which this one needs (packages/needs; the plan:
+# docs/plans/sqcart-package.md). sqpg links sq.cart and never runs it.
 #
 # Its sources, each GitHub's archive checked by its sha256: squared-pg itself
 # (its tag), and as `extra`, at the commits squared-pg pins, sqcart
-# (SQCART_VERSION: compiled in, as tools/bootstrap.lua would clone it to
-# sqcart/) and squared (SQUARED_VERSION: its templates, kits, packages and
+# (SQCART_VERSION: sq.cart compiled into sqpg, as tools/bootstrap.lua
+# would clone it to sqcart/) and squared (SQUARED_VERSION: its templates, kits, packages and
 # assets, which bootstrap.lua would link from resources/.squared); and sqmake,
 # for the build machine. Built as sqmake is: by a clang 23 for the build
 # machine (LLVM_BIN) against the sysroot and runtimes packages, with
@@ -50,19 +57,17 @@ recipe_build() {
   done
   sq_host_sqmake "$extra_sqmake"
   sq_android_tools
-  # sqpg, and sqcart's CLI (sqcart3) that travels with it.
-  sq_android_build "$tree" "$here/obj" sqpg sqcart3
+  sq_android_build "$tree" "$here/obj" sqpg
 
   local share=$dest$SQ_PREFIX/share/squared-pg
   mkdir -p "$share" "$dest$SQ_PREFIX/bin"
   cp "$here/obj/sqpg" "$share/sqpg"
-  cp "$here/obj/sqcart3" "$share/sqcart"
   cp -R "$tree/lua" "$tree/resources" "$share/"
   cp "$tree/VERSION" "$share/VERSION"
   ln -sf ../share/squared-pg/sqpg "$dest$SQ_PREFIX/bin/sqpg"
-  ln -sf ../share/squared-pg/sqcart "$dest$SQ_PREFIX/bin/sqcart"
-  local program
-  for program in sqpg sqcart; do sq_android_program "$share/$program"; done
+  # The sqcart package's link, the same (see the top).
+  ln -sf ../share/sqcart/sqcart "$dest$SQ_PREFIX/bin/sqcart"
+  sq_android_program "$share/sqpg"
 }
 
 recipe_after() {

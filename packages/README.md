@@ -93,6 +93,10 @@ sqdrive/          sqdrive 0.5.0 (MIT): the Virtual Cartridge Drive's tool, a
 apkpack/          apkpack 0.2.0 (MIT): the APK built and signed with no Java
                   and no Android SDK (make's SQ_PACKER=apkpack); C++23
                   modules, built as sqdrive is
+sqcart/           sqcart 3.0.0 (MIT): the Squared Cartridge 3.0 tool, .sq
+                  cartridges read, written, packed and signed (in place of
+                  zip); share/sqcart/sqcart, linked from bin; C++23 modules,
+                  built as sqdrive is (not in the APK: pkg install sqcart)
 sqedit/           sqedit 0.4.1 (MIT): the text tool squared's build and
                   sqterm's scripts use in place of sed, grep and awk; C++23
                   modules, built as sqdrive is
@@ -140,8 +144,9 @@ neovim/           neovim 0.12.6 (Apache-2.0 and Vim): nvim, its runtime
 squared-pg/       sqpg 0.1.0-alpha.13 (MIT): the SDK's workspace generator
                   (sqpg new), with sqcart and squared's templates, kits and
                   packages at the commits squared-pg pins (`extra` files);
-                  in share/squared-pg, linked from bin (not in the APK: pkg
-                  install squared-pg)
+                  in share/squared-pg, linked from bin; needs the sqcart
+                  package, whose bin/sqcart link it also lists for now
+                  (not in the APK: pkg install squared-pg)
 square/           square 0.5.1 (MIT): the SDK's workspace manager (square
                   info, where, owner, verify, roles, find, pack, explode,
                   resources, show, call); C++23 modules with sqdrive and
