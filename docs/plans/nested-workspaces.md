@@ -1,7 +1,8 @@
 # Workspaces inside a workspace
 
-A plan, Dec 25 2026. Status: research done, questions open (one at a time,
-in the order of "Open questions" below). Nothing is built yet.
+A plan, Dec 25 2026. Status: research done; question 1 answered, the rest
+open (one at a time, in the order of "Open questions" below). Nothing is
+built yet.
 
 ## The goal
 
@@ -176,6 +177,9 @@ Asked one at a time; each answer is written here with the date.
    own `SQ-INF/manifest.json`, so the player gets one (my pick: one
    definition for every tool); (b) any folder with its own `build.lua`; (c)
    both, the second kind shown as builds rather than workspaces.
+   **Answered Dec 25, Jesse: "Only with a manifest".** So the player gets
+   its own `SQ-INF/manifest.json` (Sprint A), and a folder with only a
+   `build.lua` is not a workspace.
 2. **Where do they show?** (a) on the parent's Home as an Inside row, plus a
    line on its card (my pick); (b) as their own cards in the Workspaces
    list, indented under the parent; (c) Home only.
