@@ -1,7 +1,9 @@
 # Workspaces inside a workspace
 
 A plan, Dec 25 2026. Status: research done; questions 1, 2 and 4 answered,
-3 open (one at a time, in the order of "Open questions" below). Nothing is
+3 answered in another conversation (to be written here). Sprint A built
+(square PR 21, sqgame PR 254); square 0.9.0 waits on its tag. Sprint B's
+layout below waits on Jesse's sign-off (one at a time, in the order of "Open questions" below). Nothing is
 built yet.
 
 ## The goal
@@ -154,6 +156,40 @@ The recommended answers below are my picks; the open questions decide them.
   with a way back to it.
 - **Opening one** makes it the open workspace, as any card does: its own
   Home, its own nvim on Code, the terminal `cd`s into it.
+
+### The layout of the Workspaces list (for sign-off)
+
+```
+ Workspaces
+ ┌──────────────────────────────────────────┐
+ │ sqgame                                   │
+ │ local.sqgame 0.1.0 · template.package    │
+ │ ~/sqgame                                 │
+ └──────────────────────────────────────────┘
+   │ ┌──────────────────────────────────────┐
+   └─│ player                               │
+     │ local.sqgame.player 0.1.0 · android  │
+     │ ~/sqgame/player                      │
+     └──────────────────────────────────────┘
+ ┌──────────────────────────────────────────┐
+ │ vkcheck  ...                             │
+```
+
+- A held card is the same card as any other (same button, same three
+  lines), indented one step (24 px at the default scale) under its holder,
+  with a thin line in the skin's quiet colour joining it to the holder's
+  left edge.
+- Its path line is shortened to `~/` as every card's is.
+- Held cards follow their holder in the order its manifest lists them, and
+  move with it when the list is sorted newest first; they are never shown
+  at the top level.
+- Tapping one opens it as any card does. Its sheet (Open, Terminal here,
+  Export, Close, Delete) is the same, except that Delete also says the
+  holder still lists it.
+- No new button, drawer entry or tab.
+
+Until Sprint B, sqIDE as it is shows a held workspace as a plain card right
+after its holder, because square 0.9.0 lists it there.
 
 ### Sprints and tasks
 
