@@ -243,6 +243,7 @@ private:
 
     void environment();
     void install(sq::messaging::Telegraph& t);
+    void unpack_staged(sq::messaging::Telegraph& t);
     Session& add();
     void spawn(sq::messaging::Telegraph& t, Session& session, std::string_view command);
     void ended(sq::messaging::Telegraph& t, Session& session);

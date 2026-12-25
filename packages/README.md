@@ -9,18 +9,42 @@ the tools in use, C, C++ or Lua only. GitHub Actions builds them with the same
 script (`.github/workflows/packages.yml`, decided 2026-11-04) and publishes
 them as a release.
 
-**Another app's folder.** Packages are built once, for sqterm's folder, and
-some keep it (zsh's `/etc/zshrc`, git's exec path, `#!` lines). sqIDE, which
-has its own folder, installs the same packages: the unpacker (the app's and
-`pkg`'s, `sq_app/src/unpack.cpp`) rewrites sqterm's folder to the app's in
-each file as it lands. A program is patched in place, so the app's folder
-must be no longer than sqterm's (`/data/data/dev.squared.sqide/files/usr` is
-one shorter). `pkg` itself is such a program, so it keeps sqterm's folder
-backwards (`built_prefix()`), where the rewrite cannot reach it: pkg 3 held
-it as it reads, had it rewritten to sqIDE's when it landed there, and then
-took sqIDE's folder for sqterm's and rewrote nothing it installed after.
-`pkg relocate` rewrites what it left. A plan for packages that work in any
-app built on sqterm: docs/plans/packages-for-every-app.md.
+**Every app's folder.** Packages are built once, for a placeholder folder
+no app has, 127 characters (`bash packages/build.sh --prefix`), and each app
+built on sqterm (sqterm itself, sqIDE, any later one) installs the same
+packages into its own folder. Some keep the folder they were built for (zsh's
+`/etc/zshrc`, git's fallback and shell, lua's paths, tic's terminfo, `#!`
+lines). Each package's manifest names that folder
+(`consumers.sqterm.built_prefix`) and the files that keep it
+(`holds_prefix`, each `text` or `program`), and the unpacker (the app's and
+`pkg`'s, `sq_app/src/unpack.cpp`) rewrites it to the app's folder in each
+file: text whole, a program's C strings in place, ended early with NULs, so
+the app's folder must be no longer than the placeholder. The app, each time
+it starts, checks the listed files and rewrites any that still hold it (a
+package an older pkg installed); `pkg relocate` does the same.
+
+What build.sh refuses, as it packs: a link into the folder that isn't
+relative (tar keeps a link's target in 100 bytes), a file that names the
+build's install folder, and a file that keeps sqterm's old folder
+(`/data/data/dev.squared.sqterm/files/usr`, what packages were built for
+until pkg 5). A program that keeps the folder must use it as a C string, or
+find its folder at run time as git does (`RUNTIME_PREFIX`, from
+`/proc/self/exe`) and sqterm-api does: a `std::string` made from it keeps the
+length the compiler gave it, NULs and all, once it is rewritten. CI's
+`relocation` job builds the programs that keep it for the placeholder, moves
+them into a short folder with pkg, and runs them (tools/relocation_smoke.sh).
+
+`pkg` itself is such a program, so it keeps sqterm's old folder backwards
+(`built_prefix()`), where the rewrite cannot reach it: pkg 3 held it as it
+reads, had it rewritten to sqIDE's when it landed there, and then took
+sqIDE's folder for sqterm's and rewrote nothing it installed after.
+
+**Moving over.** pkg 5 reads the release's `index-4`, the packages built for
+the placeholder. `index` and `index-3` stay as they were last written, the
+packages built for sqterm's folder, so pkg 4 and older install only packages
+they can rewrite; tools/prune_release.sh keeps every archive they name. A
+phone moves with an update of the app, which brings pkg 5 and the bundled
+packages. The plan: docs/plans/packages-for-every-app.md.
 
 **Two kinds of package.** What `pkg` installs here are *sqterm packages*:
 programs and files for sqterm's prefix (zsh, llvm, sqmake, sqedit, and
@@ -69,6 +93,10 @@ sqdrive/          sqdrive 0.5.0 (MIT): the Virtual Cartridge Drive's tool, a
 apkpack/          apkpack 0.2.0 (MIT): the APK built and signed with no Java
                   and no Android SDK (make's SQ_PACKER=apkpack); C++23
                   modules, built as sqdrive is
+sqcart/           sqcart 3.0.0 (MIT): the Squared Cartridge 3.0 tool, .sq
+                  cartridges read, written, packed and signed (in place of
+                  zip); share/sqcart/sqcart, linked from bin; C++23 modules,
+                  built as sqdrive is (not in the APK: pkg install sqcart)
 sqedit/           sqedit 0.4.1 (MIT): the text tool squared's build and
                   sqterm's scripts use in place of sed, grep and awk; C++23
                   modules, built as sqdrive is
@@ -113,11 +141,12 @@ neovim/           neovim 0.12.6 (Apache-2.0 and Vim): nvim, its runtime
                   (cmake.deps, from the recipe's `extra` files); CMake on the
                   build machine, so CI builds it (not in the APK: pkg install
                   neovim)
-squared-pg/       sqpg 0.1.0-alpha.12 (MIT): the SDK's workspace generator
+squared-pg/       sqpg 0.1.0-alpha.13 (MIT): the SDK's workspace generator
                   (sqpg new), with sqcart and squared's templates, kits and
                   packages at the commits squared-pg pins (`extra` files);
-                  in share/squared-pg, linked from bin (not in the APK: pkg
-                  install squared-pg)
+                  in share/squared-pg, linked from bin; needs the sqcart
+                  package, whose bin/sqcart link it also lists for now
+                  (not in the APK: pkg install squared-pg)
 square/           square 0.5.1 (MIT): the SDK's workspace manager (square
                   info, where, owner, verify, roles, find, pack, explode,
                   resources, show, call); C++23 modules with sqdrive and
@@ -144,7 +173,8 @@ copied by `tools/vendor_sqcart.sh`) and clang 23:
 
 CI publishes both forms, `<name>-<version>-<key>.tar.zst` and `.sq`, and two
 indexes: `index` (the tarballs, for the pkg already on phones) and `index-3`
-(the cartridges). pkg reads `index-3` first, and installs a `.sq` through
+(the cartridges), both now as they were left for pkg 4 and older; pkg 5 reads
+`index-4` (the cartridges built for the placeholder) first, and installs a `.sq` through
 sqcart's reader (`sq_app/src/unpack_cartridge.cpp`): each file verified as it
 is read, mode 0755 where its flags have `x`, the manifest's links made last,
 none that would leave the prefix. It still installs a tarball (`index`, the
@@ -317,7 +347,8 @@ pkg install ./zsh-5.9.2.tar       # or a file (what it needs, too, if an index k
 pkg remove runtimes               # refused while lldb is installed (--force to insist)
 pkg backup zsh /sdcard/Download   # zsh-5.9.2.tar: its files as a package again
 pkg clean                         # empty the internal archive
-pkg relocate                      # another app's folder: files still naming sqterm's, rewritten
+pkg relocate                      # files still naming the folder they were built for, rewritten (as the app at start)
+pkg relocate --all git            # every file of git looked at, not only those its manifest lists
 pkg info lldb                     # version, key, size, licence, needs, needed by, where its archive is
 pkg owns clang                    # which package installed bin/clang (or any path in the prefix)
 pkg install lldb --from sqterm    # one source only: archive, sqterm (the packages folder) or repo
@@ -397,7 +428,7 @@ Settings, Apps, sqterm, Permissions, Files.
 | `recipe_build` | configure, make, `make install DESTDIR="$dest"` |
 | `recipe_after` | in what was installed: the last touches (links, files of ours) |
 
-It is given `SQ_PREFIX` (the prefix), `SQ_HOST_TRIPLE` (`aarch64-linux-android`,
+It is given `SQ_PREFIX` (the folder it is built for: the placeholder), `SQ_HOST_TRIPLE` (`aarch64-linux-android`,
 empty in a host test), `SQ_CROSS` (1 when what it builds cannot run here),
 `CC` and the flags (the NDK's sysroot for API 28, 16 KB pages),
 `CC_FOR_BUILD`, `JOBS`, `ROOT` (sqterm's folder), `src` and `dest`.

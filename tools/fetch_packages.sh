@@ -189,8 +189,11 @@ needs_of() {
 
 # Packages, and what they need, into sqterm's packages folder, each checked
 # against its .sha256, and the folder's index (pkg's: "sqterm release index
-# 2", a line a package) brought up to date for them: in sqterm, pkg install
-# NAME and pkg upgrade find them there, offline, by name.
+# 4", a line a package, "tar" after each: a tarball) brought up to date for
+# them: in sqterm, pkg install NAME and pkg upgrade find them there, offline,
+# by name. Index 4, which pkg 5 reads and pkg 4 and older leave out: these
+# packages are built for the placeholder folder, which only pkg 5 rewrites
+# (docs/plans/packages-for-every-app.md).
 fetch_get() {
   local dir=${SQ_PKG_DIR:-$HOME/storage/shared/sqterm/packages} base=$SQ_PACKAGES_URL/packages
   local name version key bundled asset sha line
@@ -234,7 +237,7 @@ fetch_get() {
       say checked "$asset"
     fi
     sha=$(cut -d ' ' -f 1 "$dir/$asset.sha256")
-    lines+="$name $version $key $bundled $sha $(needs_of "$name")"$'\n'
+    lines+="$name $version $key $bundled $sha $(needs_of "$name") tar"$'\n'
     # Older archives of it go: the index names this one.
     for old in "$dir/$name"-[0-9]*.tar.zst; do
       [ -e "$old" ] && [ "$old" != "$dir/$asset" ] && rm -f "$old" "$old.sha256"
@@ -242,14 +245,19 @@ fetch_get() {
   done
   # The folder's index: these lines, then the others it had.
   {
-    echo "sqterm release index 2"
+    echo "sqterm release index 4"
     printf '%s' "$lines"
     if [ -f "$dir/index" ]; then
-      # An index of version 1 has no needs: "-" for each.
-      local v1=
-      [ "$(head -n 1 "$dir/index")" = "sqterm release index 1" ] && v1=" -"
+      # An index of version 1 has no needs: "-" for each; one before 4
+      # names no "tar" (all its archives are tarballs).
+      local more=
+      case $(head -n 1 "$dir/index") in
+        "sqterm release index 1") more=" - tar" ;;
+        "sqterm release index 4") more= ;;
+        *) more=" tar" ;;
+      esac
       tail -n +2 "$dir/index" | while read -r name rest; do
-        if [ -n "$name" ] && [ -z "${want[$name]:-}" ]; then echo "$name $rest$v1"; fi
+        if [ -n "$name" ] && [ -z "${want[$name]:-}" ]; then echo "$name $rest$more"; fi
       done
     fi
   } > "$dir/index.new"

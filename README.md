@@ -15,8 +15,11 @@ asks sqterm's release for an archive it does not have.
 
 **Packages come from sqterm.** sqterm's `packages` release is the one
 source (pkg and tools/fetch_packages.sh default to it); sqIDE builds none.
-Packages are built for sqterm's folder, and the unpacker rewrites that
-folder to sqIDE's in each file as it lands (sq_app/src/unpack.cpp).
+Packages are built once for a placeholder folder no app has, and the
+unpacker rewrites it to sqIDE's in each file as it lands
+(sq_app/src/unpack.cpp); at each start the app rewrites any file a
+package's manifest lists that still keeps it. How any app is built on
+sqterm this way: docs/apps-on-sqterm.md.
 
 What follows is sqterm's README, as it was copied.
 

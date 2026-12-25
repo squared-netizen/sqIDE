@@ -31,9 +31,12 @@ git: bash
 # program: they need nothing.
 sqmake: llvm sqedit apkpack sqgui sqconsole
 # sqpg makes a workspace for sqmake to build, with squared's framework
-# (and sqgui's sqgui-gen for an app's layouts);
+# (and sqgui's sqgui-gen for an app's layouts); sqcart, its user's tool
+# for cartridges, was carried in squared-pg's package until 2026-12-24 and
+# is its own package now (docs/plans/sqcart-package.md): needed, so every
+# phone that had sqcart from squared-pg keeps it through pkg upgrade;
 # square answers questions about it (its resources are squared-pg's).
-squared-pg: sqmake squared sqgui
+squared-pg: sqmake squared sqgui sqcart
 square: squared-pg
 # sqgen is the old name for sqgui-gen: a link to it.
 sqgen: sqgui

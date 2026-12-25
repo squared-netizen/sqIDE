@@ -9,14 +9,20 @@
 // the prefix (an absolute name, a ".."). SQ-INF/, the package's manifest,
 // goes to a directory of the caller's choosing.
 //
-// Packages are built for sqterm's folder (built_prefix()), and some keep it:
-// zsh's /etc/zshrc, git's exec path, tic's terminfo, #! lines. Unpacked into
-// another app's folder (sqIDE's), each file is rewritten to that folder as it
-// lands (relocate): text whole, a program in place, each C string holding
-// the folder ended early with NULs, so nothing in the program moves. That
-// needs the new folder no longer than sqterm's (sqIDE's is one shorter), and
-// strings not sharing bytes, which lld does only with -O2 (packages link
-// without it).
+// Packages are built for one folder, and some keep it: zsh's /etc/zshrc,
+// git's exec path, tic's terminfo, #! lines. The package's manifest names
+// that folder (consumers.sqterm.built_prefix; a manifest without it was built
+// for sqterm's, built_prefix()). Unpacked into an app's folder that differs,
+// each file is rewritten to the app's once it has landed (relocate): text
+// whole, a program in place, each C string holding the folder ended early
+// with NULs, so nothing in the program moves. That needs the app's folder no
+// longer than the one built for, and strings not sharing bytes, which lld
+// does only with -O2 (packages link without it).
+//
+// A manifest that lists the files holding the folder (holds_prefix) lets
+// the app check only those at each start (repair_prefix): a package an
+// older unpacker left unrewritten mends itself
+// (docs/plans/packages-for-every-app.md, step 5).
 //
 // Memory, while it unpacks: zstd's decoder (about 100 KB) and its window
 // (packages/build.sh compresses with a 1 MB window), 64 KB in and 128 KB out,
@@ -37,11 +43,14 @@ module;
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <dirent.h>
+
 #include "zstd.h"
 
 module sqterm.unpack;
 
 import std;
+import sq.data;
 
 namespace sqterm {
 
@@ -119,17 +128,14 @@ struct Place {
 /// sqterm's folder, backwards (built_prefix(): why).
 constexpr std::string_view built_backwards = "rsu/selif/mretqs.derauqs.ved/atad/atad/";
 
-[[nodiscard]] std::string relocate_target(std::string_view prefix) {
-    const std::string built = built_prefix();
+/// The folder an app's files are rewritten to: `prefix` without a final
+/// slash, and /data/user/0/<app>/... as /data/data/<app>/..., the same folder
+/// for the phone's owner and shorter.
+[[nodiscard]] std::string app_folder(std::string_view prefix) {
     std::string p(prefix);
     while (p.size() > 1 && p.back() == '/') {
         p.pop_back();
     }
-    if (p == built) {
-        return {};
-    }
-    // Android hands an app /data/user/0/<app>/files: the same folder as
-    // /data/data/<app>/files for the phone's owner, which is shorter.
     constexpr std::string_view user0 = "/data/user/0/";
     if (p.starts_with(user0)) {
         const std::string data = "/data/data/" + p.substr(user0.size());
@@ -137,34 +143,80 @@ constexpr std::string_view built_backwards = "rsu/selif/mretqs.derauqs.ved/atad/
             p = data;
         }
     }
-    if (p == built || same_place(p, built)) {
-        return {};  // sqterm's folder by another name
-    }
     return p;
 }
 
-[[nodiscard]] std::string relocate(const std::string& path, std::string_view to) {
-    const std::string_view from = built_prefix();
+/// What a package's files are rewritten to in `prefix`: the app's folder,
+/// or nothing when that is the folder it was built for (by any name).
+[[nodiscard]] std::string relocation_target(std::string_view prefix, std::string_view from) {
+    std::string to = app_folder(prefix);
+    if (to == from || same_place(to, std::string(from))) {
+        return {};
+    }
+    return to;
+}
+
+/// The folder a package was built for, from its manifest: built_prefix, or
+/// sqterm's (built_prefix()) for a manifest from before it named one.
+[[nodiscard]] std::string built_for(const sq::data::JsonValue& manifest) {
+    const sq::data::JsonValue* consumers = manifest.find("consumers");
+    const sq::data::JsonValue* sqterm = consumers != nullptr ? consumers->find("sqterm") : nullptr;
+    const sq::data::JsonValue* built = sqterm != nullptr ? sqterm->find("built_prefix") : nullptr;
+    const std::string* text = built != nullptr ? built->string_if() : nullptr;
+    return text != nullptr && text->starts_with('/') ? *text : std::string(built_prefix());
+}
+
+[[nodiscard]] std::optional<std::string> read_whole(const std::string& path) {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return std::nullopt;
+    }
+    std::string data;
+    std::array<char, 16384> buffer{};
+    for (;;) {
+        const ssize_t n = ::read(fd, buffer.data(), buffer.size());
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        data.append(buffer.data(), static_cast<std::size_t>(n));
+    }
+    ::close(fd);
+    return data;
+}
+
+/// What relocate did: whether the file held `from`, and why it failed.
+struct Rewrite {
+    bool held = false;
+    std::string error;
+};
+
+[[nodiscard]] Rewrite relocate(const std::string& path, std::string_view from, std::string_view to) {
+    Rewrite done;
     const int fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC);
     if (fd < 0) {
-        return errno_text("cannot open", path);
+        done.error = errno_text("cannot open", path);
+        return done;
     }
     struct stat st{};
     if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size == 0) {
         ::close(fd);
-        return {};
+        return done;
     }
     const auto size = static_cast<std::size_t>(st.st_size);
     void* map = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (map == MAP_FAILED) {
-        const std::string why = errno_text("cannot map", path);
+        done.error = errno_text("cannot map", path);
         ::close(fd);
-        return why;
+        return done;
     }
     char* const data = static_cast<char*>(map);
     const std::string_view all(data, size);
-    std::string error;
-    if (all.find(from) == std::string_view::npos) {
+    std::string& error = done.error;
+    done.held = all.find(from) != std::string_view::npos;
+    if (!done.held) {
         // Most files: nothing to do.
     } else if (all.substr(0, 8192).find('\0') != std::string_view::npos) {
         // A binary: each C string holding the prefix, rewritten in place.
@@ -210,7 +262,7 @@ constexpr std::string_view built_backwards = "rsu/selif/mretqs.derauqs.ved/atad/
     }
     ::munmap(map, size);
     ::close(fd);
-    return error;
+    return done;
 }
 
 /// `path`'s parents, made as needed (0755).
@@ -276,8 +328,7 @@ constexpr std::string_view built_backwards = "rsu/selif/mretqs.derauqs.ved/atad/
 /// bytes), then the entry's data, padded to 512.
 class TarWriter {
 public:
-    TarWriter(std::string_view root, std::string_view meta)
-        : root_(root), meta_(meta), to_(relocate_target(root)) {}
+    TarWriter(std::string_view root, std::string_view meta) : root_(root), meta_(meta) {}
     TarWriter(const TarWriter&) = delete;
     TarWriter& operator=(const TarWriter&) = delete;
     TarWriter(TarWriter&&) = delete;
@@ -304,12 +355,16 @@ public:
         return error_.empty();
     }
 
-    /// The archive ended: false if it ended inside an entry.
+    /// The archive ended: false if it ended inside an entry. Then what it
+    /// unpacked is rewritten from the folder its manifest names to the app's.
     [[nodiscard]] bool finish() {
         if (error_.empty() && (data_left_ > 0 || header_used_ != 0)) {
             error_ = "the archive ends inside an entry";
         }
         close_file();
+        if (error_.empty()) {
+            relocate_all();
+        }
         return error_.empty();
     }
 
@@ -356,11 +411,45 @@ private:
                 error_ = errno_text("cannot write", path_);
             }
             fd_ = -1;
-            // Another app's folder: sqterm's, in what the file keeps, made its.
+            // Rewritten once the manifest has said what it was built for.
             if (relocating_ && error_.empty() && data_left_ == 0) {
-                error_ = relocate(path_, to_);
+                written_.push_back(path_);
             }
             relocating_ = false;
+        }
+    }
+
+    /// The manifest's folder (sqterm's when it names none) rewritten to the
+    /// app's in every file and link unpacked, when the two differ.
+    void relocate_all() {
+        const std::string manifest =
+            (meta_.empty() ? root_ + "/SQ-INF" : meta_) + "/manifest.json";
+        std::string from(built_prefix());
+        if (const auto text = read_whole(manifest)) {
+            if (auto parsed = sq::data::parse_json(*text, {.ijson = true}); parsed.has_value()) {
+                from = built_for(*parsed);
+            }
+        }
+        const std::string to = relocation_target(root_, from);
+        if (to.empty()) {
+            return;
+        }
+        for (const std::string& path : written_) {
+            Rewrite done = relocate(path, from, to);
+            if (!done.error.empty()) {
+                error_ = std::move(done.error);
+                return;
+            }
+        }
+        for (const auto& [path, link] : links_) {
+            if (link.find(from) == std::string::npos) {
+                continue;
+            }
+            static_cast<void>(::unlink(path.c_str()));
+            if (::symlink(replaced(link, from, to).c_str(), path.c_str()) != 0) {
+                error_ = errno_text("cannot link", path);
+                return;
+            }
         }
     }
 
@@ -430,8 +519,8 @@ private:
                     error_ = errno_text("cannot create", path_);
                     return;
                 }
-                relocating_ = !to_.empty() &&
-                              !path_.starts_with(meta_.empty() ? root_ + "/SQ-INF/" : meta_ + "/");
+                relocating_ =
+                    !path_.starts_with(meta_.empty() ? root_ + "/SQ-INF/" : meta_ + "/");
                 ++files_;
                 if (data_left_ == 0) {
                     close_file();
@@ -444,10 +533,11 @@ private:
                 return;
             case '2':
                 static_cast<void>(::unlink(path_.c_str()));
-                if (::symlink((to_.empty() ? std::string(link) : replaced(link, built_prefix(), to_))
-                                  .c_str(),
-                              path_.c_str()) != 0) {
+                if (::symlink(std::string(link).c_str(), path_.c_str()) != 0) {
                     error_ = errno_text("cannot link", path_);
+                }
+                if (link.starts_with('/')) {
+                    links_.emplace_back(path_, std::string(link));  // relocate_all
                 }
                 return;
             case '1': {
@@ -494,7 +584,8 @@ private:
 
     std::string root_;
     std::string meta_;
-    std::string to_;  // the folder to relocate to; empty: sqterm's own
+    std::vector<std::string> written_;                       // files, for relocate_all
+    std::vector<std::pair<std::string, std::string>> links_;  // absolute links: path, target
     bool relocating_ = false;
     std::string path_;
     std::array<char, 512> header_{};
@@ -505,6 +596,116 @@ private:
     int fd_ = -1;
     std::string error_;
 };
+
+/// What repair found: the files rewritten, and the first that failed.
+struct Repaired {
+    long rewritten = 0;
+    std::string error;
+};
+
+/// One installed package's files mended (repair_package): `meta` holds its
+/// manifest.json. Listed (holds_prefix): those files. Not listed (a package
+/// from before the list): every file and link once, recorded in `meta`'s
+/// `relocated` (the folder, and the manifest's time) so the next start reads
+/// one small file; `every` looks at every file whatever is recorded.
+[[nodiscard]] Repaired repair(const std::string& prefix, const std::string& meta, bool every) {
+    Repaired out;
+    const std::string manifest_file = meta + "/manifest.json";
+    const auto text = read_whole(manifest_file);
+    if (!text) {
+        return out;  // no manifest: nothing pkg installed
+    }
+    auto parsed = sq::data::parse_json(*text, {.ijson = true});
+    if (!parsed.has_value()) {
+        out.error = manifest_file + ": " + std::string(parsed.error().what());
+        return out;
+    }
+    const std::string from = built_for(*parsed);
+    const std::string to = relocation_target(prefix, from);
+    if (to.empty()) {
+        return out;
+    }
+    const sq::data::JsonValue* consumers = parsed->find("consumers");
+    const sq::data::JsonValue* sqterm = consumers != nullptr ? consumers->find("sqterm") : nullptr;
+    const sq::data::JsonValue* holds = sqterm != nullptr ? sqterm->find("holds_prefix") : nullptr;
+    const sq::data::JsonValue* files = sqterm != nullptr ? sqterm->find("files") : nullptr;
+    const auto fix = [&](const std::string& name) {
+        if (name.empty() || name.front() == '/' || name.find("..") != std::string::npos) {
+            return;  // a manifest's path stays in the prefix
+        }
+        const std::string path = prefix + "/" + name;
+        struct stat st{};
+        if (::lstat(path.c_str(), &st) != 0) {
+            return;
+        }
+        if (S_ISLNK(st.st_mode)) {
+            std::array<char, PATH_MAX> link{};
+            const ssize_t n = ::readlink(path.c_str(), link.data(), link.size() - 1);
+            const std::string target(link.data(), n > 0 ? static_cast<std::size_t>(n) : 0);
+            if (!target.starts_with(from)) {
+                return;
+            }
+            if (::unlink(path.c_str()) != 0 ||
+                ::symlink((to + target.substr(from.size())).c_str(), path.c_str()) != 0) {
+                if (out.error.empty()) {
+                    out.error = errno_text("cannot relink", path);
+                }
+                return;
+            }
+            ++out.rewritten;
+        } else if (S_ISREG(st.st_mode)) {
+            Rewrite done = relocate(path, from, to);
+            if (!done.error.empty()) {
+                if (out.error.empty()) {
+                    out.error = std::move(done.error);
+                }
+            } else if (done.held) {
+                ++out.rewritten;
+            }
+        }
+    };
+    if (!every && holds != nullptr && holds->object_if() != nullptr) {
+        for (const auto& [name, kind] : *holds->object_if()) {
+            static_cast<void>(kind);
+            fix(name);
+        }
+        return out;
+    }
+    // Not listed: once for this manifest and this folder.
+    struct stat st{};
+    const std::string when = ::stat(manifest_file.c_str(), &st) == 0
+                                 ? std::to_string(st.st_mtim.tv_sec) + "." +
+                                       std::to_string(st.st_mtim.tv_nsec)
+                                 : std::string();
+    const std::string record = meta + "/relocated";
+    const std::string mark = to + "\n" + when + "\n";
+    if (!every && read_whole(record) == mark) {
+        return out;
+    }
+    if (files != nullptr && files->array_if() != nullptr) {
+        for (const sq::data::JsonValue& f : *files->array_if()) {
+            if (const std::string* name = f.string_if()) {
+                fix(*name);
+            }
+        }
+    }
+    if (out.error.empty()) {
+        const int fd = ::open(record.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (fd >= 0) {
+            const bool written = ::write(fd, mark.data(), mark.size()) == static_cast<ssize_t>(mark.size());
+            if (::close(fd) != 0 || !written) {
+                static_cast<void>(::unlink(record.c_str()));
+            }
+        }
+    }
+    return out;
+}
+
+void copy_out(const std::string& text, char* out, unsigned long out_size) {
+    if (out != nullptr && out_size > 0) {
+        std::snprintf(out, out_size, "%s", text.c_str());
+    }
+}
 
 }  // namespace
 
@@ -589,20 +790,48 @@ const char* built_prefix() noexcept {
     return built.c_str();
 }
 
-int relocation_of(const char* prefix, char* out, unsigned long out_size) {
-    const std::string to = relocate_target(prefix != nullptr ? prefix : "");
-    if (out != nullptr && out_size > 0) {
-        std::snprintf(out, out_size, "%s", to.c_str());
-    }
+int relocation_of(const char* prefix, const char* from, char* out, unsigned long out_size) {
+    const std::string to = relocation_target(prefix != nullptr ? prefix : "",
+                                             from != nullptr && *from != '\0' ? from : built_prefix());
+    copy_out(to, out, out_size);
     return to.empty() ? 0 : 1;
 }
 
-int relocate_file(const char* path, const char* to, char* error, unsigned long error_size) {
-    const std::string failed = relocate(path, to);
-    if (error != nullptr && error_size > 0) {
-        std::snprintf(error, error_size, "%s", failed.c_str());
+int relocate_file(const char* path, const char* from, const char* to, char* error,
+                  unsigned long error_size) {
+    const Rewrite done = relocate(path, from, to);
+    copy_out(done.error, error, error_size);
+    return !done.error.empty() ? -1 : (done.held ? 1 : 0);
+}
+
+long repair_package(const char* prefix, const char* meta, int every, char* error,
+                    unsigned long error_size) {
+    const Repaired done = repair(app_folder(prefix), meta, every != 0);
+    copy_out(done.error, error, error_size);
+    return done.error.empty() ? done.rewritten : -1;
+}
+
+long repair_prefix(const char* prefix, char* error, unsigned long error_size) {
+    const std::string root = app_folder(prefix);
+    const std::string records = root + "/var/lib/sqterm/pkg";
+    long rewritten = 0;
+    std::string first;
+    if (DIR* dir = ::opendir(records.c_str())) {
+        while (const dirent* entry = ::readdir(dir)) {
+            const std::string_view name = entry->d_name;
+            if (name.empty() || name.front() == '.') {
+                continue;
+            }
+            const Repaired done = repair(root, records + "/" + std::string(name), false);
+            rewritten += done.rewritten;
+            if (first.empty() && !done.error.empty()) {
+                first = std::string(name) + ": " + done.error;
+            }
+        }
+        ::closedir(dir);
     }
-    return failed.empty() ? 0 : 1;
+    copy_out(first, error, error_size);
+    return first.empty() ? rewritten : -1;
 }
 
 int unpack_archive(const char* archive, const char* prefix, const char* meta, char* error,

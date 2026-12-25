@@ -55,11 +55,27 @@ int usage() {
     return 2;
 }
 
-std::string socket_path() {
+/// The app's folder: $PREFIX, or else the folder two up from this program
+/// ($PREFIX/bin/sqterm-api), so it is the app's that installed it, whichever
+/// app that is. No folder is built in: a package's folder is rewritten in
+/// place as it lands, and a std::string made from one keeps the length the
+/// compiler gave it (docs/plans/packages-for-every-app.md).
+std::string prefix_folder() {
     const char* prefix = std::getenv("PREFIX");
-    std::string p = prefix != nullptr && *prefix != '\0' ? prefix : "/data/data/dev.squared.sqterm/files/usr";
-    return p + "/var/run/sqterm.sock";
+    if (prefix != nullptr && *prefix != '\0') return prefix;
+    std::string self(PATH_MAX, '\0');
+    const ssize_t n = ::readlink("/proc/self/exe", self.data(), self.size() - 1);
+    if (n <= 0) return {};
+    self.resize(static_cast<std::size_t>(n));
+    for (int up = 0; up < 2; ++up) {
+        const std::size_t slash = self.rfind('/');
+        if (slash == std::string::npos || slash == 0) return {};
+        self.resize(slash);
+    }
+    return self;
 }
+
+std::string socket_path() { return prefix_folder() + "/var/run/sqterm.sock"; }
 
 /// One line of a progress stream, {"sq": 1, "progress": "..."}: its text
 /// printed, true; false for any other line.
