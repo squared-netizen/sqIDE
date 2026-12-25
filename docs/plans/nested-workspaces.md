@@ -201,7 +201,8 @@ Asked one at a time; each answer is written here with the date.
 4. **Which ones show?** (a) every one found, with Hide later (my pick); (b)
    only the ones the parent's manifest lists.
    **Answered Dec 25, Jesse: "inner workspaces must be listed in the
-   outters manifest".** So (b): the outer manifest's `holds` is the list,
+   outters manifest", because "that way the tools know where to look and
+   dont spend too much time looking".** So (b): the outer manifest's `holds` is the list,
    and no folder scan finds them. With question 1, an inner workspace needs
    both its own manifest and a line in the outer one.
 
