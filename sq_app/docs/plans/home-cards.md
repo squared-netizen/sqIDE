@@ -1,6 +1,6 @@
 # Home as cards
 
-Plan, draft 2026-12-26. Not built from until its questions are answered.
+Plan, 2026-12-26; questions 1 and 2 answered 2026-12-27 (below). Not built from until all are answered.
 Part of the task "Make sqIDE usable for working on sqgame and player".
 
 ## Jesse's vision, in his words
@@ -67,19 +67,18 @@ join a card by naming it, as Gradle's group does.
 
 - Home, top to bottom: the workspace's title and what it is (as now), then
   one card per thing it can do, across the screen, then the run's output.
-- **Verb cards**, in sqmake's fixed order: Build, Run, Install, Test, each
-  only when the build answers it. The card's lines say what the verb does
-  here (the verb's `desc`), and the mode it will use. Its action buttons:
-  Debug and Release (the one in use marked), then the build file's actions
-  that name this card.
-- **Actions that name no card** go on one card of their own, "More", each a
-  button, its description shown when held or in the card's lines.
+- **A card per group.** sqIDE's own first: Build (Build debug, Build
+  release, Build console), Run, Install, Test (the workspace's code,
+  squared's), each only when the build answers it; then the build file's
+  groups in the order they first appear; Other last. The card's lines say
+  what the group does; tapping the card's body runs nothing. Each verb
+  variant and each action in the group is its own labeled sub button.
 - **Open card**: Code, GUI editor, Files, Terminal here, the holder
   (Open sqgame). Screens, not runs.
 - **Signing key** stays a card of its own while there is no key.
-- A build file adds an option by naming the card in its action:
-  `action{name = "dev-tiles", card = "build", desc = "...", cmd = ...}`.
-  sqmake passes `card` through its plan; sqIDE places the button. A refresh
+- A build file adds a sub button by naming the group in its action:
+  `action{name = "dev-tiles", group = "build", desc = "...", cmd = ...}`.
+  sqmake passes `group` through its plan; sqIDE places the button. A refresh
   (the drawer's Refresh, or build.lua changed) reads the plan again.
 - While a run goes, its card shows it (state, Stop); the others are
   disabled, as the buttons are now.
@@ -96,10 +95,32 @@ join a card by naming it, as Gradle's group does.
 - sqmake's one-line progress and the problems list shown on the running
   card instead of the whole output.
 
-## Questions (one at a time)
+## Answers
 
-1. What a verb card's own tap does.
-2. How an action names its card (`card =`, or Gradle's `group =`).
+1. **What a card's tap does** (Dec 26 pick "Run in the card's mode",
+   replaced Dec 27). His words, Dec 27: "My idea was for switches, or
+   command variants to get a sub button each. So we dont need three cards
+   for build, we get build debug, build release, maybe a build console.
+   Similar for others. Maybe for testing we can test the user code
+   separate from squared code." And on the tap: "I dont want surprising
+   behavior. So which ever leads to that." So the card body runs nothing;
+   every run is a labeled sub button (Build debug, Build release, Build
+   console), and there are no mode toggles to remember.
+2. **How an action names its card** (Dec 27): a `group` field on
+   `action{}`, defined once as where an action is listed in any UI: Home's
+   cards, the Commands sheet's headings, sqmake's help. One card per group.
+   An action with no group is in group "other" (the same as
+   `group = "other"`), shown last. Order: sqIDE's own groups (Build, Run,
+   Test) first, then groups in the order they first appear in build.lua.
+   square is unchanged: groups come from sqmake's plan.
+3. **Build console** (his words, Dec 27): "the console on start build.
+   That way if your code crashes on android you can get to the apps
+   private memory and export the crashlog without rooting your phone." A
+   variant that starts the app with the in-app Console open from launch.
+4. **Test**: may split into the workspace's own code and squared's.
+
+## Questions left (one at a time)
+
 3. Whether Code, GUI editor and the holder become one Open card, or stay
    buttons over the cards.
 4. Where the run's output goes while cards fill the screen.
@@ -107,13 +128,15 @@ join a card by naming it, as Gradle's group does.
 ## Sprints and tasks
 
 Sprint (hard): Home as cards
-- [ ] sqmake: `action{card = ...}` kept and given in the plan (`actions:
-      [{name, description, card}]`); spec and tests
+- [ ] sqmake: `action{group = ...}` kept and given in the plan (`actions:
+      [{name, description, group}]`); help sorted by group; spec and tests
+- [ ] The Build console variant (the template's: start with the Console
+      open, for a crash log without root)
 - [ ] sqIDE: Home builds cards from the plan (verbs, actions by card, More,
       Open, key), with descriptions; mode per workspace remembered
 - [ ] sqIDE: refresh reads the plan again (drawer Refresh; build.lua's
       time changed when Home is shown)
-- [ ] sqgame player/build.lua: its actions name their cards
+- [ ] sqgame player/build.lua: its actions name their groups
 - [ ] docs/design.md's Home section rewritten
 
 Tasks
