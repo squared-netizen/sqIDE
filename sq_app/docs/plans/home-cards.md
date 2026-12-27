@@ -1,6 +1,6 @@
 # Home as cards
 
-Plan, 2026-12-26; questions 1 to 3 answered 2026-12-27 (below). Not built from until all are answered.
+Plan, 2026-12-26; questions 1 to 4 answered 2026-12-27 (below). Not built from until all are answered.
 Part of the task "Make sqIDE usable for working on sqgame and player".
 
 ## Jesse's vision, in his words
@@ -118,13 +118,23 @@ join a card by naming it, as Gradle's group does.
    private memory and export the crashlog without rooting your phone." A
    variant that starts the app with the in-app Console open from launch.
 4. **Test**: may split into the workspace's own code and squared's.
+6. **Run output** (Dec 27, "A line on the card, a tab"): the running card
+   shows one line; the whole output opens in a tab of its own. His words:
+   "I like the line idea. I had actually planned a specific line oriented
+   build output. I think warnings and errors should get maybe some orange
+   and red symbols for warning and errors. maybe as sub buttons on the
+   build output line?" (Dec 24: "a simple line progress bar and dumped
+   warnings and errors".) So the line carries an orange warning count and
+   a red error count as its own sub buttons, each opening the tab at those
+   lines. The rest of his planned line is asked, since it is not written
+   down.
 5. **The screens** (Dec 27, "Open card"): Code, GUI editor, Files, Terminal
    here and the holder (Open sqgame) are the sub buttons of an Open card at
    the top, so every button on Home works the same way.
 
 ## Questions left (one at a time)
 
-4. Where the run's output goes while cards fill the screen.
+5. What Jesse's planned build line shows besides the counts.
 
 ## Sprints and tasks
 
