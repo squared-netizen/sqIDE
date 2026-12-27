@@ -731,7 +731,7 @@ void EditorView::build_body(bool wide) {
         details->add(std::move(l)).fill_x().grow_x();
         details->row();
     }
-    auto message = std::make_unique<sq::gui::Label>();
+    auto message = message_text(stage_);
     message_label_ = message.get();
     details->add(std::move(message)).fill_x().grow_x();
 
@@ -850,7 +850,7 @@ void EditorView::show_texts() {
     for (std::size_t k = 0; k < detail_labels_.size(); ++k) {
         detail_labels_[k]->set_text(now[2 + k]);
     }
-    message_label_->set_text(now[2 + detail_labels_.size()]);
+    set_message(*message_label_, now[2 + detail_labels_.size()]);
     message_label_->set_muted(!bad);
     const auto preview = static_cast<std::size_t>(Tool::preview);
     if (preview < tool_buttons_.size()) {

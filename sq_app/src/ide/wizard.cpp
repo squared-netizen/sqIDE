@@ -316,12 +316,11 @@ void NewView::rebuild() {
     };
     const auto say = [&] {
         if (!message_.empty()) {
-            auto m = std::make_unique<sq::gui::Label>(message_);
-            m->set_muted(!message_is_error_);
+            auto m = message_text(stage_, message_, !message_is_error_);
             line(std::move(m), sq::gui::Insets{.left = margin, .top = 8.0F, .right = margin});
         }
         for (const std::string& r : ran_) {
-            line(quiet(r), sides);
+            line(message_text(stage_, r, true), sides);
         }
     };
 

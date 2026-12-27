@@ -69,6 +69,22 @@ private:
     double awake_ = 0.0;
 };
 
+/// A line that says what happened (an error, a note, what ran): whole,
+/// wrapped to its width, and held to select and copy, as every text that is
+/// not a fixed name (docs/plans/system-messages.md). `muted`: a secondary
+/// line's colour.
+[[nodiscard]] std::unique_ptr<sq::gui::SelectableText> message_text(sq::Stage& stage,
+                                                                    std::string text = {},
+                                                                    bool muted = false);
+
+/// `line`'s text set to `text` only when it differs, so a selection being
+/// made in it is not cleared by the same message shown again.
+inline void set_message(sq::gui::SelectableText& line, std::string_view text) {
+    if (line.text() != text) {
+        line.set_text(std::string(text));
+    }
+}
+
 // ---- navigation: Workspaces (the root), then Home, then a tool over it -------------------------
 
 /// Whether a workspace is open (Home is under the tool shown, or shown). UI thread.

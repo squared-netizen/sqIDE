@@ -21,6 +21,14 @@ std::string terminal_in;  ///< where the terminal's shell was last sent (a cd)
 
 }  // namespace
 
+std::unique_ptr<sq::gui::SelectableText> message_text(sq::Stage& stage, std::string text,
+                                                      bool muted) {
+    auto line = std::make_unique<sq::gui::SelectableText>(std::move(text));
+    line->set_clipboard(stage.clipboard());
+    line->set_muted(muted);
+    return line;
+}
+
 bool workspace_open() noexcept {
     return open_workspace;
 }

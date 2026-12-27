@@ -339,7 +339,7 @@ own type.
 | `ButtonGroup` | `squared/gui/button_group.cppm` | Non-owning coordinator for toggle buttons and radio-style choices |
 | `TextField` | `squared/gui/text_field.cppm` | Single-line editable text input with cursor and composition support; selection and the clipboard (below) |
 | `TextArea` | `squared/gui/text_area.cppm` | Lines of text to read or edit: its own `TextBuffer`, or the app's `TextModel` (`set_model`), shown read-only. Only the lines in view are drawn; a drag scrolls, a tap puts the caret, a long press selects a word with handles (as every text does: below); keys move the caret (Shift selects), Enter, Backspace and Delete edit across lines; `undo`, `redo`, `select_all`, `selected_text` for a screen's buttons; optional line numbers; `set_on_change` with a function and a context. Drawn with the text field style (1.25.0) |
-| `SelectableText` | `squared/gui/selectable_text.cppm` | Text to read and copy, wrapped at spaces to its width, never cut or edited (a build's output, a note); selects as every text does, and a tap outside the selection says which byte it landed on (`set_on_tap`), for links |
+| `SelectableText` | `squared/gui/selectable_text.cppm` | Text to read and copy, wrapped at spaces to its width, never cut or edited (a build's output, a note, a status or error line); selects as every text does, and a tap outside the selection says which byte it landed on (`set_on_tap`), for links; `set_muted` draws it in the muted colour, as a muted `Label` |
 | `TextSelection`, `SelectionHost`, `SelectionCommand` | `squared/gui/text_selection.cppm` | How every text that is not a Label selects: a hold selects a word with a handle at each end, handles move the ends, a tap inside grows it to the line then all, a menu with Copy and Select all (Cut and Paste where editable). See [Selecting, copying and pasting](#controls) (2026-12-22) |
 | `TextModel`, `TextBuffer`, `TextPosition` | `squared/gui/text_model.cppm` | Text as lines: the model a TextArea reads (line count, a line, a version that changes with it); `TextBuffer` the editable one, with insert and erase across lines and 256 steps of undo (1.25.0) |
 | `Choice` | `squared/gui/choice.cppm` | One value from a short list: a box showing it, which opens the list as a popup (scene2d's `SelectBox`, ImGui's `Combo`; 1.10.0) |
@@ -347,7 +347,7 @@ own type.
 | `HelpMarker` | `squared/gui/help_marker.cppm` | ImGui's "(?)": a tap opens a card of its text (a popup), closed by a tap anywhere; `wrap_text` wraps words to a width (1.13.0) |
 | `Card` | `squared/gui/card.cppm` | A panel with a title over quieter lines, each a paragraph wrapped to its width, tapped as a whole as a button is (Enter or Space while focused): a list of things to choose from, a column of them. Prefers its lines unwrapped; its height at a width (`height_for_width`) is what they wrap to (1.30.0, 1.47.0). `set_picture( drawable, size )` puts a picture at its left, a square `size` across (the touch size when 0), the text beside it and the card at least as tall (1.68.0) |
 | `CardStyle` | `squared/gui/src/card_style.cppm` | Style data for a Card: its panel and its pressed panel, the title's and the lines' colours, the padding, the spacing (1.30.0) |
-| `Tree`, `TreeModel`, `TreeItem` | `squared/gui/tree.cppm` | Rows that open and close: files, an outline, a scene. One widget draws every row; a branch's children are asked of the model when it opens and dropped when it shuts. Tap, hold, drag and keys (j, k, h, l, g, G too); `reload( id )` when the model's data changes, keeping what was open and chosen (1.66.0). See [A tree](#a-tree) |
+| `Tree`, `TreeModel`, `TreeItem` | `squared/gui/tree.cppm` | Rows that open and close: files, an outline, a scene. One widget draws every row; a branch's children are asked of the model when it opens and dropped when it shuts. Tap, hold, drag and keys (j, k, h, l, g, G too); `reload( id )` when the model's data changes, keeping what was open and chosen (1.66.0). A row's detail on a second line, `set_detail_lines` (1.67.0). See [A tree](#a-tree) |
 | `TreeStyle` | `squared/gui/src/tree_style.cppm` | Style data for a Tree: the chosen and pressed rows, the expander marks or drawables, the colours, the row height, the indent; `default` touch-high, `dense` for a keyboard (1.66.0) |
 | `ContextMenu`, `MenuFlags` | `squared/gui/context_menu.cppm` | What a long press offers: a short list that opens at the finger (or under a row) as a popup and closes when an item is chosen, on a tap outside, or on Escape or Back. One widget draws every item; it exists only while open. Items with a hint (a key, an ex command), disabled or danger, separators, a title; taps, a drag in a long one, keys (j, k, g, G, an item's own letter) wherever the focus is (1.67.0). See [A context menu](#a-context-menu) |
 | `MenuStyle` | `squared/gui/src/menu_style.cppm` | Style data for a ContextMenu: its background, the lit item, the colours of items, disabled, danger and hints, the line between groups, the item height; `default` touch-high, `dense` for a keyboard (1.67.0) |
@@ -551,6 +551,19 @@ opens again what was open, and keeps the chosen row if it came back. A
 model whose children come later adds what it has and calls `reload( id )`
 when the rest arrives. `TreeItem::open` opens a branch as it is added, so a
 model can restore what was open; `toggled` tells it when that changes.
+
+A row can carry a detail beside its words (1.67.0): the numbers a row's
+name needs (a pocket's fill, a file's size). Add it with the four-argument
+`add( id, text, item, detail )`; with `set_detail_lines( true )` every row is
+two lines high and the detail is drawn on the second, muted, so nothing is
+squeezed onto one line on a phone. `detail_at( row )` reads it back; a detail
+too long for the row ends with "…", as a name does, so give the whole of it
+somewhere a hold opens (`held`).
+
+```cpp
+out.add( pocket_id, "left pocket", { .branch = true }, "1 item · 0.4 of 0.6 L" );
+tree.set_detail_lines( true );
+```
 
 A mode's commands use the same calls the keys do: `expand`, `collapse`,
 `toggle`, `reveal( path )` (opens each and chooses the last), `select`,

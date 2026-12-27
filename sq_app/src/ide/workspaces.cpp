@@ -597,12 +597,10 @@ void WorkspacesView::show_cards() {
     if (!have_cards_) {
         list->add(std::make_unique<sq::gui::Label>("Looking for workspaces...")).pad(margin);
     } else if (!message_.empty()) {
-        list->add(std::make_unique<sq::gui::Label>(message_)).pad(margin);
+        list->add(message_text(stage_, message_)).fill_x().grow_x().pad(margin);
     }
     if (!said_.empty()) {
-        auto said = std::make_unique<sq::gui::Label>(said_);
-        said->set_muted(true);
-        said->set_overflow(sq::gui::TextOverflow::wrap);
+        auto said = message_text(stage_, said_, true);
         list->row();
         list->add(std::move(said)).fill_x().grow_x().pad(margin);
     }
@@ -749,8 +747,7 @@ void WorkspacesView::ask_remove(const Card& card) {
         what += " " + std::filesystem::path(card.inside).filename().string() +
                 "'s manifest still lists it under holds.";
     }
-    auto said = std::make_unique<sq::gui::Label>(std::move(what));
-    said->set_overflow(sq::gui::TextOverflow::wrap);
+    auto said = message_text(stage_, std::move(what));
     sheet->body().add(std::move(said)).fill_x().grow_x();
     // Cancel first: the main one (Ctrl+Enter) only closes.
     sheet->add_close("Cancel");
