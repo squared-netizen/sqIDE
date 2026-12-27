@@ -3231,7 +3231,7 @@ void NativeCode::show_variables() {
         } else {
             rows->add(std::make_unique<sq::gui::Button>(
                           "+ " + text,
-                          [this, reference = v.children] {
+                          [reference = v.children] {
                               const auto at = debugging.find(shown_workspace);
                               if (at != debugging.end() && at->second.dap != nullptr) {
                                   at->second.dap->expand(reference);
@@ -3262,7 +3262,7 @@ void NativeCode::show_variables() {
         }
         rows->add(std::make_unique<sq::gui::Button>(
                       std::move(text),
-                      [this, i] {
+                      [i] {
                           const auto at = debugging.find(shown_workspace);
                           if (at != debugging.end() && at->second.dap != nullptr) {
                               at->second.dap->select_frame(i);
@@ -3301,8 +3301,8 @@ void NativeCode::make_debug_row() {
         }
         row->add(std::move(button)).fill().grow_x().pad(gap);
     };
-    const auto with_dap = [this](void (sq::code::DapClient::*does)()) {
-        return [this, does] {
+    const auto with_dap = [](void (sq::code::DapClient::*does)()) {
+        return [does] {
             const auto at = debugging.find(shown_workspace);
             if (at != debugging.end() && at->second.dap != nullptr) {
                 (at->second.dap.get()->*does)();

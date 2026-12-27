@@ -1,0 +1,49 @@
+# The GUI editor for player (and any squared app built in C++)
+
+Plan, draft 2026-12-26. Part of the task "Make sqIDE usable for working on
+sqgame and player". Not built from until its question is answered.
+
+## Jesse's words
+
+> "lack of a gui editor in player despite it being a squared app" (Dec 26)
+
+## Why it is missing
+
+- Home shows **GUI editor** only when the workspace has layout files
+  (`sq/layouts/*.json`, `has_layouts` in sq_app/src/ide/editor.cpp).
+- The GUI editor reads and edits those JSON layouts, as the build does
+  (sqgui's format; sqgui `docs/plans/gui-editor.md`, vision confirmed
+  2026-12-20: "The editor writes the same JSON a programmer writes in
+  Code").
+- player has none: its 10 or so screens are built in C++ with
+  `LayoutWriter` (player/sq_app/src/ui.cppm). So the button never shows.
+  The GUI editor plan lists "Read-only preview of screens built in C++"
+  only as a Could.
+
+## What others do
+
+- **Godot, Qt Designer, NetBeans:** the editor owns a file format (scenes,
+  .ui, .form); screens built in code are not editable there, and projects
+  move screens into the format to use the editor.
+- **Android Studio:** Compose screens built in code get a live preview
+  (`@Preview`) but no drag editing; XML layouts get both.
+
+## End goal
+
+- Any squared app's Home shows **GUI editor**; with no layouts yet, it says
+  so and offers New layout.
+- player's screens can be seen and edited in it.
+
+## Question
+
+1. How player gets a GUI editor:
+   - Move player's screens into layout files, one screen at a time, with
+     the model's handlers left in C++ (my pick: it is what the editor and
+     sqgui were built for, and it tests squared's layouts on a real game).
+   - A read-only preview of the screens built in C++ first, editing later.
+   - Both: the preview now, the screens moved over later.
+
+## Tasks
+
+- [ ] Home shows GUI editor for every squared app, New layout when empty
+- [ ] The answer's work, as its own sprint in sqgame's plan
