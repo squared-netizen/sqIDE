@@ -315,20 +315,20 @@ sq::text::PatternResult<std::vector<sq::code::TextEdit>> pattern_edits(
 struct OpenFile {
     /// Its file, or nvim://<number> for one of nvim's buffers with no file
     /// (a quickfix list, :new, a terminal, a folder): those only with Vim keys.
-    std::string path;
+    std::string path{};
     /// What its tab is called when it has no file ("Quickfix list").
-    std::string title;
-    std::unique_ptr<sq::code::EditText> text;
+    std::string title{};
+    std::unique_ptr<sq::code::EditText> text{};
     /// The file as it was when opened or last saved here.
-    Stamp disk;
+    Stamp disk{};
     /// Changed on the disk while it had edits here: a save asks first.
     bool disk_changed = false;
     /// The file as the disk has it now, its lines being found: it takes
     /// `text`'s place once they are (the edits had none to lose).
-    std::unique_ptr<sq::code::EditText> reloading;
+    std::unique_ptr<sq::code::EditText> reloading{};
     /// Its edits to the language server, when it has one (a C or C++ file);
     /// tried once its lines are all found.
-    std::unique_ptr<Sync> sync;
+    std::unique_ptr<Sync> sync{};
     bool sync_tried = false;
     /// Its text found cut short on the disk (a read met the missing pages):
     /// looked at once, at the next frame, not each frame after.
