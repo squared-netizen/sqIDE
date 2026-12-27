@@ -1,6 +1,6 @@
 # Home as cards
 
-Plan, 2026-12-26; questions 1 and 2 answered 2026-12-27 (below). Not built from until all are answered.
+Plan, 2026-12-26; questions 1 to 3 answered 2026-12-27 (below). Not built from until all are answered.
 Part of the task "Make sqIDE usable for working on sqgame and player".
 
 ## Jesse's vision, in his words
@@ -118,11 +118,12 @@ join a card by naming it, as Gradle's group does.
    private memory and export the crashlog without rooting your phone." A
    variant that starts the app with the in-app Console open from launch.
 4. **Test**: may split into the workspace's own code and squared's.
+5. **The screens** (Dec 27, "Open card"): Code, GUI editor, Files, Terminal
+   here and the holder (Open sqgame) are the sub buttons of an Open card at
+   the top, so every button on Home works the same way.
 
 ## Questions left (one at a time)
 
-3. Whether Code, GUI editor and the holder become one Open card, or stay
-   buttons over the cards.
 4. Where the run's output goes while cards fill the screen.
 
 ## Sprints and tasks
