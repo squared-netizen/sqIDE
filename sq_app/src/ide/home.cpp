@@ -326,6 +326,20 @@ void HomeView::act(double delta_seconds) {
     if (!pending_argv.empty() && have_home_) {
         start(std::exchange(pending_argv, {}), std::exchange(pending_title, {}));
     }
+    // The plugins' card buttons (a plugin's own Home buttons, as sqgame's
+    // Play window): read for this workspace, shown once they are in.
+    PluginCatalog& catalog = PluginCatalog::the();
+    if (have_home_ && !path_.empty()) {
+        catalog.set_workspace(path_);
+        static_cast<void>(catalog.follow());
+        if (catalog.asking()) {
+            request_frame_in(0.25);
+        } else if (catalog.version() != plugins_seen_) {
+            plugin_buttons();
+            show_actions();
+            show_state();
+        }
+    }
     auto& t = stage_.telegraph();
     if (const auto shot = t.snapshot(addresses::home);
         shot && (!have_home_ || shot->sequence != home_sequence_)) {
@@ -343,6 +357,7 @@ void HomeView::act(double delta_seconds) {
 
 void HomeView::read_home(std::string_view json) {
     read_home_json(json);
+    plugin_buttons();
     show_actions();
     show_state();
 }
@@ -838,11 +853,35 @@ void HomeView::open_code(std::string_view file, std::int64_t line) {
     open_code_editor(stage_, path_, std::string(file), line);
 }
 
+void HomeView::plugin_buttons() {
+    const PluginCatalog& catalog = PluginCatalog::the();
+    plugins_seen_ = catalog.version();
+    std::erase_if(buttons_, [](const Action& a) { return a.does == Action::Does::plugin; });
+    for (const PluginCommand& c : catalog.commands()) {
+        const bool needs_one = std::ranges::any_of(
+            c.arguments, [](const sq::tool::ToolArgument& a) { return a.required; });
+        if (c.home.empty() || needs_one) {
+            continue;
+        }
+        buttons_.push_back({.label = c.label.empty() ? c.ex : c.label,
+                            .argv = {":" + c.ex},
+                            .does = Action::Does::plugin,
+                            .card = c.home,
+                            .description = c.summary});
+    }
+}
+
 void HomeView::run(std::size_t action) {
     if (action >= buttons_.size()) {
         return;
     }
     const Action b = buttons_[action];  // a copy: showing again replaces them
+    if (b.does == Action::Does::plugin) {
+        if (!b.argv.empty()) {
+            run_in_code(stage_, b.argv.front());  // Code runs it, as from Commands
+        }
+        return;
+    }
     if (b.does == Action::Does::code) {
         open_code();
         return;

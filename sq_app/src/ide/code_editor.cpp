@@ -1090,6 +1090,10 @@ void in_code(sq::Stage& stage, CodeAsk ask, std::string line, std::optional<std:
 
 }  // namespace
 
+void run_in_code(sq::Stage& stage, std::string line) {
+    in_code(stage, CodeAsk::run, std::move(line), std::nullopt, std::nullopt);
+}
+
 std::unique_ptr<sq::gui::Widget> commands_panel(sq::Stage& stage, sq::gui::Drawer& drawer) {
     if (grid_view() || !workspace_open()) {
         return nullptr;

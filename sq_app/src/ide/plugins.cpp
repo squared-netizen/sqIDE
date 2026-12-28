@@ -114,7 +114,9 @@ void take(const std::vector<sq::PluginName>& plugins, std::vector<PluginCommand>
                             .versions = plugin->versions,
                             .runs_in = text_of(*item, "runs_in"),
                             .console = text_of(*item, "console"),
-                            .form = text_of(*item, "form")});
+                            .form = text_of(*item, "form"),
+                            .home = text_of(*item, "home"),
+                            .label = text_of(*item, "label")});
     }
 }
 
@@ -328,6 +330,13 @@ std::vector<sq::PluginName> plugins_for(const std::string& root,
 std::vector<sq::PluginName> PluginCatalog::workspace_plugins_for(
     const std::string& root, std::vector<std::string>& failures) {
     return plugins_for(root, failures);
+}
+
+std::vector<PluginCommand> PluginCatalog::commands_of(const std::vector<sq::PluginName>& plugins,
+                                                      std::vector<std::string>& failures) {
+    std::vector<PluginCommand> out;
+    take(plugins, out, failures);
+    return out;
 }
 
 void PluginCatalog::set_workspace(std::string_view root) {
