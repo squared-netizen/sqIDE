@@ -3,19 +3,23 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 //
-// Real widgets (the design doc's "sqIDE rebuild", Sprint 2): labels, the
-// buttons in a Flow, and the output in a read-only TextArea.
+// Real widgets: labels, a column of cards across the screen
+// (docs/plans/home-cards.md), and the run's output.
 //
-//   The buttons: sqmake's verbs for this build file (Build always; Run,
-//   Test, Install as it says) and its actions, from ws.home, after Code
-//   (the workspace's own nvim, in a session of its own) and GUI editor
-//   (when the workspace has layouts, sq/layouts/). A tap runs
-//   `sqmake VERB` in the workspace through the Runner, which does not hold
-//   the model up; its output fills the area below as it comes, and stays
-//   at its end unless it is dragged back (back at its end, it follows
-//   again). A tap on a compiler's problem opens its file there, in Code.
-//   While one runs, Stop under its output, in a thumb's reach (gone when
-//   it ends). The right drawer: Terminal here, Refresh.
+//   The cards, each a squared Card whose buttons are what it does; a tap on
+//   a card's body runs nothing. Open first (Code, GUI editor when the
+//   workspace has layouts, Terminal here, the workspace that holds this
+//   one), then Build (Build debug, Build release), Run (Run and Install,
+//   each debug and release), Test, as sqmake's verbs for this build file
+//   say, each with the build.lua actions whose group names it; then the
+//   build file's own groups in the order they come, Other last. Each card's
+//   lines say what its actions do (their desc). A tap runs the command in
+//   the workspace through the Runner, which does not hold the model up; its
+//   output fills the area below as it comes, and stays at its end unless it
+//   is dragged back (back at its end, it follows again). A tap on a
+//   compiler's problem opens its file there, in Code. While one runs,
+//   another waits, and Stop is under its output, in a thumb's reach (gone
+//   when it ends). The right drawer: Terminal here, Refresh.
 
 export module sqide:home;
 
@@ -98,12 +102,18 @@ private:
             kit_beside,       ///< the kit's beside them, as .new
             kit_cancel,       ///< not added
             holder,           ///< open the workspace that holds this one (argv: its path)
+            terminal,         ///< the terminal, at the workspace's root
         };
         std::string label;
         std::vector<std::string> argv;  ///< what it runs
         Does does = Does::run;
-        /// Its button while shown.
-        sq::gui::Button* button = nullptr;
+        /// The card it is a button on: one of Home's own (kit, console,
+        /// key, open, build, run, test) or a build.lua action's group
+        /// (sqmake's plan; "other" when it names none).
+        std::string card{};
+        std::string description{};  ///< what it does, from build.lua (an action's desc)
+        std::string verb{};         ///< sqmake's verb it runs (build, run, ...), or ""
+        bool debug = false;         ///< with --debug
         /// A run waits while another runs; Code and the GUI editor do not.
         [[nodiscard]] bool runs() const noexcept {
             return does == Does::run || does == Does::new_key || does == Does::console ||
@@ -149,7 +159,20 @@ private:
     sq::gui::Table* body_ = nullptr;
     sq::gui::Label* title_label_ = nullptr;
     sq::gui::SelectableText* subtitle_label_ = nullptr;
-    sq::gui::Flow* actions_ = nullptr;
+    /// The cards, a column in a pane of their own that scrolls.
+    sq::gui::ScrollPane* cards_pane_ = nullptr;
+    sq::gui::Table* cards_ = nullptr;
+    /// A card shown: which of buttons_ its action buttons are, in order.
+    struct Shown {
+        HomeView* home = nullptr;
+        std::vector<std::size_t> actions;
+    };
+    std::vector<std::unique_ptr<Shown>> shown_;
+    static void card_action(void* context, std::size_t index) noexcept;
+    static constexpr std::size_t no_tap = static_cast<std::size_t>(-1);
+    std::size_t tapped_ = no_tap;  ///< a card's button tapped, run at the next act
+    /// The state and command lines, over the output.
+    sq::gui::Table* tail_ = nullptr;
     sq::gui::SelectableText* message_label_ = nullptr;
     sq::gui::SelectableText* state_label_ = nullptr;
     sq::gui::SelectableText* command_label_ = nullptr;
