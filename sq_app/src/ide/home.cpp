@@ -30,7 +30,52 @@ std::string label_of(std::string_view verb) {
     return std::string(verb);
 }
 
+/// sqmake's step line, "[N/M] what": N and M; nullopt for any other line.
+std::optional<std::pair<std::uint32_t, std::uint32_t>> step_of(std::string_view l) {
+    if (!l.starts_with('[')) {
+        return std::nullopt;
+    }
+    const std::size_t slash = l.find('/');
+    const std::size_t close = l.find(']');
+    if (slash == std::string_view::npos || close == std::string_view::npos || slash > close) {
+        return std::nullopt;
+    }
+    std::uint32_t n = 0;
+    std::uint32_t m = 0;
+    const auto [n_end, n_error] = std::from_chars(l.data() + 1, l.data() + slash, n);
+    const auto [m_end, m_error] = std::from_chars(l.data() + slash + 1, l.data() + close, m);
+    if (n_error != std::errc{} || m_error != std::errc{} || n_end != l.data() + slash ||
+        m_end != l.data() + close || m == 0 || n > m) {
+        return std::nullopt;
+    }
+    return std::pair{n, m};
+}
+
 }  // namespace
+
+std::string OutputLines::only(std::string_view text, std::uint8_t severity) {
+    std::string out;
+    bool keeping = false;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string_view::npos) {
+            end = text.size();
+        }
+        const std::string_view l = text.substr(start, end - start);
+        if (auto found = sq::code::build_problem(l); found && found->severity <= 2) {
+            keeping = found->severity == severity;  // a problem starts, or another kind
+        } else if (step_of(l)) {
+            keeping = false;  // the next step: what belonged to the problem has ended
+        }
+        if (keeping) {
+            out.append(l);
+            out.push_back('\n');
+        }
+        start = end + 1;
+    }
+    return out;
+}
 
 // ---- the output ---------------------------------------------------------------------------------
 
@@ -40,6 +85,10 @@ void OutputLines::set(std::string_view text) {
     line_problem_.clear();
     problems_.clear();
     counted_ = 0;
+    errors_ = 0;
+    warnings_ = 0;
+    step_ = 0;
+    steps_ = 0;
     std::size_t start = 0;
     while (start <= text.size()) {
         std::size_t end = text.find('\n', start);
@@ -52,11 +101,19 @@ void OutputLines::set(std::string_view text) {
         }
         int problem = -1;
         // Only one with a place to open; a tool's own (lld's) is text.
-        if (auto found = sq::code::build_problem(l);
-            found && !found->path.empty() && found->line > 0) {
+        auto found = sq::code::build_problem(l);
+        if (found) {
+            // Counted whether or not it has a place: a linker's error is one.
+            errors_ += found->severity == 1 ? 1 : 0;
+            warnings_ += found->severity == 2 ? 1 : 0;
+        }
+        if (found && !found->path.empty() && found->line > 0) {
             problem = static_cast<int>(problems_.size());
             counted_ += found->severity <= 2 ? 1 : 0;
             problems_.push_back(std::move(*found));
+        } else if (const auto at = found ? std::nullopt : step_of(l)) {
+            step_ = at->first;
+            steps_ = at->second;
         }
         if (!line_start_.empty()) {
             text_ += '\n';
@@ -117,6 +174,20 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     cards_pane_ = &static_cast<sq::gui::ScrollPane&>(add_actor(std::move(cards_pane)));
     // What the last run said, then its output.
     auto tail = std::make_unique<sq::gui::Table>();
+    auto run_card = std::make_unique<sq::gui::Card>();  // its body runs nothing
+    run_card->set_on_action(&HomeView::run_card_tapped, this);
+    run_card->set_visible(false);
+    run_card_ = run_card.get();
+    tail->add(std::move(run_card))
+        .fill_x()
+        .grow_x()
+        .pad(sq::gui::Insets{.left = margin, .top = 8.0F, .right = margin});
+    tail->row();
+    auto progress = std::make_unique<sq::gui::ProgressBar>();
+    progress->set_visible(false);
+    progress_ = progress.get();
+    tail->add(std::move(progress)).fill_x().grow_x().pad(sides);
+    tail->row();
     auto state = message_text(stage);
     state_label_ = state.get();
     tail->add(std::move(state)).fill_x().grow_x().pad(sides);
@@ -191,7 +262,7 @@ void HomeView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     const float top = body_->height_for_width(painter, skin, w);
     const float tail = tail_->height_for_width(painter, skin, w);
     const float room = std::max(0.0F, height() - below - top - tail);
-    const bool output = !run_state_.empty() || !output_.text().empty();
+    const bool output = output_shows_ != OutputShows::none;  // its tab open
     const float cards = cards_->height_for_width(painter, skin, w) + margin;
     const float cards_h = output ? std::min(cards, room * 0.6F) : room;
     place(*body_, 0.0F, top);
@@ -544,17 +615,56 @@ void HomeView::show_state() {
         for (const std::string& r : ran_) {
             ran += (ran.empty() ? "" : "  ·  ") + r;
         }
+        run_card_->set_visible(false);
+        progress_->set_visible(false);
         set_message(*state_label_, {});
         set_message(*command_label_, ran);
     } else {
+        // The run's line: its title and state, its step while it builds, a
+        // bar, and its counts as buttons (Jesse, 2026-12-27).
         const bool plain = running || run_state_ == "done" || run_state_ == "stopped";
-        std::string said = plain ? run_state_ : "failed (" + std::to_string(run_status_) + ")";
-        if (const std::size_t n = output_.problem_count(); n > 0 && !running) {
-            said += "  ·  " + std::to_string(n) + (n == 1 ? " problem" : " problems") +
-                    ": tap one to open it, hold to copy";
+        const std::string said =
+            plain ? run_state_ : "failed (" + std::to_string(run_status_) + ")";
+        run_card_->set_title(run_title_ + ": " + said);
+        std::vector<std::string> lines;
+        if (all_.steps() > 0) {
+            lines.push_back("step " + std::to_string(all_.step()) + " of " +
+                            std::to_string(all_.steps()));
         }
-        set_message(*state_label_, run_title_ + "  |  " + said + (copied_ ? "  ·  Copied" : ""));
-        set_message(*command_label_, "ran: " + run_command_);
+        lines.push_back("ran: " + run_command_);
+        if (copied_) {
+            lines.emplace_back("Copied");
+        }
+        run_card_->set_lines(std::move(lines));
+        std::vector<std::string> labels;
+        std::vector<std::string> styles;
+        run_buttons_.clear();
+        const auto count = [](std::size_t n, std::string_view one, std::string_view many) {
+            return std::to_string(n) + " " + std::string(n == 1 ? one : many);
+        };
+        if (const std::size_t n = all_.errors(); n > 0) {
+            labels.push_back(count(n, "error", "errors"));
+            styles.emplace_back("danger");
+            run_buttons_.push_back(OutputShows::errors);
+        }
+        if (const std::size_t n = all_.warnings(); n > 0) {
+            labels.push_back(count(n, "warning", "warnings"));
+            styles.emplace_back("warning");
+            run_buttons_.push_back(OutputShows::warnings);
+        }
+        labels.emplace_back(output_shows_ == OutputShows::all ? "Hide output" : "Output");
+        styles.emplace_back();
+        run_buttons_.push_back(OutputShows::all);
+        if (run_card_->actions() != labels) {
+            run_card_->set_actions(std::move(labels));
+        }
+        run_card_->set_action_styles(std::move(styles));
+        run_card_->set_visible(true);
+        progress_->set_visible(running && all_.steps() > 0);
+        progress_->set_range(0.0F, static_cast<float>(std::max<std::uint32_t>(all_.steps(), 1)));
+        progress_->set_value(static_cast<float>(all_.step()));
+        set_message(*state_label_, {});
+        set_message(*command_label_, {});
     }
     invalidate_layout();
 }
@@ -671,11 +781,14 @@ void HomeView::read_output(std::string_view json) {
             start({"sqmake", "console"}, "console");
         }
     }
-    output_.set(text_of(o.find("output")));
-    if (output_.text() != output_text_->text()) {
-        output_text_->set_text(output_.text());  // following its end, if it was (layout)
-        copied_ = false;
+    raw_output_ = text_of(o.find("output"));
+    all_.set(raw_output_);
+    // A failed run with nothing counted to tap (a link error's words, a
+    // tool's own): its output opened, or the reason is nowhere to be seen.
+    if (run_state_ == "failed" && output_shows_ == OutputShows::none && all_.errors() == 0) {
+        output_shows_ = OutputShows::all;
     }
+    show_output();
     if (run_state_ != "running" && !key_path_.empty()) {
         key_buttons();
         show_actions();
@@ -784,6 +897,10 @@ void HomeView::start(const std::vector<std::string>& argv, const std::string& ti
     const std::string request = "{\"cwd\": " + json_string(path_) + ", \"argv\": " + list +
                                 ", \"title\": " + json_string(title) + "}";
     output_follows_ = true;  // to the end of what it writes
+    if (output_shows_ == OutputShows::errors || output_shows_ == OutputShows::warnings) {
+        output_shows_ =
+            OutputShows::all;  // a new run's counts start again: all of it, if it was open
+    }
     invalidate_layout();
     started_ = argv;
     started_running_ = false;
@@ -849,6 +966,39 @@ void HomeView::set_installed(std::string_view kind) const {
     std::filesystem::create_directories(dev, error);
     std::ofstream out{(dev / "installed").string(), std::ios::trunc};
     out << kind << '\n';
+}
+
+void HomeView::show_output() {
+    const std::string text =
+        output_shows_ == OutputShows::errors     ? OutputLines::only(raw_output_, 1)
+        : output_shows_ == OutputShows::warnings ? OutputLines::only(raw_output_, 2)
+                                                 : raw_output_;
+    output_.set(text);
+    if (output_.text() != output_text_->text()) {
+        output_text_->set_text(output_.text());  // following its end, if it was (layout)
+        copied_ = false;
+    }
+    invalidate_layout();
+}
+
+void HomeView::run_card_tapped(void* context, std::size_t index) noexcept {
+    auto* self = static_cast<HomeView*>(context);
+    if (index >= self->run_buttons_.size()) {
+        return;
+    }
+    // A count: only those lines, from the top; tapped again, closed. Output:
+    // all of it, at its end; tapped again, closed.
+    const OutputShows wanted = self->run_buttons_[index];
+    self->output_shows_ = self->output_shows_ == wanted ? OutputShows::none : wanted;
+    self->output_follows_ = self->output_shows_ == OutputShows::all;
+    if (self->output_shows_ != OutputShows::all) {
+        self->output_pane_->set_scroll_y(0.0F);
+    }
+    try {
+        self->show_output();
+        self->show_state();
+    } catch (...) {
+    }
 }
 
 void HomeView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
