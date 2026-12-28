@@ -206,7 +206,11 @@ inline constexpr auto code_fixes_open =
 /// The problems list as a tab of its own after the files (else a sheet).
 inline constexpr auto code_problems_tab =
     sq::SettingEntry::toggle("code.problems_tab", "Problems as a tab", false);
-/// Settings' Code section: its font's size and the key row (sqterm::add_settings).
+/// Settings' Code card: its font's size, the key row, Vim keys, the
+/// completions and fixes (sqterm::add_settings).
 [[nodiscard]] sq::SettingSection code_settings() noexcept;
+/// Settings' Native editor card: tab width, wrapping and the rest of the
+/// native editor's own (keys code.*, as they were in Code).
+[[nodiscard]] sq::SettingSection native_editor_settings() noexcept;
 
 }  // namespace sqide

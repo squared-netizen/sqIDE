@@ -9,6 +9,8 @@
 #include <stdio.h>
 
 import sq.walk;
+import sq.settings;
+import sq.preferences;
 import sqide;
 
 import std;
@@ -203,6 +205,26 @@ int main() {
     CHECK(find<sq::gui::Label>(screen(), [](const sq::gui::Label& l) {
               return l.text().ends_with(": not saved");
           }) != nullptr);
+
+    // sqIDE's own Settings: its cards first (sqterm's Terminal, then Code,
+    // the native editor's and the GUI editor's), squared's after them.
+    sq::Settings* own = sq::Settings::current();
+    CHECK(own != nullptr);
+    if (own != nullptr) {
+        const std::vector<std::string> ids = own->card_ids();
+        const auto at = [&](std::string_view id) {
+            return static_cast<std::size_t>(std::ranges::find(ids, id) - ids.begin());
+        };
+        CHECK(at("terminal") < at("code") && at("code") < at("native_editor") &&
+              at("native_editor") < at("gui_editor"));
+        CHECK(at("gui_editor") < ids.size());
+        CHECK(at("look") < ids.size() && at("gui_editor") < at("look"));
+        // Read by key alone, as any of sqIDE's code may (Sprint 1).
+        const auto* kept = sq::preferences::current();
+        CHECK(kept != nullptr && kept->get_number("code.tab_width") == 4.0);
+        // Opened on a card from code, as :SqSettings could.
+        CHECK(own->open("native_editor"));
+    }
 
     if (failures != 0) {
         std::fprintf(stderr, "settings_edit_test: %d failed\n", failures);

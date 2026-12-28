@@ -57,23 +57,23 @@ inline constexpr auto code_grid =
     sq::SettingEntry::toggle("code.grid", "Vim in the terminal-grid view (as before)", false);
 /// Save two seconds after the typing stops (off: by hand).
 inline constexpr auto code_autosave =
-    sq::SettingEntry::toggle("code.autosave", "Autosave (native editor)", false);
+    sq::SettingEntry::toggle("code.autosave", "Autosave", false);
 /// The symbol row under the tabs (off by default).
 inline constexpr auto code_symbols =
-    sq::SettingEntry::toggle("code.symbols", "Symbol row under the tabs (native editor)", false);
+    sq::SettingEntry::toggle("code.symbols", "Symbol row under the tabs", false);
 /// Columns a tab takes (4 by default, 1 to 8).
 inline constexpr auto code_tab_width =
-    sq::SettingEntry::number("code.tab_width", "Tab width (native editor)", 1.0, 8.0, 1.0, 4.0);
+    sq::SettingEntry::number("code.tab_width", "Tab width", 1.0, 8.0, 1.0, 4.0);
 /// Tab and new indents put in tabs (off by default: spaces).
 inline constexpr auto code_indent_tabs =
-    sq::SettingEntry::toggle("code.indent_tabs", "Indent with tabs (native editor)", false);
+    sq::SettingEntry::toggle("code.indent_tabs", "Indent with tabs", false);
 /// Typing an opening bracket or quote puts its closer after it (on by default).
 inline constexpr auto code_auto_close =
-    sq::SettingEntry::toggle("code.auto_close", "Close brackets and quotes (native editor)", true);
+    sq::SettingEntry::toggle("code.auto_close", "Close brackets and quotes", true);
 /// Long lines wrapped at the view's edge (on by default, 2026-12-28: a line cut
 /// at the right edge gave no sign there was more; off, the view scrolls across).
 inline constexpr auto code_wrap =
-    sq::SettingEntry::toggle("code.wrap", "Wrap long lines (native editor)", true);
+    sq::SettingEntry::toggle("code.wrap", "Wrap long lines", true);
 
 /// Show `file` (a workspace's, relative to it or absolute; empty: the one
 /// shown, or the workspace's main.cpp) natively, at `line` (1-based; 0: where

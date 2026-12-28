@@ -119,8 +119,9 @@ void squared_main(sq::App& app) {
             app.stage.set_look(look->tokens());
         }
     }
-    // sqIDE's own sections, after sqterm's Terminal.
+    // sqIDE's own cards, after sqterm's Terminal.
     static_cast<void>(sqterm::add_settings(sqide::code_settings()));
+    static_cast<void>(sqterm::add_settings(sqide::native_editor_settings()));
     static_cast<void>(sqterm::add_settings(sqide::editor_settings()));
     // The Commands panel in every left drawer (docs/plans/left-pane.md).
     sqide::start_drawers();
