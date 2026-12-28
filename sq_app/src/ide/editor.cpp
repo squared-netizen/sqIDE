@@ -51,7 +51,11 @@ constexpr auto pointer_speed_setting =
     sq::SettingEntry::number("editor.pointer_speed", "Pointer speed", 0.5, 4.0, 0.1, pointer_speed);
 constexpr auto edge_speed_setting =
     sq::SettingEntry::number("editor.edge_speed", "Edge speed", 100.0, 1200.0, 20.0, edge_speed);
-constexpr std::array editor_entries{pad_size_setting, pointer_speed_setting, edge_speed_setting};
+constexpr std::array editor_entries{
+    pad_size_setting.described("The side of the camera and pointer pads"),
+    pointer_speed_setting.described("How far the pointer moves for a finger's move"),
+    edge_speed_setting.described("The pointer's speed while held at a pad's edge"),
+};
 
 /// A number of Settings', read through its entry (its default without
 /// preferences, and never outside its range).
@@ -3521,7 +3525,7 @@ bool EditorView::canvas_pinch(const sq::gui::PinchEvent& event) {
 }
 
 sq::SettingSection editor_settings() noexcept {
-    return {.title = "GUI editor", .entries = editor_entries};
+    return {.title = "GUI editor", .entries = editor_entries, .plugin = {}, .id = "gui_editor", .icon = {}};
 }
 
 void EditorScreen::build(sq::gui::LayoutWriter& root) {

@@ -47,9 +47,13 @@ recipe_build() {
   SQ_BUILD_FILE=packages/sqplugin-hello/build.lua sq_android_build "$ROOT" "$here/obj" libsqplugin-hello.so
   mkdir -p "$out"
   cp "$here/obj/libsqplugin-hello.so" "$out/libsqplugin-hello.so"
-  # The entry alone in its dynamic symbols: nothing of its squared or libc++.
+  # The entry alone in its dynamic symbols, with the two squared adds since
+  # squared-core 1.68.0 (its commit and build id, for the loader's warning:
+  # docs/programmer/plugin.md there): nothing of its squared or libc++.
+  # llvm-nm lists them by name.
   local exported= name
+  local wanted="sq_plugin_build_id sq_plugin_entry sq_plugin_squared_commit"
   while read -r _ _ name; do exported="$exported${exported:+ }$name"; done \
     < <("$SQ_LLVM/llvm-nm" -D --defined-only "$out/libsqplugin-hello.so")
-  [ "$exported" = sq_plugin_entry ] || { echo "libsqplugin-hello.so exports more than sq_plugin_entry: $exported" >&2; return 1; }
+  [ "$exported" = "$wanted" ] || { echo "libsqplugin-hello.so exports other than $wanted: $exported" >&2; return 1; }
 }

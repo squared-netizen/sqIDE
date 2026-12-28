@@ -29,11 +29,33 @@ int font_percent = 0;
 std::uint64_t font_generation = 0;
 
 /// Code: the font's size, as the terminal's, and the key row.
+// Settings' cards (squared's settings cards plan, Sprint 5): Code's own,
+// then the native editor's in a card of their own (Jesse's pick, Dec 28: the
+// 15 in one card made a long list). The keys stay code.*, so what was kept
+// is read as before.
+constexpr std::array<std::string_view, 3> font_words{"text", "zoom", "size"};
+constexpr std::array<std::string_view, 2> vim_words{"neovim", "nvim"};
+constexpr std::array<std::string_view, 2> indent_words{"indent", "spaces"};
 constexpr std::array code_entries{
-    code_font,           code_key_row,    code_vim,           code_grid,
-    code_autosave,       code_symbols,    code_tab_width,     code_indent_tabs,
-    code_auto_close,     code_wrap,       code_files_compact, code_completion_place,
-    code_snippet_braces, code_fixes_open, code_problems_tab,
+    code_font.described("Code's text size; a pinch on it keeps this too").found_by(font_words),
+    code_key_row.described("Off for a keyboard that has these keys, such as Clever Keys"),
+    code_vim.described("Off: the native editor's own keys, with no nvim behind it")
+        .found_by(vim_words),
+    code_grid.described("Vim drawn as nvim's own grid, in place of the native editor")
+        .shown_when_on(code_vim.key),
+    code_files_compact,
+    code_completion_place,
+    code_snippet_braces.described("How a snippet's braces are laid out when put in"),
+    code_fixes_open.described("When a line's fixes show"),
+    code_problems_tab.described("The problems list as a tab after the files, else a sheet"),
+};
+constexpr std::array native_entries{
+    code_tab_width.described("Columns a tab takes").found_by(indent_words),
+    code_indent_tabs.found_by(indent_words),
+    code_wrap.described("Off: long lines scroll across"),
+    code_auto_close,
+    code_autosave.described("Saves two seconds after the typing stops"),
+    code_symbols,
 };
 
 /// Code as nvim's terminal grid (Vim keys, and the grid view asked for);
@@ -1026,7 +1048,15 @@ void CodeScreen::build(sq::gui::LayoutWriter& root) {
 }
 
 sq::SettingSection code_settings() noexcept {
-    return {.title = "Code", .entries = code_entries};
+    return {.title = "Code", .entries = code_entries, .plugin = {}, .id = "code", .icon = {}};
+}
+
+sq::SettingSection native_editor_settings() noexcept {
+    return {.title = "Native editor",
+            .entries = native_entries,
+            .plugin = {},
+            .id = "native_editor",
+            .icon = {}};
 }
 
 std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage) {
