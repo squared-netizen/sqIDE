@@ -13,9 +13,15 @@
 --   logcat    the app's log and Android's crash lines
 --   devices   what can be reached, and how to connect
 --   uninstall the app removed
+--   console-start  the debug build installed and started with only its
+--             Console, the App waiting for `app start` (a crash at start
+--             can still be read)
 --   console   a debug build's Console, here in this terminal (sqconsole,
 --             the SDK's, through the bridge file the debug build keeps;
 --             CMD='...' runs one command and exits)
+--
+-- The actions are in group "device" (sqmake 0.14.0; an older sqmake leaves
+-- it out): sqIDE's Home shows them on a Device card.
 --
 -- How the device is reached is the device tool's: settings.device, a
 -- command that answers install APK, run APK PACKAGE, logcat TAG, devices
@@ -52,11 +58,11 @@ function android.verbs(s)
   else
     verb("install", {needs = {apk}, desc = "install " .. name .. ".apk", cmd = {device, "install", apk}})
   end
-  action{name = "logcat", desc = "logcat " .. name, cmd = {device, "logcat", name}}
-  action{name = "devices", desc = "devices", cmd = {device, "devices"}}
+  action{name = "logcat", group = "device", desc = "logcat " .. name, cmd = {device, "logcat", name}}
+  action{name = "devices", group = "device", desc = "devices", cmd = {device, "devices"}}
   if s.bridge then
     local sqconsole = s.sqconsole or "sqconsole"
-    action{name = "console", desc = "console " .. name,
+    action{name = "console", group = "device", desc = "console " .. name,
            call = function()
              local cmd = {sqconsole, "--conf", s.bridge, "--into", "build/pulled"}
              local one = os.getenv("CMD")
@@ -64,14 +70,34 @@ function android.verbs(s)
              return exec(cmd)
            end}
   end
+  if s.package and s.bridge then
+    -- Build console (sqIDE's Build card): the debug build installed and
+    -- started with only its Console (the squared.console_only extra), its
+    -- App waiting for `app start`, so a crash at start can be read and its
+    -- log exported without root.
+    local desc = "install the debug build and start it with only its Console, " ..
+                 "your App waiting for `app start`"
+    if not mode.debug then
+      action{name = "console-start", group = "build", desc = desc,
+             cmd = {"sh", "-c", "echo 'console-start is the debug build: sqmake --debug console-start'; exit 1"}}
+    elseif sqterm then
+      local request = '{"sq": 1, "command": "launch", "args": {"package": "' .. s.package ..
+                      '", "console_only": true}}'
+      action{name = "console-start", group = "build", desc = desc, needs = {apk},
+             cmds = {{"sqterm-install", apk}, {"sqterm-api", request}}}
+    else
+      action{name = "console-start", group = "build", desc = desc, needs = {apk},
+             cmds = {{device, "install", apk}, {device, "console-only", s.package}}}
+    end
+  end
   if s.package then
     if sqterm then
       verb("run", {needs = {apk}, desc = "run " .. s.package,
                    cmds = {{"sqterm-install", apk}, {"sqterm-launch", s.package}}})
-      action{name = "uninstall", desc = "uninstall " .. s.package, cmd = {"sqterm-uninstall", s.package}}
+      action{name = "uninstall", group = "device", desc = "uninstall " .. s.package, cmd = {"sqterm-uninstall", s.package}}
     else
       verb("run", {needs = {apk}, desc = "run " .. s.package, cmd = {device, "run", apk, s.package}})
-      action{name = "uninstall", desc = "uninstall " .. s.package, cmd = {device, "uninstall", s.package}}
+      action{name = "uninstall", group = "device", desc = "uninstall " .. s.package, cmd = {device, "uninstall", s.package}}
     end
   end
 end
