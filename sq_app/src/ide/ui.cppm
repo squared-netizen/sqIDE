@@ -93,6 +93,11 @@ void set_workspace_open(bool open) noexcept;
 /// The open workspace's folder (Home's, once it has read it); empty before.
 [[nodiscard]] const std::string& workspace_path() noexcept;
 void set_workspace_path(std::string path);
+/// The app's home folder (where workspaces are), for short_path.
+void set_home_path(std::string path);
+/// A path as a person reads it: under the home folder, "~/sqgame/player"
+/// rather than the whole /data/user/0/... path; elsewhere, as it is.
+[[nodiscard]] std::string short_path(std::string_view path);
 
 void go_workspaces(sq::Stage& stage);  ///< back to the root
 /// The open workspace closed: none open, the terminal's new sessions in
@@ -215,10 +220,10 @@ private:
     sq::gui::Drawer* left_drawer_ = nullptr;
     sq::gui::Drawer* right_drawer_ = nullptr;
     sq::gui::Button* keyboard_ = nullptr;
-    sq::gui::SheetSlot sheets_;         ///< the open workspace's sheet, or a kit's
-    std::string shown_path_;            ///< the workspace the drawers' cards show
-    sq::gui::Widget* owner_ = nullptr;  ///< the screen's widget (attach)
-    bool custom_right_ = false;         ///< the right drawer holds a screen's own widget
+    sq::gui::SheetSlot sheets_;                 ///< the open workspace's sheet, or a kit's
+    std::string shown_path_;                    ///< the workspace the drawers' cards show
+    sq::gui::Widget* owner_ = nullptr;          ///< the screen's widget (attach)
+    bool custom_right_ = false;                 ///< the right drawer holds a screen's own widget
     std::unique_ptr<sq::gui::Widget> retired_;  ///< the left drawer's last content (refresh)
     static void changed(void* context, sq::gui::Drawer& drawer, bool open) noexcept;
 };

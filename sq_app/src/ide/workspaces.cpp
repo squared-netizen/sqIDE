@@ -626,7 +626,7 @@ void WorkspacesView::show_cards() {
         // A card: its title, then what it is and where, quieter.
         auto card = std::make_unique<sq::gui::Card>(c.title.empty() ? c.id : c.title,
                                                     [this, c] { ask(c); });
-        card->set_lines({std::move(what), c.path});
+        card->set_lines({std::move(what), short_path(c.path)});
         if (c.inside.empty()) {
             list->add(std::move(card))
                 .fill_x()

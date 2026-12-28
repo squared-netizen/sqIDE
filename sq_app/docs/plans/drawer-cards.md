@@ -1,7 +1,7 @@
 # The drawers' cards
 
-Plan, draft 2026-12-26. Part of the task "Make sqIDE usable for working on
-sqgame and player". Not built from until its question is answered.
+Plan, draft 2026-12-26; its question decided 2026-12-28 (below). Part of
+the task "Make sqIDE usable for working on sqgame and player".
 
 ## Jesse's words
 
@@ -48,8 +48,18 @@ to the right tile at the top and thus available globally".
    file tree in the drawer (my pick), the whole-screen Files tab, or only
    the details.
 
+## Decided
+
+2026-12-28, while Jesse was away ("Choose you recommendations unless it
+conflicts with my priorities"): the pick, **the workspace's details and its
+file tree in the drawer**, on every screen. A file tapped opens in Code
+(the Code he set: with or without Vim keys). Paths read from the home
+folder (~/sqgame/player), on the cards and in the drawers.
+
 ## Tasks
 
-- [ ] The card's content made the same on every screen (details, files)
-- [ ] Opening a workspace marks it open before square answers
+- [x] The card's content made the same on every screen (folder, files)
+- [x] Home marks the workspace open when it shows one (sqIDE PR 243)
+- [x] Paths shown from the home folder, not /data/user/0/...
+- [ ] The details beside the folder (title, id, version, template)
 - [ ] Test build for Jesse's phone
