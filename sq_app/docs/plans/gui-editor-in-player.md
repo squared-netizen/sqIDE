@@ -1,7 +1,7 @@
 # The GUI editor for player (and any squared app built in C++)
 
-Plan, draft 2026-12-26. Part of the task "Make sqIDE usable for working on
-sqgame and player". Not built from until its question is answered.
+Plan, draft 2026-12-26; its question decided 2026-12-28 (below). Part of
+the task "Make sqIDE usable for working on sqgame and player".
 
 ## Jesse's words
 
@@ -43,7 +43,22 @@ sqgame and player". Not built from until its question is answered.
    - A read-only preview of the screens built in C++ first, editing later.
    - Both: the preview now, the screens moved over later.
 
+## Decided
+
+2026-12-28, while Jesse was away. His words: "Right now the guieditor is
+unavailable." and "Choose you recommendations unless it conflicts with my
+priorities." So the pick stands: **player's screens move into layout files**,
+one at a time, the model's handlers left in C++. It fits sqgame's order
+(speed, RAM, extensibility, developer ergonomics): a layout file is a
+constant table in read-only data, built as fast as the C++ one, and the
+screens become editable without a recompile of their code. Jesse can change
+this on his return.
+
 ## Tasks
 
-- [ ] Home shows GUI editor for every squared app, New layout when empty
-- [ ] The answer's work, as its own sprint in sqgame's plan
+- [x] Home shows GUI editor for every squared app (built from squared's
+      template, sq/build/template.lua), and New makes the first layout,
+      making sq/layouts/ when the app has none
+- [ ] player's screens as layout files (sqgame): the title, New game, Load,
+      Cartridges, Play and the panes; the debug Console stays C++ (it is
+      only in a debug build)

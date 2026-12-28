@@ -102,6 +102,10 @@ void app_message(sq::Stage& stage, std::string_view session, std::string_view te
 
 /// Whether a workspace has layouts for the editor (sq/layouts/).
 [[nodiscard]] bool has_layouts(const std::string& workspace);
+/// Whether a workspace is a squared app the GUI editor can work on: it has
+/// layouts, or it is built from squared's template (sq/build/template.lua),
+/// where New makes the first.
+[[nodiscard]] bool is_squared_app(const std::string& workspace);
 
 /// The GUI editor's screen: a Table of squared's widgets (the file and
 /// path; the palette; the canvas; what is selected; the tools), the canvas

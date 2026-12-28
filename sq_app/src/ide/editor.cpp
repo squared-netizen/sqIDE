@@ -282,7 +282,8 @@ constexpr sq::gui::Size portrait{360.0F, 760.0F};
 constexpr sq::gui::Size landscape{760.0F, 360.0F};
 /// Sizes: a phone (compact), a small tablet (medium), a big one on its side
 /// (expanded), as squared's size classes have them.
-constexpr std::array<sq::gui::Size, 3> class_sizes{{{360.0F, 760.0F}, {600.0F, 960.0F}, {1280.0F, 800.0F}}};
+constexpr std::array<sq::gui::Size, 3> class_sizes{
+    {{360.0F, 760.0F}, {600.0F, 960.0F}, {1280.0F, 800.0F}}};
 
 /// A preview's screen: its size (in dp, as a phone's or a tablet's window) and
 /// the size classes that size has, so a layout's "when" shows as it would there.
@@ -386,6 +387,31 @@ bool has_layouts(const std::string& workspace) {
            fs::is_directory(sq::gui::layouts_home(workspace) / "layouts", error);
 }
 
+bool is_squared_app(const std::string& workspace) {
+    std::error_code error;
+    return !workspace.empty() &&
+           (has_layouts(workspace) ||
+            fs::is_regular_file(fs::path(workspace) / "sq" / "build" / "template.lua", error));
+}
+
+namespace {
+
+/// The layouts folder made for an app that has none, so New can make its
+/// first: sq/layouts in a template's app (sq/build is there, and the
+/// template reads sq/layouts), else sq_app/layouts (the older shape).
+/// Empty when it could not be made.
+std::string make_layouts_folder(const std::string& workspace) {
+    std::error_code error;
+    const fs::path root(workspace);
+    const fs::path folder = fs::is_directory(root / "sq" / "build", error)
+                                ? root / "sq" / "layouts"
+                                : root / "sq_app" / "layouts";
+    fs::create_directories(folder, error);
+    return error ? std::string() : folder.string();
+}
+
+}  // namespace
+
 // ---- the model's part: sqgui's edits ------------------------------------------------------------
 
 void Editor::go_to(std::string_view request) {
@@ -451,8 +477,7 @@ void Editor::describe(sq::messaging::Telegraph& t, std::string_view request) {
     for (const char c : request) {
         quoted += c == '\'' ? std::string("''") : std::string(1, c);
     }
-    const std::string expr =
-        "luaeval('require(\"sqide\").describe_json(_A)', '" + quoted + "')";
+    const std::string expr = "luaeval('require(\"sqide\").describe_json(_A)', '" + quoted + "')";
     std::string command = "cd " + shell_quoted(workspace) + " && ";
     for (const std::string& e : environment(places_)) {
         const std::size_t eq = e.find('=');
@@ -603,7 +628,8 @@ public:
             for (std::size_t k = 0; k < o.size_views_.size(); ++k) {
                 const float x = w * static_cast<float>(k);
                 const float name = o.size_labels_[k]->preferred_size(painter, skin).height;
-                o.size_labels_[k]->set_bounds(x + gap, 0.0F, std::max(0.0F, w - (2.0F * gap)), name);
+                o.size_labels_[k]->set_bounds(x + gap, 0.0F, std::max(0.0F, w - (2.0F * gap)),
+                                              name);
                 o.size_views_[k]->set_bounds(x + gap, name, std::max(0.0F, w - (2.0F * gap)),
                                              std::max(0.0F, height() - name));
                 o.size_labels_[k]->validate_layout(painter, skin);
@@ -634,21 +660,21 @@ public:
         o.zoom_button_->set_bounds(o.camera_->x() + side + gap, top + side - toggle, toggle,
                                    toggle);
         // Each pad named at its top left; the problems over the preview.
-        for (const auto& [label, pad] : {std::pair{o.camera_name_, static_cast<sq::gui::Widget*>(o.camera_)},
-                                          std::pair{o.pointer_name_, static_cast<sq::gui::Widget*>(o.pad_)}}) {
+        for (const auto& [label, pad] :
+             {std::pair{o.camera_name_, static_cast<sq::gui::Widget*>(o.camera_)},
+              std::pair{o.pointer_name_, static_cast<sq::gui::Widget*>(o.pad_)}}) {
             const sq::gui::Size size = label->preferred_size(painter, skin);
             label->set_bounds(pad->x() + 6.0F, pad->y() + 4.0F, size.width, size.height);
         }
         o.problems_->set_bounds(margin, margin, std::max(0.0F, width() - (2.0F * margin)),
                                 std::max(0.0F, height() - (2.0F * margin)));
-        for (sq::gui::Widget* part : {static_cast<sq::gui::Widget*>(o.view_),
-                                      static_cast<sq::gui::Widget*>(o.camera_),
-                                      static_cast<sq::gui::Widget*>(o.pad_),
-                                      static_cast<sq::gui::Widget*>(o.camera_name_),
-                                      static_cast<sq::gui::Widget*>(o.pointer_name_),
-                                      static_cast<sq::gui::Widget*>(o.lock_button_),
-                                      static_cast<sq::gui::Widget*>(o.zoom_button_),
-                                      static_cast<sq::gui::Widget*>(o.problems_)}) {
+        for (sq::gui::Widget* part :
+             {static_cast<sq::gui::Widget*>(o.view_), static_cast<sq::gui::Widget*>(o.camera_),
+              static_cast<sq::gui::Widget*>(o.pad_), static_cast<sq::gui::Widget*>(o.camera_name_),
+              static_cast<sq::gui::Widget*>(o.pointer_name_),
+              static_cast<sq::gui::Widget*>(o.lock_button_),
+              static_cast<sq::gui::Widget*>(o.zoom_button_),
+              static_cast<sq::gui::Widget*>(o.problems_)}) {
             part->invalidate_layout();
             part->validate_layout(painter, skin);
         }
@@ -833,8 +859,8 @@ void EditorView::show_texts() {
         now.push_back(k < lines.size() ? lines[k] : std::string());
     }
     const bool bad = message_bad_ && !preview_ && !sizes_;
-    now.push_back(sizes_ ? std::string("Sizes: a phone, a small tablet, a big one, as the app "
-                                       "shows them. Back to edit.")
+    now.push_back(sizes_     ? std::string("Sizes: a phone, a small tablet, a big one, as the app "
+                                           "shows them. Back to edit.")
                   : preview_ ? std::string("Preview: as the app shows it. Back to edit.")
                              : message_);
     now.emplace_back(bad ? "bad" : "");
@@ -867,9 +893,11 @@ void EditorView::show_problems() {
     auto lines = std::make_unique<sq::gui::Table>();
     const auto& problems = book_.problems();
     if (!layout_ && book_.size() == 0 && problems.empty()) {
-        lines->add(std::make_unique<sq::gui::Label>("No layouts in sq/layouts/"))
-            .fill_x()
-            .grow_x();
+        auto none = std::make_unique<sq::gui::Label>(
+            "No layouts yet. New, in the menu, makes the first in sq/layouts/; "
+            "the build turns each into C++ (sqgui-gen).");
+        none->set_overflow(sq::gui::TextOverflow::wrap);
+        lines->add(std::move(none)).fill_x().grow_x();
         lines->row();
     }
     if (!layout_) {
@@ -883,8 +911,7 @@ void EditorView::show_problems() {
 }
 
 sq::gui::Rectangle EditorView::view_rect() const noexcept {
-    return {canvas_->x() + view_->x(), canvas_->y() + view_->y(), view_->width(),
-            view_->height()};
+    return {canvas_->x() + view_->x(), canvas_->y() + view_->y(), view_->width(), view_->height()};
 }
 
 void EditorView::palette_tapped(std::size_t i) {
@@ -946,19 +973,17 @@ void EditorView::palette_dragged(void* context, sq::gui::Widget& pressed, float 
 // -----------------------------------------------------------------------------------
 
 EditorView::EditorView(sq::Stage& stage)
-    : stage_(stage),
-      drawers_(stage),
-      workspace_(editor_workspace) {
+    : stage_(stage), drawers_(stage), workspace_(editor_workspace) {
     // The Table, then the canvas over its slot, the overlay, the drawers.
     holder_ = &static_cast<sq::gui::MarginContainer&>(
         add_actor(std::make_unique<sq::gui::MarginContainer>()));
     auto canvas = std::make_unique<Canvas>(*this);
     view_ = &static_cast<sq::gui::LayoutView&>(
         canvas->add_actor(std::make_unique<sq::gui::LayoutView>()));
-    camera_ = &static_cast<sq::gui::Joystick&>(
-        canvas->add_actor(std::make_unique<sq::gui::Joystick>()));
-    pad_ = &static_cast<sq::gui::TrackPad&>(
-        canvas->add_actor(std::make_unique<sq::gui::TrackPad>()));
+    camera_ =
+        &static_cast<sq::gui::Joystick&>(canvas->add_actor(std::make_unique<sq::gui::Joystick>()));
+    pad_ =
+        &static_cast<sq::gui::TrackPad&>(canvas->add_actor(std::make_unique<sq::gui::TrackPad>()));
     // The pads' names, and the file's problems, over them.
     const auto name = [&canvas](std::string text) {
         auto label = std::make_unique<sq::gui::Label>(std::move(text));
@@ -1590,8 +1615,8 @@ void EditorView::paint_handles(sq::gui::Painter& painter, const sq::gui::Skin& s
     painter.draw_text(label, chip.x + margin, chip.y + (margin * 0.5F), skin.text);
 }
 
-void EditorView::paint_overlay(sq::gui::Painter& painter, const sq::gui::Skin& skin,
-                               float stage_x, float stage_y) const {
+void EditorView::paint_overlay(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
+                               float stage_y) const {
     const sq::gui::Rectangle preview = view_rect();
     if (sizes_) {
         return;  // the three sizes: nothing of editing over them
@@ -1610,8 +1635,7 @@ void EditorView::paint_overlay(sq::gui::Painter& painter, const sq::gui::Skin& s
         const sq::gui::Rectangle at{drag_x_ - (chip.width * 0.5F),
                                     drag_y_ - chip.height - (margin * 2.0F), chip.width,
                                     chip.height};
-        painter.fill_rectangle({stage_x + at.x, stage_y + at.y, at.width, at.height},
-                               skin.accent);
+        painter.fill_rectangle({stage_x + at.x, stage_y + at.y, at.width, at.height}, skin.accent);
         const std::string label =
             dragged_ ? std::string(palette_.entries[*dragged_].label)
                      : std::string(sq::gui::node_type_name(layout_->nodes()[*grabbed_].type));
@@ -1731,7 +1755,8 @@ void EditorView::open_properties() {
         case NodeType::choice: {
             // Its items, one a line in the layout: here "Off, On".
             std::string items(layout_->text(n.text));
-            for (std::size_t at = items.find('\n'); at != std::string::npos; at = items.find('\n', at)) {
+            for (std::size_t at = items.find('\n'); at != std::string::npos;
+                 at = items.find('\n', at)) {
                 items.replace(at, 1, ", ");
             }
             add("items", items);
@@ -1768,11 +1793,10 @@ void EditorView::open_properties() {
                : a == sq::gui::Alignment::end ? "end"
                                               : "center";
     };
-    cell("align", n.align_x == sq::gui::Alignment::center && n.align_y == sq::gui::Alignment::center
-                      ? ""
-                  : n.align_y == sq::gui::Alignment::center
-                      ? name(n.align_x)
-                      : name(n.align_x) + " " + name(n.align_y));
+    cell("align",
+         n.align_x == sq::gui::Alignment::center && n.align_y == sq::gui::Alignment::center ? ""
+         : n.align_y == sq::gui::Alignment::center ? name(n.align_x)
+                                                   : name(n.align_x) + " " + name(n.align_y));
     open_sheet("Properties  |  " + path_, path_);
 }
 
@@ -1861,6 +1885,12 @@ void EditorView::new_make(void* context, std::string name, std::string_view kind
     // sqgui new NAME KIND SHAPE: it says why a name will not do (the bar
     // shows it); once made, it is opened.
     self.open_after_ = name;
+    // An app's first layout: its folder made first (sqgui new needs one).
+    if (!has_layouts(self.workspace_) && make_layouts_folder(self.workspace_).empty()) {
+        self.message_ = "could not make the layouts folder (sq/layouts/)";
+        self.message_bad_ = true;
+        return;
+    }
     self.ask_sqgui({"new", std::move(name), std::string(kind), std::string(shape)});
 }
 
@@ -2075,13 +2105,14 @@ void EditorView::save_properties() {
         const std::size_t node = view_->selected();
         if (const auto marker = help_beside(node)) {
             const std::string at = layout_path(*layout_, *marker);
-            edits.push_back(f.value.empty()
-                                ? std::vector<std::string>{"remove", at}
-                                : std::vector<std::string>{"set", at + ".text", json_string(f.value)});
+            edits.push_back(f.value.empty() ? std::vector<std::string>{"remove", at}
+                                            : std::vector<std::string>{"set", at + ".text",
+                                                                       json_string(f.value)});
         } else if (const std::size_t open = sheet_path_.rfind('['); open != std::string::npos) {
             // After the widget in its list: its index, one on.
             const std::size_t index = std::stoul(sheet_path_.substr(open + 1));
-            edits.push_back({"insert", sheet_path_.substr(0, open) + "[" + std::to_string(index + 1) + "]",
+            edits.push_back({"insert",
+                             sheet_path_.substr(0, open) + "[" + std::to_string(index + 1) + "]",
                              "{\"type\": \"help\", \"text\": " + json_string(f.value) + "}"});
         }
     }
@@ -2155,9 +2186,7 @@ void EditorView::use_grid(Tool tool) {
     const Layout::Nodes nodes = layout_->nodes();
     constexpr std::string_view space = R"({"type": "space"})";
     const auto is_space = [&](std::size_t n) { return nodes[n].type == NodeType::space; };
-    const auto cell = [&](std::size_t r, std::size_t c) {
-        return indexed(indexed(g->rows, r), c);
-    };
+    const auto cell = [&](std::size_t r, std::size_t c) { return indexed(indexed(g->rows, r), c); };
     switch (tool) {
         case Tool::add_row: {
             // Below this one, as many empty cells as it has.
@@ -2196,8 +2225,8 @@ void EditorView::use_grid(Tool tool) {
                     continue;  // a shorter row: nothing there
                 }
                 if (!is_space(g->cells[r][g->column])) {
-                    message_ = "only an empty column goes: " + cell(r, g->column) +
-                               " is not a Space";
+                    message_ =
+                        "only an empty column goes: " + cell(r, g->column) + " is not a Space";
                     message_bad_ = true;
                     return;
                 }
@@ -2223,14 +2252,14 @@ std::vector<std::string> EditorView::suggestions(std::string_view key) const {
     };
     if (f.cell) {
         const std::array<std::string_view, 4> none{};
-        const auto& words = f.key == "pad"    ? std::array<std::string_view, 4>{"4", "8", "16", "24"}
-                            : f.key == "span" ? std::array<std::string_view, 4>{"2", "3", "4", ""}
-                            : f.key == "align"
-                                ? std::array<std::string_view, 4>{"start", "center", "end",
-                                                                  "start start"}
-                            : f.key == "grow" || f.key == "fill"
-                                ? std::array<std::string_view, 4>{"both", "x", "y", ""}
-                                : none;
+        const auto& words =
+            f.key == "pad"    ? std::array<std::string_view, 4>{"4", "8", "16", "24"}
+            : f.key == "span" ? std::array<std::string_view, 4>{"2", "3", "4", ""}
+            : f.key == "align"
+                ? std::array<std::string_view, 4>{"start", "center", "end", "start start"}
+            : f.key == "grow" || f.key == "fill"
+                ? std::array<std::string_view, 4>{"both", "x", "y", ""}
+                : none;
         for (const std::string_view w : words) {
             if (!w.empty()) {
                 offer(std::string(w));
@@ -2318,9 +2347,8 @@ std::expected<std::vector<std::vector<std::string>>, std::string> EditorView::ce
     }
     if (f.key == "span") {
         unsigned span = 1;
-        if (!v.empty() &&
-            (std::from_chars(v.data(), v.data() + v.size(), span).ec != std::errc() || span < 1 ||
-             span > 255)) {
+        if (!v.empty() && (std::from_chars(v.data(), v.data() + v.size(), span).ec != std::errc() ||
+                           span < 1 || span > 255)) {
             return std::unexpected("the columns it takes, 1 to 255");
         }
         if (span <= 1) {
@@ -2731,15 +2759,18 @@ void EditorView::show_model() {
         const std::size_t users = users_of(e.name).size();
         auto card = std::make_unique<sq::gui::Table>();
         const auto line_of = [&](std::unique_ptr<sq::gui::Widget> w) {
-            card->add(std::move(w)).fill_x().grow_x().pad(sq::gui::Insets{.left = 8.0F, .right = 8.0F});
+            card->add(std::move(w))
+                .fill_x()
+                .grow_x()
+                .pad(sq::gui::Insets{.left = 8.0F, .right = 8.0F});
             card->row();
         };
         line_of(std::make_unique<sq::gui::Label>(e.name));
         line_of(quiet(address_line(e)));
-        line_of(quiet((users == 0 ? std::string("no widget here binds it")
-                                  : std::to_string(users) + " widget" + (users == 1 ? "" : "s") +
-                                        " here") +
-                      (e.note.empty() ? "" : "  |  " + e.note)));
+        line_of(quiet(
+            (users == 0 ? std::string("no widget here binds it")
+                        : std::to_string(users) + " widget" + (users == 1 ? "" : "s") + " here") +
+            (e.note.empty() ? "" : "  |  " + e.note)));
         if (types_for_ == e.name) {
             for (const std::string& t : types_) {
                 line_of(std::make_unique<sq::gui::Label>(t));
@@ -2768,12 +2799,13 @@ void EditorView::show_model() {
             close_drawer();
         })));
         const std::size_t card_index = *model_card_;
-        static_cast<void>(buttons->add(std::make_unique<sq::gui::Button>("Types", [this, card_index] {
-            if (card_index < book_.schema().names.size()) {
-                ask_types(book_.schema().names[card_index]);
-                model_dirty_ = true;
-            }
-        })));
+        static_cast<void>(
+            buttons->add(std::make_unique<sq::gui::Button>("Types", [this, card_index] {
+                if (card_index < book_.schema().names.size()) {
+                    ask_types(book_.schema().names[card_index]);
+                    model_dirty_ = true;
+                }
+            })));
         static_cast<void>(buttons->add(std::make_unique<sq::gui::Button>("Close", [this] {
             model_card_.reset();
             model_dirty_ = true;
@@ -2865,8 +2897,8 @@ void EditorView::ask_types(const sq::gui::NameEntry& entry) {
     types_ = {"asking clangd (Code's neovim) ..."};
     const std::string request =
         "{\"workspace\": " + json_string(workspace_) + ", \"file\": " + json_string(at->first) +
-        ", \"line\": " + std::to_string(at->second) + ", \"address\": " +
-        json_string(entry.name) + ", \"element\": " + json_string(entry.list) + "}";
+        ", \"line\": " + std::to_string(at->second) + ", \"address\": " + json_string(entry.name) +
+        ", \"element\": " + json_string(entry.list) + "}";
     static_cast<void>(stage_.telegraph().do_(addresses::describe, std::string_view(request)));
 }
 
@@ -3027,8 +3059,8 @@ void EditorView::drop(const Kind& kind, Drop at) {
         request({"insert", to, "[" + std::string(kind.json) + "]"}, indexed(to, 0));
         return;
     }
-    const std::string to = indexed(split->first, split->second +
-                                                     (at.where == Drop::Where::after ? 1 : 0));
+    const std::string to =
+        indexed(split->first, split->second + (at.where == Drop::Where::after ? 1 : 0));
     request({"insert", to, std::string(kind.json)}, to);
 }
 
@@ -3106,13 +3138,14 @@ void EditorView::move_to(std::size_t node, Drop at) {
             return;
         }
         sq::data::JsonValue::Object kept = *object->object_if();
-        for (const std::string_view key : {"grow", "grow_x", "grow_y", "fill", "fill_x", "fill_y",
-                                           "pad", "span", "align"}) {
+        for (const std::string_view key :
+             {"grow", "grow_x", "grow_y", "fill", "fill_x", "fill_y", "pad", "span", "align"}) {
             if (const auto found = kept.find(key); found != kept.end()) {
                 kept.erase(found);
             }
         }
-        const sq::data::JsonWriteResult json = sq::data::write_json(sq::data::JsonValue(std::move(kept)));
+        const sq::data::JsonWriteResult json =
+            sq::data::write_json(sq::data::JsonValue(std::move(kept)));
         if (!json.has_value()) {
             return;
         }
@@ -3486,7 +3519,6 @@ bool EditorView::canvas_pinch(const sq::gui::PinchEvent& event) {
     }
     return false;
 }
-
 
 sq::SettingSection editor_settings() noexcept {
     return {.title = "GUI editor", .entries = editor_entries};
