@@ -210,6 +210,7 @@ void PluginCatalog::reload() {
     std::vector<sq::PluginName> plugins =
         PluginLibraries::the().all_off() ? std::vector<sq::PluginName>{} : settings_->plugins();
     PluginLibraries::the().load(plugins);  // the imported ones' libraries
+    describe_failed_.clear();              // changed or turned on: each asked again
     ask(std::move(plugins));
 }
 
@@ -344,9 +345,17 @@ void PluginCatalog::ask(std::vector<sq::PluginName> plugins) {
     pending_ = answer;
     std::vector<std::pair<std::string, std::string>> undeclared;  // id, program
     for (const sq::PluginName& plugin : plugins) {
-        if (plugin.declares.is_null()) {
-            undeclared.emplace_back(plugin.id, plugin.program);
+        if (!plugin.declares.is_null()) {
+            continue;
         }
+        // One that failed earlier is not waited for again: its reason stands.
+        if (const auto failed = std::ranges::find(describe_failed_, plugin.id,
+                                                  &std::pair<std::string, std::string>::first);
+            failed != describe_failed_.end()) {
+            answer->failures.push_back(failed->second);
+            continue;
+        }
+        undeclared.emplace_back(plugin.id, plugin.program);
     }
     answer->plugins = std::move(plugins);
     // The workspace's own, after: read here, as they are small (none while
@@ -367,6 +376,7 @@ void PluginCatalog::ask(std::vector<sq::PluginName> plugins) {
             if (!described.has_value()) {
                 const auto at = std::ranges::find(answer->plugins, id, &sq::PluginName::id);
                 answer->failures.push_back(failed(at->title, described.error()));
+                answer->failed.emplace_back(id, answer->failures.back());
                 continue;
             }
             answer->described.emplace_back(id, sq::tool::declared(*described));
@@ -380,6 +390,9 @@ bool PluginCatalog::follow() {
         return false;
     }
     const std::shared_ptr<Answer> answer = std::exchange(pending_, nullptr);
+    for (auto& failed : answer->failed) {
+        describe_failed_.push_back(std::move(failed));
+    }
     // What the programs that declared nothing said: kept, so later launches
     // ask nothing, and taken now.
     for (auto& [id, declares] : answer->described) {

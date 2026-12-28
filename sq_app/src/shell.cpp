@@ -170,16 +170,20 @@ Shell::Session& Shell::add() {
     return *sessions_.back();
 }
 
-void Shell::spawn(sq::messaging::Telegraph& t, Session& session, std::string_view command) {
+void Shell::spawn(sq::messaging::Telegraph& t, Session& session, std::string_view command,
+                  std::string_view program) {
     session.pty = sq::term::Pty{};
     session.completed = false;
-    const std::string name = program_.substr(program_.rfind('/') + 1);
+    session.login = command.empty() && program.empty();
+    session.started = std::chrono::steady_clock::now();
+    const std::string runs = program.empty() ? program_ : std::string(program);
+    const std::string name = runs.substr(runs.rfind('/') + 1);
     session.label = command.empty() ? name : std::string(command);
     // A login shell, or the shell running the command (a login one, zsh's:
     // its profile sets what the command needs, $PATH and the rest).
     std::array<std::string_view, 3> arguments{};
     std::size_t count = 0;
-    if (have_zsh_) {
+    if (have_zsh_ && program.empty()) {
         arguments[count++] = "-l";  // it reads $PREFIX/etc/zprofile and ~/.zprofile too
     }
     if (!command.empty()) {
@@ -192,7 +196,7 @@ void Shell::spawn(sq::messaging::Telegraph& t, Session& session, std::string_vie
         !start_in_.empty() && std::filesystem::is_directory(start_in_, missing) ? start_in_
                                                                                : places_.home;
     const sq::term::PtyConfig config{
-        .program = program_,
+        .program = runs,
         .arguments = std::span<const std::string_view>(arguments.data(), count),
         .environment = std::span(environment_.data(), environment_count_),
         .directory = folder,
@@ -414,6 +418,21 @@ void Shell::ended(sq::messaging::Telegraph& t, Session& session) {
     } else {
         n = std::snprintf(line.data(), line.size(),
                           "\r\n[Process completed (code %d) - press Enter]", exit ? exit->code : 0);
+    }
+    // zsh that could not even start (127 at once: the pty said why above,
+    // as after a reinstall on Jesse's phone, 2026-12-28): Android's sh in
+    // its place, so the terminal is still usable; a new session tries zsh.
+    if (session.login && have_zsh_ && exit && exit->signal == 0 && exit->code == 127 &&
+        std::chrono::steady_clock::now() - session.started < std::chrono::seconds(3)) {
+        session.terminal.feed("\r\n[" + places_.name +
+                              ": zsh did not start (why is above). This is Android's sh in its "
+                              "place; a new session tries zsh again.]\r\n");
+        spawn(t, session, {}, android_shell);
+        publish_list(t);
+        if (&session == &shown()) {
+            publish(t);
+        }
+        return;
     }
     session.terminal.feed(std::string_view{line.data(), static_cast<std::size_t>(n > 0 ? n : 0)});
     session.completed = true;

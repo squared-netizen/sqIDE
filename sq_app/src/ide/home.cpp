@@ -11,6 +11,11 @@ namespace sqide {
 
 namespace {
 
+/// `n` and its word: "1 step", "2 steps".
+[[nodiscard]] std::string count_of(std::size_t n, std::string_view one, std::string_view many) {
+    return std::to_string(n) + " " + std::string(n == 1 ? one : many);
+}
+
 constexpr float margin = 16.0F;
 
 /// A verb's button: what it says.
@@ -627,7 +632,14 @@ void HomeView::show_state() {
             plain ? run_state_ : "failed (" + std::to_string(run_status_) + ")";
         run_card_->set_title(run_title_ + ": " + said);
         std::vector<std::string> lines;
-        if (all_.steps() > 0) {
+        if (all_.steps() > 0 && run_state_ == "done" && all_.step() < all_.steps()) {
+            // sqmake counts only the steps it runs, out of all of them: "[1/700]"
+            // then done is one step run and the rest already up to date, not a
+            // build that stopped (Jesse's player build, 2026-12-28).
+            const std::size_t current = all_.steps() - all_.step();
+            lines.push_back(count_of(all_.step(), "step", "steps") + " ran; " +
+                            std::to_string(current) + " were already up to date");
+        } else if (all_.steps() > 0) {
             lines.push_back("step " + std::to_string(all_.step()) + " of " +
                             std::to_string(all_.steps()));
         }
