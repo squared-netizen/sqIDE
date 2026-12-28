@@ -289,7 +289,45 @@ std::vector<sq::PluginName> workspace_plugins(const std::string& root,
     return out;
 }
 
+/// The plugins for a workspace: its own, then those of each workspace that
+/// holds it, nearest first (the player inside sqgame gets sqgame's: Jesse,
+/// Dec 24, "their relationship ia inheritance"). An id met again is the
+/// nearer one's. A holder is a folder above with an SQ-INF/manifest.json.
+std::vector<sq::PluginName> plugins_for(const std::string& root,
+                                        std::vector<std::string>& failures) {
+    std::vector<sq::PluginName> out = workspace_plugins(root, failures);
+    if (root.empty()) {
+        return out;
+    }
+    std::error_code error;
+    std::filesystem::path at = std::filesystem::path(root).lexically_normal();
+    if (!at.has_filename()) {
+        at = at.parent_path();  // a trailing slash
+    }
+    for (std::filesystem::path up = at.parent_path(); !up.empty() && up != at;
+         at = up, up = up.parent_path()) {
+        if (!std::filesystem::is_regular_file(up / "SQ-INF" / "manifest.json", error)) {
+            continue;
+        }
+        std::vector<std::string> theirs;
+        for (sq::PluginName& held : workspace_plugins(up.string(), theirs)) {
+            if (std::ranges::find(out, held.id, &sq::PluginName::id) == out.end()) {
+                out.push_back(std::move(held));
+            }
+        }
+        for (std::string& failure : theirs) {
+            failures.push_back(up.filename().string() + "/" + failure);
+        }
+    }
+    return out;
+}
+
 }  // namespace
+
+std::vector<sq::PluginName> PluginCatalog::workspace_plugins_for(
+    const std::string& root, std::vector<std::string>& failures) {
+    return plugins_for(root, failures);
+}
 
 void PluginCatalog::set_workspace(std::string_view root) {
     if (root == workspace_) {
@@ -313,9 +351,9 @@ void PluginCatalog::ask(std::vector<sq::PluginName> plugins) {
     answer->plugins = std::move(plugins);
     // The workspace's own, after: read here, as they are small (none while
     // every plugin is off).
-    for (sq::PluginName& own :
-         PluginLibraries::the().all_off() ? std::vector<sq::PluginName>{}
-                                          : workspace_plugins(workspace_, answer->failures)) {
+    for (sq::PluginName& own : PluginLibraries::the().all_off()
+                                   ? std::vector<sq::PluginName>{}
+                                   : plugins_for(workspace_, answer->failures)) {
         answer->plugins.push_back(std::move(own));
     }
     if (undeclared.empty()) {

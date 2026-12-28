@@ -19,12 +19,12 @@ namespace {
 
 int failures = 0;
 
-#define CHECK(...)                                                              \
-    do {                                                                        \
-        if (!(__VA_ARGS__)) {                                                   \
+#define CHECK(...)                                                                  \
+    do {                                                                            \
+        if (!(__VA_ARGS__)) {                                                       \
             std::fprintf(stderr, "walk_test.cpp:%d: %s\n", __LINE__, #__VA_ARGS__); \
-            ++failures;                                                         \
-        }                                                                       \
+            ++failures;                                                             \
+        }                                                                           \
     } while (false)
 
 namespace fs = std::filesystem;
@@ -63,6 +63,31 @@ int main() {
     CHECK(sqide::is_squared_app(bare.string()));
     CHECK(!sqide::has_layouts(bare.string()));
     CHECK(!sqide::is_squared_app(fresh("plain").string()));
+
+    // A workspace held by another (the player inside sqgame) gets the
+    // holder's plugins too, after its own; an id it has itself stays its own.
+    const fs::path game = fresh("game");
+    const std::string plugin_manifest =
+        R"({"consumers": {"squared": {"plugin": {"program": "PROGRAM"},)"
+        R"( "declares": {"commands": []}}}})";
+    const auto plugin = [&](const fs::path& at, std::string_view program) {
+        std::string m = plugin_manifest;
+        m.replace(m.find("PROGRAM"), 7, program);
+        write(at / "SQ-INF" / "manifest.json", m);
+    };
+    write(game / "SQ-INF" / "manifest.json", R"({"id": "game"})");
+    plugin(game / "plugins" / "plugin.game", "game-tool");
+    plugin(game / "plugins" / "plugin.shared", "outer-tool");
+    const fs::path held = game / "player";
+    write(held / "SQ-INF" / "manifest.json", R"({"id": "player"})");
+    plugin(held / "plugins" / "plugin.shared", "inner-tool");
+    std::vector<std::string> unread;
+    const auto found = sqide::PluginCatalog::workspace_plugins_for(held.string(), unread);
+    CHECK(found.size() == 2);
+    CHECK(found.size() == 2 && found[0].id == "plugin.shared" && found[0].program == "inner-tool");
+    CHECK(found.size() == 2 && found[1].id == "plugin.game" && found[1].program == "game-tool");
+    CHECK(unread.empty());
+    CHECK(sqide::PluginCatalog::workspace_plugins_for(game.string(), unread).size() == 2);
 
     sqide::set_editor_workspace(app_dir.string());
 
