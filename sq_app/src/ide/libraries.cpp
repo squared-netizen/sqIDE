@@ -124,12 +124,18 @@ bool PluginLibraries::load_one(const sq::PluginName& plugin) {
         return false;
     }
     std::string detail;
+    std::string warning;
     const sq::plugin::PluginResult<sq::plugin::Library*> got =
-        sq::plugin::load(path_of(prefix_, plugin.library), &detail);
+        sq::plugin::load(path_of(prefix_, plugin.library), &detail, &warning);
     if (!got.has_value()) {
         say(why_not(got.error(), plugin.title, plugin.library, detail));
         marker_->started();
         return false;
+    }
+    if (!warning.empty()) {
+        // Loaded, but built from another squared (docs/plans/versions.md in
+        // squared's repository: "Load with a warning").
+        say(std::format("{}'s library: {}", plugin.title, warning));
     }
     loaded_.push_back(
         {.id = plugin.id, .title = plugin.title, .package = plugin.library, .library = *got});
