@@ -6,160 +6,27 @@ import sq.gui;
 import sq.preferences;
 import sq.stage;
 
+namespace sq
+{
+/// The cards screen's view (settings.cpp): the Settings' friend.
+class CardsView;
+} // namespace sq
+
 export namespace sq
 {
 
-/** @brief What a setting's entry shows, and what it writes to its key. */
-enum class SettingType : std::uint8_t {
-    toggle, ///< on or off: a check box; true or false
-    number, ///< a value in a range: a slider; a number
-    choice, ///< one of `choices`: a box that opens their list (gui::Choice); the choice's text
-    text,   ///< a line of text: a field, written when the edit is finished; text
-    action, ///< a button that calls the app (`act`); no key
-};
-
 /**
- * @brief One setting on the screen: its preferences key, its label, what it
- * shows. Constant data, as an app declares its sections, made by the
- * factories below:
- *
- * ```cpp
- * constexpr std::array<std::string_view, 3> bells{ "off", "flash", "vibrate" };
- * constexpr std::array terminal{
- *     sq::SettingEntry::number( "terminal.scrollback", "Scrollback", 100, 100000, 100, 5000 ),
- *     sq::SettingEntry::choice( "terminal.bell", "Bell", bells, "flash" ),
- * };
- * ```
+ * @brief The settings' declarations, which sq.preferences keeps
+ * (preferences/declaration.cppm), by the names apps have used: one setting
+ * (`SettingEntry`, its key, label, type, default, range and choices) and a
+ * card of them (`SettingSection`, a card's title, entries and plugin).
+ * Declared once, a setting is read by its key alone
+ * (`Preferences::get_number( "code.tab_width" )`).
  */
-struct SettingEntry final
-{
-        [[nodiscard]] static constexpr SettingEntry
-        toggle( std::string_view key, std::string_view label, bool fallback = false ) noexcept
-        {
-            SettingEntry e;
-            e.key = key;
-            e.label = label;
-            e.type = SettingType::toggle;
-            e.fallback = fallback ? 1.0 : 0.0;
-            return e;
-        }
-        [[nodiscard]] static constexpr SettingEntry number( std::string_view key,
-                                                            std::string_view label, double least,
-                                                            double most, double step,
-                                                            double fallback ) noexcept
-        {
-            SettingEntry e;
-            e.key = key;
-            e.label = label;
-            e.type = SettingType::number;
-            e.least = least;
-            e.most = most;
-            e.step = step;
-            e.fallback = fallback;
-            return e;
-        }
-        [[nodiscard]] static constexpr SettingEntry
-        choice( std::string_view key, std::string_view label,
-                std::span<const std::string_view> choices, std::string_view fallback ) noexcept
-        {
-            SettingEntry e;
-            e.key = key;
-            e.label = label;
-            e.type = SettingType::choice;
-            e.choices = choices;
-            e.text_fallback = fallback;
-            return e;
-        }
-        [[nodiscard]] static constexpr SettingEntry text( std::string_view key,
-                                                          std::string_view label,
-                                                          std::string_view fallback = {} ) noexcept
-        {
-            SettingEntry e;
-            e.key = key;
-            e.label = label;
-            e.type = SettingType::text;
-            e.text_fallback = fallback;
-            return e;
-        }
-        [[nodiscard]] static constexpr SettingEntry action( std::string_view label,
-                                                            void ( *act )( void *context ) noexcept,
-                                                            void *context = nullptr ) noexcept
-        {
-            SettingEntry e;
-            e.label = label;
-            e.type = SettingType::action;
-            e.act = act;
-            e.context = context;
-            return e;
-        }
-
-        /**
-         * @name Its value, read and kept
-         *
-         * The one place a setting's default, range and choices are said: the
-         * Settings screen reads and keeps values through these, and so does
-         * the app, so the two never disagree. Declare the entry once, as a
-         * constant, and read it where the value is used:
-         *
-         * ```cpp
-         * constexpr auto tab_width = sq::SettingEntry::number( "code.tab_width", "Tab width", 1, 8, 1, 4 );
-         * view.set_tab_width( tab_width.get_number( kept ) ); // 4 when nothing is kept, never 0 or 9
-         * ```
-         *
-         * A null `preferences` (an app whose preferences did not open) reads
-         * the default. A value equal to the default is not kept: the key is
-         * reset, so settings.json holds only what the person changed, and a
-         * later default reaches everyone who never changed it.
-         */
-        ///@{
-        /** @brief A toggle's: kept, or the default. */
-        [[nodiscard]] bool get_bool( const preferences::Preferences *preferences ) const noexcept;
-        /** @brief A number's: kept, or the default; always within `least` to `most`. */
-        [[nodiscard]] double
-        get_number( const preferences::Preferences *preferences ) const noexcept;
-        /**
-         * @brief A choice's: one of `choices` (a view into them, nothing
-         * copied); the default when what is kept is none of them.
-         */
-        [[nodiscard]] std::string_view
-        get_choice( const preferences::Preferences *preferences ) const noexcept;
-        /** @brief A text's: kept, or the default. */
-        [[nodiscard]] std::string get_text( const preferences::Preferences *preferences ) const;
-
-        /** @brief Keep a toggle's value. */
-        preferences::PreferencesResult set_bool( preferences::Preferences &preferences,
-                                                 bool on ) const;
-        /**
-         * @brief Keep a number's value, held within `least` to `most`; a whole
-         * number when `step` is 1 or more.
-         */
-        preferences::PreferencesResult set_number( preferences::Preferences &preferences,
-                                                   double value ) const;
-        /** @brief Keep a choice: `choices[index]`; one past them is the default. */
-        preferences::PreferencesResult set_choice( preferences::Preferences &preferences,
-                                                   std::size_t index ) const;
-        /** @brief Keep a text's value. */
-        preferences::PreferencesResult set_text( preferences::Preferences &preferences,
-                                                 std::string_view text ) const;
-        ///@}
-
-        std::string_view key;
-        std::string_view label;
-        SettingType type = SettingType::toggle;
-        /// A number's range and step.
-        double least = 0.0;
-        double most = 1.0;
-        double step = 1.0;
-        /// A toggle's (0 or 1) or a number's default.
-        double fallback = 0.0;
-        /// A choice's: the choices, and the default (one of them).
-        std::span<const std::string_view> choices;
-        /// A choice's or a text's default.
-        std::string_view text_fallback;
-        /// An action's: called on the UI thread with `context`.
-        void ( *act )( void *context ) noexcept = nullptr;
-        void *context = nullptr;
-};
+using SettingType = preferences::SettingType;
+using SettingEntry = preferences::Setting;
+using SettingSection = preferences::SettingCard;
+using SettingCard = preferences::SettingCard;
 
 /** @brief A look the Settings offers: its cartridge id and title. */
 struct LookName final
@@ -239,37 +106,6 @@ struct FileKindOwner final
 };
 
 /**
- * @brief A section of the screen: its title and its entries, in order. A
- * plugin's section names the plugin (`plugin`, its id: a-z, 0-9, '.', '-',
- * '_'), and its keys are the plugin's: each under `plugin.<id>.`, and no
- * other section's key is. The screen gives it a Reset of its own.
- */
-struct SettingSection final
-{
-        std::string_view title{};
-        std::span<const SettingEntry> entries{};
-        std::string_view plugin{};
-
-        /** @brief Whether `key` is this section's to keep: under its plugin's prefix, or under none. */
-        [[nodiscard]] constexpr bool owns( std::string_view key ) const noexcept
-        {
-            constexpr std::string_view root = "plugin.";
-            if( plugin.empty() ) {
-                return !key.empty() && !key.starts_with( root );
-            }
-            for( const char c : plugin ) {
-                if( !( ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) || c == '.' ||
-                       c == '-' || c == '_' ) ) {
-                    return false;
-                }
-            }
-            return key.size() > root.size() + plugin.size() + 1 && key.starts_with( root ) &&
-                   key.substr( root.size() ).starts_with( plugin ) &&
-                   key[root.size() + plugin.size()] == '.';
-        }
-};
-
-/**
  * @brief The sections squared gives every app; an app keeps the ones it
  * wants (a game's canvas, which never zooms, leaves Zoom out).
  *
@@ -332,8 +168,14 @@ enum class StandardSettings : std::uint8_t {
 class Settings final
 {
     public:
-        /** @brief The most sections an app adds, besides squared's. */
-        static constexpr std::size_t max_sections = 8;
+        /**
+         * @brief The most cards an app adds, besides squared's: a guard
+         * against a runaway loop, not a design limit (cards are a list, and
+         * the screen builds only the open one's rows).
+         */
+        static constexpr std::size_t max_sections = 64;
+        /** @brief No card open (`open_card`). */
+        static constexpr std::size_t no_card = static_cast<std::size_t>( -1 );
 
         /** @brief The keys squared's sections keep. */
         static constexpr std::string_view zoom_pinch = "ui.zoom.pinch";
@@ -562,7 +404,7 @@ class Settings final
         [[nodiscard]] StandardSettings standard() const noexcept { return standard_; }
         [[nodiscard]] std::span<const SettingSection> sections() const noexcept
         {
-            return std::span( sections_ ).first( count_ );
+            return sections_;
         }
         /**
          * @brief The app's entry kept under `key`, in any section it added
@@ -614,7 +456,8 @@ class Settings final
         /**
          * @brief The app's sections before squared's Look, Zoom and Input
          * (Jesse, 2026-12-24: "when one goes to settings in the game it should
-         * go first to the apps settings"); after them at first.
+         * go first to the apps settings"), as every app's are since the cards
+         * screen ("The app's first", 2026-12-23); false puts squared's first.
          */
         void set_app_first( bool first ) noexcept;
         [[nodiscard]] bool app_first() const noexcept { return app_first_; }
@@ -622,7 +465,67 @@ class Settings final
         /** @brief The name Export... starts with in `folder`: the day's, the first not there. */
         [[nodiscard]] std::string export_name( std::string_view folder ) const;
 
+        /**
+         * @name The cards screen (docs/plans/settings-cards.md, Sprint 2)
+         *
+         * The screen is a column of cards, one by purpose: the app's first,
+         * then squared's Look, Zoom, Input, Plugins and Preferences. A card
+         * shows its title, the names of its settings, and a dot when one of
+         * them is changed. A tap opens it in place, under itself, and closes
+         * the one open before: only the open card's rows exist. Back closes
+         * the open card before it leaves the screen.
+         */
+        ///@{
+        /** @brief The cards' ids, in the screen's order (an app card's `id`, or its title lowered). */
+        [[nodiscard]] std::vector<std::string> card_ids() const;
+        /** @brief The open card's place in `card_ids()`; `no_card` when none is. */
+        [[nodiscard]] std::size_t open_card() const noexcept { return open_card_; }
+        /**
+         * @brief Open the card `id` (`card_ids()`), on the screen now or the
+         * next time it is shown; an empty id closes the open one. False when
+         * no card has that id.
+         */
+        bool open( std::string_view id );
+        ///@}
+
     private:
+        friend class CardsView;
+        /// One card on the screen: an app's section, by its place, or one of squared's.
+        struct CardRef final
+        {
+                enum class Kind : std::uint8_t {
+                    app,
+                    look,
+                    zoom,
+                    input,
+                    plugins,
+                    preferences,
+                };
+                Kind kind = Kind::app;
+                std::size_t section = 0;
+        };
+        [[nodiscard]] std::vector<CardRef> cards() const;
+        [[nodiscard]] std::string card_id( CardRef card ) const;
+        [[nodiscard]] std::string card_title( CardRef card ) const;
+        /// The names of its settings, cut short: the line under its title.
+        [[nodiscard]] std::string card_line( CardRef card ) const;
+        /// Whether one of its settings differs from its default.
+        [[nodiscard]] bool card_changed( CardRef card ) const;
+        /// How many of its rows are in its Advanced fold (`SettingEntry::advanced`).
+        [[nodiscard]] std::size_t card_advanced( CardRef card ) const;
+        /// Whether it has a Reset of its own (an app's card, or Look, Zoom or Input).
+        [[nodiscard]] bool card_resets( CardRef card ) const;
+        /// Its settings back to their defaults; the others kept.
+        void reset_card( CardRef card );
+        /// Its rows, added to `table`: those in its Advanced fold, or the
+        /// rest; in a search (`query` not empty), every one that matches
+        /// (`text::words_match`), with its line under it. How many widgets
+        /// were added: none when nothing matched.
+        std::size_t card_rows( CardRef card, gui::Table &table, bool advanced,
+                               std::string_view query );
+        /// Back, asked first while the screen is shown: closes the open card.
+        static bool back_taken( void *context ) noexcept;
+
         /// A plugin's declared setting as the screen draws it: its strings
         /// kept here, beside the entry that names them.
         struct DeclaredSetting
@@ -653,10 +556,13 @@ class Settings final
         Stage &stage_;
         preferences::Preferences &preferences_;
         StandardSettings standard_;
-        std::array<SettingSection, max_sections> sections_{};
-        std::size_t count_ = 0;
+        std::vector<SettingSection> sections_{};
         std::span<const SettingEntry> actions_;
-        bool app_first_ = false;
+        bool app_first_ = true;
+        /// The open card, by its place in `cards()`: kept while the screen is built again.
+        std::size_t open_card_ = no_card;
+        /// The screen's view while it is shown; null when it is not.
+        CardsView *view_ = nullptr;
         Transfer export_to_ = nullptr;
         Transfer import_from_ = nullptr;
         PluginsChanged plugins_changed_ = nullptr;

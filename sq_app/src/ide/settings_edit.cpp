@@ -68,6 +68,50 @@ std::string trimmed(std::string_view text) {
     return std::string(text.substr(first, text.find_last_not_of(" \t") - first + 1));
 }
 
+/// A title or a label as a key's word: lower case, letters and digits, an _
+/// for each run of the rest ("Tab width" is tab_width); "setting" when none.
+std::string slug(std::string_view text) {
+    std::string out;
+    for (const char c : text) {
+        if (c >= 'A' && c <= 'Z') {
+            out += static_cast<char>(c - 'A' + 'a');
+        } else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+            out += c;
+        } else if (!out.empty() && out.back() != '_') {
+            out += '_';
+        }
+    }
+    while (!out.empty() && out.back() == '_') {
+        out.pop_back();
+    }
+    if (out.empty() || (out.front() >= '0' && out.front() <= '9')) {
+        out.insert(0, "setting");  // a key's word starts with a letter
+    }
+    return out;
+}
+
+/// "a, b, c" as its words, each trimmed, none empty.
+std::vector<std::string> words_of(std::string_view text);
+
+/// The words of a list in the file ("keywords", "choices"), comma-separated.
+std::string listed(const JsonValue* value) {
+    std::string out;
+    if (value != nullptr && value->array_if() != nullptr) {
+        for (const JsonValue& one : *value->array_if()) {
+            out += (out.empty() ? "" : ", ") + text_in(&one);
+        }
+    }
+    return out;
+}
+
+JsonValue list_of(std::string_view text) {
+    JsonValue::Array out;
+    for (std::string& one : words_of(text)) {
+        out.emplace_back(std::move(one));
+    }
+    return JsonValue(std::move(out));
+}
+
 /// A settings file's error for the screen: what is wrong, and where.
 [[nodiscard]] std::string settings_message(const sq::SettingsError& error) {
     std::string text = error.what();
@@ -81,6 +125,27 @@ std::string trimmed(std::string_view text) {
         text += ")";
     }
     return text;
+}
+
+std::vector<std::string> words_of(std::string_view text) {
+    std::vector<std::string> out;
+    while (!text.empty()) {
+        const std::size_t comma = std::min(text.find(','), text.size());
+        if (std::string one = trimmed(text.substr(0, comma)); !one.empty()) {
+            out.push_back(std::move(one));
+        }
+        text.remove_prefix(std::min(comma + 1, text.size()));
+    }
+    return out;
+}
+
+/// What a card's second line says on the real screen: its settings' names.
+std::string names_line(const std::vector<std::string>& labels) {
+    std::string out;
+    for (const std::string& one : labels) {
+        out += (out.empty() ? "" : ", ") + one;
+    }
+    return out;
 }
 
 }  // namespace
@@ -122,49 +187,66 @@ SettingsEditView::SettingsEditView(sq::Stage& stage) : stage_(stage), drawers_(s
                        show();
                    }}});
     drawers_.attach(*this);
-    file_ = file_in(workspace_path());
+    // No workspace open: nothing to edit, and nothing written beside sqIDE.
+    if (!workspace_path().empty()) {
+        file_ = file_in(workspace_path());
+    }
     read();
     rebuild();
 }
 
 void SettingsEditView::read() {
     sections_.clear();
+    open_.reset();
     message_.clear();
     message_is_error_ = false;
+    if (file_.empty()) {
+        message_ = "Open an app's workspace to edit its Settings";
+        return;
+    }
     std::ifstream in(file_);
     if (!in) {
         message_ = "No " + file_.filename().string() +
-                   " yet: add the Settings screen (the GUI editor's Screens), or + Section";
+                   " yet: add the Settings screen (the GUI editor's Screens), or + Card";
         return;
     }
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const auto parsed = sq::data::parse_json(text);
-    const JsonValue* list = parsed.has_value() ? parsed->find("sections") : nullptr;
+    // "cards", or "sections" (their name before): saved as cards.
+    const JsonValue* list = parsed.has_value() ? parsed->find("cards") : nullptr;
+    if (list == nullptr && parsed.has_value()) {
+        list = parsed->find("sections");
+    }
     if (list == nullptr || list->array_if() == nullptr) {
         message_ = file_.filename().string() + " does not read as settings: fix it in the code editor";
         message_is_error_ = true;
         return;
     }
     for (const JsonValue& s : *list->array_if()) {
-        Section section{.title = text_in(s.find("title")), .entries = {}};
+        Section section{.title = text_in(s.find("title")),
+                        .entries = {},
+                        .id = text_in(s.find("id")),
+                        .icon = text_in(s.find("icon")),
+                        .plugin = text_in(s.find("plugin"))};
         if (const JsonValue* entries = s.find("entries");
             entries != nullptr && entries->array_if() != nullptr) {
             for (const JsonValue& e : *entries->array_if()) {
-                Entry entry{.type = text_in(e.find("type")),
-                            .key = text_in(e.find("key")),
-                            .label = text_in(e.find("label")),
-                            .fallback = text_in(e.find("default")),
-                            .least = text_in(e.find("least")),
-                            .most = text_in(e.find("most")),
-                            .step = text_in(e.find("step")),
-                            .choices = {}};
-                if (const JsonValue* choices = e.find("choices");
-                    choices != nullptr && choices->array_if() != nullptr) {
-                    for (const JsonValue& c : *choices->array_if()) {
-                        entry.choices += (entry.choices.empty() ? "" : ", ") + text_in(&c);
-                    }
-                }
-                section.entries.push_back(std::move(entry));
+                const JsonValue* advanced = e.find("advanced");
+                section.entries.push_back(
+                    {.type = text_in(e.find("type")),
+                     .key = text_in(e.find("key")),
+                     .label = text_in(e.find("label")),
+                     .fallback = text_in(e.find("default")),
+                     .least = text_in(e.find("least")),
+                     .most = text_in(e.find("most")),
+                     .step = text_in(e.find("step")),
+                     .choices = listed(e.find("choices")),
+                     .describe = text_in(e.find("describe")),
+                     .keywords = listed(e.find("keywords")),
+                     .shown_when = text_in(e.find("shown_when")),
+                     .advanced = advanced != nullptr && advanced->boolean_if() != nullptr &&
+                                 *advanced->boolean_if(),
+                     .key_suggested = false});
             }
         }
         sections_.push_back(std::move(section));
@@ -172,7 +254,7 @@ void SettingsEditView::read() {
 }
 
 std::string SettingsEditView::json() const {
-    JsonValue::Array sections;
+    JsonValue::Array cards;
     for (const Section& s : sections_) {
         JsonValue::Array entries;
         for (const Entry& e : s.entries) {
@@ -190,29 +272,47 @@ std::string SettingsEditView::json() const {
                 o.emplace("default", JsonValue(e.fallback));
             }
             if (e.type == "choice") {
-                JsonValue::Array choices;
-                std::string_view rest = e.choices;
-                while (!rest.empty()) {
-                    const std::size_t comma = std::min(rest.find(','), rest.size());
-                    if (std::string one = trimmed(rest.substr(0, comma)); !one.empty()) {
-                        choices.emplace_back(std::move(one));
-                    }
-                    rest.remove_prefix(std::min(comma + 1, rest.size()));
-                }
-                o.emplace("choices", JsonValue(std::move(choices)));
+                o.emplace("choices", list_of(e.choices));
+            }
+            if (!e.describe.empty()) {
+                o.emplace("describe", JsonValue(e.describe));
+            }
+            if (!words_of(e.keywords).empty()) {
+                o.emplace("keywords", list_of(e.keywords));
+            }
+            if (e.advanced) {
+                o.emplace("advanced", JsonValue(true));
+            }
+            if (!e.shown_when.empty()) {
+                o.emplace("shown_when", JsonValue(e.shown_when));
             }
             entries.emplace_back(std::move(o));
         }
-        sections.emplace_back(JsonValue::Object{{"title", JsonValue(s.title)},
-                                                {"entries", JsonValue(std::move(entries))}});
+        JsonValue::Object card{{"title", JsonValue(s.title)},
+                               {"entries", JsonValue(std::move(entries))}};
+        if (!s.id.empty()) {
+            card.emplace("id", JsonValue(s.id));
+        }
+        if (!s.icon.empty()) {
+            card.emplace("icon", JsonValue(s.icon));
+        }
+        if (!s.plugin.empty()) {
+            card.emplace("plugin", JsonValue(s.plugin));
+        }
+        cards.emplace_back(std::move(card));
     }
     const auto written = sq::data::write_json(
-        JsonValue(JsonValue::Object{{"sections", JsonValue(std::move(sections))}}),
+        JsonValue(JsonValue::Object{{"cards", JsonValue(std::move(cards))}}),
         {.pretty = true, .newline_at_end = true});
     return written.has_value() ? *written : std::string();
 }
 
 bool SettingsEditView::save() {
+    if (file_.empty()) {
+        message_ = "Open an app's workspace to edit its Settings";
+        message_is_error_ = true;
+        return false;
+    }
     const std::string text = json();
     if (const auto checked = sq::SettingsFile::parse(text); !checked.has_value()) {
         message_ = settings_message(checked.error()) + ": not saved";
@@ -233,23 +333,50 @@ bool SettingsEditView::save() {
     return true;
 }
 
+std::string SettingsEditView::suggested_key(const Section& section, std::string_view label) const {
+    const std::string card = section.id.empty() ? slug(section.title) : section.id;
+    const std::string prefix =
+        section.plugin.empty() ? card + "." : "plugin." + section.plugin + "." + card + ".";
+    return prefix + slug(label);
+}
+
 void SettingsEditView::keep_fields() {
-    if (sheets_.get() == nullptr) {
-        return;  // its fields went with it
+    if (sheets_.get() == nullptr || offering_) {
+        return;  // its fields went with it, or + Widget's has none
     }
+    Section& card = sections_[editing_section_];
     if (editing_entry_) {
-        Entry& now = sections_[editing_section_].entries[*editing_entry_];
+        Entry& now = card.entries[*editing_entry_];
+        const std::string key_before = now.key;
         std::vector<std::string*> into{&now.key, &now.label, &now.fallback};
         if (now.type == "number") {
             into.insert(into.end(), {&now.least, &now.most, &now.step});
         } else if (now.type == "choice") {
             into.push_back(&now.choices);
         }
+        into.insert(into.end(), {&now.describe, &now.keywords, &now.shown_when});
         for (std::size_t i = 0; i < into.size() && i < fields_.size(); ++i) {
             *into[i] = trimmed(fields_[i]->text());
         }
+        // A key left as suggested follows the label; one typed in stays.
+        if (now.key != key_before) {
+            now.key_suggested = false;
+        } else if (now.key_suggested) {
+            now.key = suggested_key(card, now.label);
+        }
     } else if (!fields_.empty()) {
-        sections_[editing_section_].title = trimmed(fields_.front()->text());
+        const std::string title = trimmed(fields_[0]->text());
+        const std::string typed_id = fields_.size() > 2 ? trimmed(fields_[2]->text()) : card.id;
+        // The id follows the title while it is the one made from it.
+        if (typed_id == card.id && (card.id.empty() || card.id == slug(card.title))) {
+            card.id = slug(title);
+        } else {
+            card.id = typed_id;
+        }
+        card.title = title;
+        if (fields_.size() > 1) {
+            card.icon = trimmed(fields_[1]->text());
+        }
     }
 }
 
@@ -259,6 +386,7 @@ void SettingsEditView::edit_entry(std::size_t section, std::size_t entry) {
     }
     editing_section_ = section;
     editing_entry_ = entry;
+    offering_ = false;
     const Entry& e = sections_[section].entries[entry];
     auto sheet = std::make_unique<sq::gui::Sheet>();
     sheet->set_title(e.label.empty() ? e.key : e.label);
@@ -273,23 +401,28 @@ void SettingsEditView::edit_entry(std::size_t section, std::size_t entry) {
         body.add(std::move(field)).fill_x().grow_x().pad(4.0F);
         body.row();
     };
-    // Its type: a tap steps to the next, what is typed so far kept.
-    body.add(std::make_unique<sq::gui::Label>("Type")).align(sq::gui::Alignment::start).pad(4.0F);
-    body.add(std::make_unique<sq::gui::Button>(
-                 e.type,
-                 [this, section, entry] {
-                     keep_fields();
-                     Entry& now = sections_[section].entries[entry];
-                     const auto at = std::ranges::find(types, now.type);
-                     now.type = std::string(at == types.end() || std::next(at) == types.end()
-                                                ? types.front()
-                                                : *std::next(at));
-                     edit_entry(section, entry);  // this sheet goes once the tap is done
-                 }))
-        .fill_x()
-        .grow_x()
-        .pad(4.0F);
-    body.row();
+    // A tap steps to the next value, what is typed so far kept.
+    const auto stepper = [&](std::string label, std::string value, auto step) {
+        body.add(std::make_unique<sq::gui::Label>(std::move(label)))
+            .align(sq::gui::Alignment::start)
+            .pad(4.0F);
+        body.add(std::make_unique<sq::gui::Button>(std::move(value),
+                                                   [this, section, entry, step] {
+                                                       keep_fields();
+                                                       step(sections_[section].entries[entry]);
+                                                       edit_entry(section, entry);  // this sheet
+                                                       // goes once the tap is done
+                                                   }))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+        body.row();
+    };
+    stepper("Type", e.type, [](Entry& now) {
+        const auto at = std::ranges::find(types, now.type);
+        now.type = std::string(
+            at == types.end() || std::next(at) == types.end() ? types.front() : *std::next(at));
+    });
     row("Key", e.key);
     row("Label", e.label);
     row(e.type == "toggle" ? "Default (true or false)" : "Default", e.fallback);
@@ -300,6 +433,11 @@ void SettingsEditView::edit_entry(std::size_t section, std::size_t entry) {
     } else if (e.type == "choice") {
         row("Choices (a, b, c)", e.choices);
     }
+    row("Description (one line)", e.describe);
+    row("Search words (a, b)", e.keywords);
+    row("Shown while on (a toggle's key)", e.shown_when);
+    stepper("Under Advanced", e.advanced ? "Yes" : "No",
+            [](Entry& now) { now.advanced = !now.advanced; });
     // Done is the main one: Enter in a field keeps what is typed.
     sheet->add_action(done_action, "Done");
     sheet->add_action(up_action, "Up");
@@ -314,17 +452,88 @@ void SettingsEditView::edit_section(std::size_t section) {
     }
     editing_section_ = section;
     editing_entry_.reset();
+    offering_ = false;
+    const Section& card = sections_[section];
     auto sheet = std::make_unique<sq::gui::Sheet>();
-    sheet->set_title("Section");
+    sheet->set_title("Card");
     sq::gui::Table& body = sheet->body();
-    body.add(std::make_unique<sq::gui::Label>("Title")).align(sq::gui::Alignment::start).pad(4.0F);
-    auto field = std::make_unique<sq::gui::TextField>(sections_[section].title);
-    std::vector<sq::gui::TextField*> fields{field.get()};
-    body.add(std::move(field)).fill_x().grow_x().pad(4.0F);
+    std::vector<sq::gui::TextField*> fields;
+    const auto row = [&](std::string label, std::string value) {
+        body.add(std::make_unique<sq::gui::Label>(std::move(label)))
+            .align(sq::gui::Alignment::start)
+            .pad(4.0F);
+        auto field = std::make_unique<sq::gui::TextField>(std::move(value));
+        fields.push_back(field.get());
+        body.add(std::move(field)).fill_x().grow_x().pad(4.0F);
+        body.row();
+    };
+    row("Title", card.title);
+    row("Icon (an icon's name)", card.icon);
+    row("Id (made from the title)", card.id);
     sheet->add_action(done_action, "Done");
     sheet->add_action(up_action, "Up");
+    sheet->add_action(down_action, "Down");
     sheet->add_action(remove_action, "Remove");
     show_sheet(std::move(sheet), std::move(fields));
+}
+
+void SettingsEditView::offer_widgets(std::size_t section) {
+    if (section >= sections_.size()) {
+        return;
+    }
+    editing_section_ = section;
+    editing_entry_.reset();
+    offering_ = true;
+    auto sheet = std::make_unique<sq::gui::Sheet>();
+    sheet->set_title("Add to " + (sections_[section].title.empty() ? std::string("the card")
+                                                                     : sections_[section].title));
+    sq::gui::Table& body = sheet->body();
+    for (const std::string_view said :
+         {"Toggle: on or off", "Number: a value between two ends, in steps",
+          "Choice: one of a list", "Text: a line typed"}) {
+        body.add(quiet(std::string(said))).fill_x().grow_x().pad(2.0F);
+        body.row();
+    }
+    sheet->add_action(toggle_widget, "Toggle");
+    sheet->add_action(number_widget, "Number");
+    sheet->add_action(choice_widget, "Choice");
+    sheet->add_action(text_widget, "Text");
+    sheet->add_close("Cancel");
+    show_sheet(std::move(sheet), {});
+}
+
+void SettingsEditView::add_widget(std::size_t section, std::string_view type) {
+    Section& card = sections_[section];
+    std::string label = "New " + std::string(type);
+    // A label of its own when another has it, so the key suggested is new.
+    for (std::size_t n = 2; std::ranges::any_of(card.entries, [&](const Entry& e) {
+             return e.key == suggested_key(card, label);
+         });
+         ++n) {
+        label = "New " + std::string(type) + " " + std::to_string(n);
+    }
+    Entry made{.type = std::string(type),
+               .key = suggested_key(card, label),
+               .label = label,
+               .fallback = {},
+               .least = "0",
+               .most = "10",
+               .step = "1",
+               .choices = {},
+               .describe = {},
+               .keywords = {},
+               .shown_when = {},
+               .advanced = false,
+               .key_suggested = true};
+    if (type == "toggle") {
+        made.fallback = "false";
+    } else if (type == "number") {
+        made.fallback = "0";
+    } else if (type == "choice") {
+        made.choices = "One, Two";
+        made.fallback = "One";
+    }
+    card.entries.push_back(std::move(made));
 }
 
 void SettingsEditView::show_sheet(std::unique_ptr<sq::gui::Sheet> sheet,
@@ -339,51 +548,73 @@ void SettingsEditView::sheet_ran(void* context, sq::gui::Sheet& /*sheet*/, std::
     // The sheet is there until this returns: its fields are read first.
     auto& self = *static_cast<SettingsEditView*>(context);
     const auto action = static_cast<SheetAction>(id);
+    const std::size_t section = self.editing_section_;
+    auto& sections = self.sections_;
+    if (self.offering_) {
+        self.offering_ = false;
+        self.fields_.clear();
+        if (action < toggle_widget || action > text_widget) {
+            return;
+        }
+        self.add_widget(section, types[action - toggle_widget]);
+        self.open_ = section;
+        self.save();
+        self.show();
+        self.edit_entry(section, sections[section].entries.size() - 1);
+        return;
+    }
     if (action != remove_action) {
         self.keep_fields();
     }
     self.fields_.clear();
-    const std::size_t section = self.editing_section_;
-    auto& sections = self.sections_;
     if (const std::optional<std::size_t> at = self.editing_entry_) {
         const std::size_t entry = *at;
         auto& list = sections[section].entries;
         switch (action) {
-            case done_action:
-                break;
             case up_action:
                 if (entry > 0) {
                     std::swap(list[entry], list[entry - 1]);
-                } else if (section > 0) {  // into the section above, last
+                } else if (section > 0) {  // into the card above, last
                     sections[section - 1].entries.push_back(std::move(list[entry]));
                     list.erase(list.begin());
+                    self.open_ = section - 1;
                 }
                 break;
             case down_action:
                 if (entry + 1 < list.size()) {
                     std::swap(list[entry], list[entry + 1]);
-                } else if (section + 1 < sections.size()) {  // into the section below, first
+                } else if (section + 1 < sections.size()) {  // into the card below, first
                     auto& below = sections[section + 1].entries;
                     below.insert(below.begin(), std::move(list[entry]));
                     list.pop_back();
+                    self.open_ = section + 1;
                 }
                 break;
             case remove_action:
                 list.erase(list.begin() + static_cast<std::ptrdiff_t>(entry));
                 break;
+            default:
+                break;
         }
     } else {
         switch (action) {
-            case done_action:
-            case down_action:
-                break;
             case up_action:
                 if (section > 0) {
                     std::swap(sections[section], sections[section - 1]);
+                    self.open_ = section - 1;
+                }
+                break;
+            case down_action:
+                if (section + 1 < sections.size()) {
+                    std::swap(sections[section], sections[section + 1]);
+                    self.open_ = section + 1;
                 }
                 break;
             case remove_action:
                 sections.erase(sections.begin() + static_cast<std::ptrdiff_t>(section));
+                self.open_.reset();
+                break;
+            default:
                 break;
         }
     }
@@ -442,56 +673,92 @@ void SettingsEditView::rebuild() {
             line(preview_->make_view(), sq::gui::Insets{.top = card_gap});
         }
     } else {
+        // The cards as the real screen lays them out: a tap opens one in
+        // place under it and closes the one open before.
+        const sq::gui::Insets under{.left = margin, .top = card_gap, .right = margin};
+        const sq::gui::Insets inside{.left = margin * 2.0F, .top = card_gap / 2.0F, .right = margin};
         for (std::size_t s = 0; s < sections_.size(); ++s) {
             const Section& section = sections_[s];
-            auto heading = std::make_unique<sq::gui::Button>(
-                section.title.empty() ? "(untitled section)" : section.title,
-                [this, s] { edit_section(s); });
-            line(std::move(heading), sq::gui::Insets{.left = margin, .top = margin, .right = margin});
+            const bool open = open_ == s;
+            std::vector<std::string> labels;
+            for (const Entry& e : section.entries) {
+                labels.push_back(e.label.empty() ? e.key : e.label);
+            }
+            auto card = std::make_unique<sq::gui::Card>(
+                (section.title.empty() ? std::string("(untitled card)") : section.title) +
+                    (open ? "  ▾" : ""),
+                [this, s] {
+                    open_ = open_ == s ? std::nullopt : std::optional<std::size_t>(s);
+                    show();
+                });
+            std::vector<std::string> lines{labels.empty() ? std::string("Empty: + Widget adds one")
+                                                          : names_line(labels)};
+            std::string what = section.id.empty() ? std::string() : "id " + section.id;
+            if (!section.icon.empty()) {
+                what += (what.empty() ? "" : "  ") + std::string("icon ") + section.icon;
+            }
+            if (!what.empty()) {
+                lines.push_back(std::move(what));
+            }
+            card->set_lines(std::move(lines));
+            line(std::move(card), under);
+            if (!open) {
+                continue;
+            }
             for (std::size_t e = 0; e < section.entries.size(); ++e) {
                 const Entry& entry = section.entries[e];
-                auto card = std::make_unique<sq::gui::Card>(
+                auto row = std::make_unique<sq::gui::Card>(
                     entry.label.empty() ? entry.key : entry.label,
                     [this, s, e] { edit_entry(s, e); });
-                std::string what = entry.type + "  " + entry.key;
+                std::string what_it_is = entry.type + "  " + entry.key;
                 if (!entry.fallback.empty()) {
-                    what += "  default " + entry.fallback;
+                    what_it_is += "  default " + entry.fallback;
                 }
                 if (entry.type == "number") {
-                    what += "  " + entry.least + " to " + entry.most;
+                    what_it_is += "  " + entry.least + " to " + entry.most;
                 } else if (entry.type == "choice") {
-                    what += "  (" + entry.choices + ")";
+                    what_it_is += "  (" + entry.choices + ")";
                 }
-                card->set_lines({what});
-                line(std::move(card), sq::gui::Insets{.left = margin, .top = card_gap, .right = margin});
+                std::vector<std::string> row_lines{what_it_is};
+                std::string marks;
+                if (entry.advanced) {
+                    marks += "under Advanced";
+                }
+                if (!entry.shown_when.empty()) {
+                    marks += (marks.empty() ? "" : ", ") + std::string("shown while ") +
+                             entry.shown_when + " is on";
+                }
+                if (!marks.empty()) {
+                    row_lines.push_back(std::move(marks));
+                }
+                if (!entry.describe.empty()) {
+                    row_lines.push_back(entry.describe);
+                }
+                row->set_lines(std::move(row_lines));
+                line(std::move(row), inside);
             }
-            line(std::make_unique<sq::gui::Button>(
-                     "+ Entry",
-                     [this, s] {
-                         auto& entries = sections_[s].entries;
-                         const std::string key = std::format("setting{}", entries.size() + 1);
-                         entries.push_back({.type = "toggle",
-                                            .key = key,
-                                            .label = "New setting",
-                                            .fallback = "false",
-                                            .choices = {}});
-                         save();
-                         show();
-                         edit_entry(s, entries.size() - 1);
-                     }),
-                 sq::gui::Insets{.left = margin, .top = card_gap, .right = margin});
+            auto actions = std::make_unique<sq::gui::LinearLayout>(sq::gui::Direction::horizontal);
+            actions->add(std::make_unique<sq::gui::Button>("+ Widget", [this, s] { offer_widgets(s); }));
+            actions->add(std::make_unique<sq::gui::Button>("Edit card", [this, s] { edit_section(s); }));
+            line(std::move(actions), inside);
         }
-        line(std::make_unique<sq::gui::Button>("+ Section",
+        line(std::make_unique<sq::gui::Button>("+ Card",
                                                [this] {
-                                                   sections_.push_back({.title = "New section",
-                                                                        .entries = {}});
+                                                   sections_.push_back({.title = "New card",
+                                                                        .entries = {},
+                                                                        .id = "new_card",
+                                                                        .icon = {},
+                                                                        .plugin = {}});
+                                                   open_ = sections_.size() - 1;
                                                    save();
                                                    show();
                                                    edit_section(sections_.size() - 1);
                                                }),
              sq::gui::Insets{.left = margin, .top = margin, .right = margin});
-        line(quiet("Each key is the app's preference (game.sound); read it in C++ with "
-                   "the preferences' get_bool, get_number or get_text."),
+        line(quiet("Each setting's key is the app's preference: read it in C++ with "
+                   "sq::preferences::current()->get_number(\"code.tab_width\"), or get_bool, "
+                   "get_choice, get_text. With app.setting_keys in build.lua, "
+                   "settings::code_tab_width names it, and a mistyped key fails to compile."),
              sq::gui::Insets{.left = margin, .top = margin, .right = margin});
     }
     list->row();
