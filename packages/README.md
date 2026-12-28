@@ -100,7 +100,7 @@ sqcart/           sqcart 3.0.0 (MIT): the Squared Cartridge 3.0 tool, .sq
 sqedit/           sqedit 0.4.1 (MIT): the text tool squared's build and
                   sqterm's scripts use in place of sed, grep and awk; C++23
                   modules, built as sqdrive is
-sqmake/           sqmake 0.13.3 (MIT): the SDK's build system, build.lua in
+sqmake/           sqmake 0.14.0 (MIT): the SDK's build system, build.lua in
                   Lua 5.4; finds the toolchain itself from squared's
                   build/toolchain.lua (sqmake toolchain); C++23 modules,
                   built as sqdrive is

@@ -34,7 +34,7 @@ top=squared-pg-$version
 # "SUB URL SHA256": GitHub's archive of a commit, checked by its sha256.
 extra="
 sqcart  https://github.com/squared-netizen/sqcart/archive/cec77c282e37428f9bf6a3f6b4347e96feff1940.tar.gz 4948c28e30ef92d0b71067dcae83224adf8935ae5ba43cd798e84e555295e01d
-sqmake  https://github.com/squared-netizen/sqmake/archive/refs/tags/v0.13.3.tar.gz 5dca3f88e79d023f65782fc14f548a636c34daabd3e53331d91ec8b96d6befd9
+sqmake  https://github.com/squared-netizen/sqmake/archive/refs/tags/v0.14.0.tar.gz 3343334ee4de10b68d1641d396ce5947d93e7ad6760d10e49942ec93ce8a2a1a
 squared https://github.com/squared-netizen/squared/archive/ebeb2a17d46e27ca395701035e712e5df17744a2.tar.gz 9a49edd012b03341a9087e8d8bce3bb00b503f10691decaf2d0e763772d6b956
 "
 depends="sysroot runtimes"
