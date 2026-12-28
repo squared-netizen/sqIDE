@@ -132,9 +132,21 @@ join a card by naming it, as Gradle's group does.
    here and the holder (Open sqgame) are the sub buttons of an Open card at
    the top, so every button on Home works the same way.
 
+7. **The build line** (decided 2026-12-28 while Jesse was away, his word:
+   "Choose you recommendations unless it conflicts with my priorities"):
+   the run's card shows its title and state, sqmake's step ("step 412 of
+   708") and a bar, then its error count as a red button and its warning
+   count as an orange one (squared's new "danger" and "warning" button
+   styles), and Output. A count tapped shows only those problems, each
+   with its code and notes, a file's opening it in Code; Output shows all
+   of it. The output tab stays closed until asked for, except when a run
+   fails with nothing counted. His Dec 24 words fit it: "a simple line
+   progress bar and dumped warnings and errors". He can change it on his
+   return.
+
 ## Questions left (one at a time)
 
-5. What Jesse's planned build line shows besides the counts.
+None.
 
 ## Sprints and tasks
 

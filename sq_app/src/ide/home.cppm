@@ -56,6 +56,18 @@ public:
     [[nodiscard]] std::size_t problem_count() const noexcept { return counted_; }
     /// Every problem with a place, in the order they came.
     [[nodiscard]] const std::vector<Problem>& problems() const noexcept { return problems_; }
+    /// Its errors (severity 1) and warnings (2), each counted once.
+    [[nodiscard]] std::size_t errors() const noexcept { return errors_; }
+    [[nodiscard]] std::size_t warnings() const noexcept { return warnings_; }
+    /// The build's last step line, sqmake's "[N/M] ...": N and M; 0 and 0
+    /// before one.
+    [[nodiscard]] std::uint32_t step() const noexcept { return step_; }
+    [[nodiscard]] std::uint32_t steps() const noexcept { return steps_; }
+    /// Only the lines whose problem has `severity` (1 errors, 2 warnings),
+    /// each followed by the lines that belong to it (its code and caret, its
+    /// notes) until the next problem or step line; the rest of `text` left
+    /// out. What Home shows when its error or warning count is tapped.
+    [[nodiscard]] static std::string only(std::string_view text, std::uint8_t severity);
 
 private:
     std::string text_;
@@ -63,6 +75,10 @@ private:
     std::vector<int> line_problem_;        ///< an index into problems_, or -1
     std::vector<Problem> problems_;
     std::size_t counted_ = 0;
+    std::size_t errors_ = 0;
+    std::size_t warnings_ = 0;
+    std::uint32_t step_ = 0;
+    std::uint32_t steps_ = 0;
 };
 
 /// The open workspace, drawn from the model's ws.home and run.output. UI
@@ -173,6 +189,22 @@ private:
     std::size_t tapped_ = no_tap;  ///< a card's button tapped, run at the next act
     /// The state and command lines, over the output.
     sq::gui::Table* tail_ = nullptr;
+    /// The run's line (Jesse, 2026-12-27: "A line on the card, a tab"): a
+    /// card with what runs and its step, a bar, and buttons for its errors
+    /// (red), its warnings (orange) and the whole output.
+    sq::gui::Card* run_card_ = nullptr;
+    sq::gui::ProgressBar* progress_ = nullptr;
+    /// What the output shows: nothing (its tab closed), all of it, or only
+    /// the errors or the warnings.
+    enum class OutputShows : std::uint8_t { none, all, errors, warnings };
+    OutputShows output_shows_ = OutputShows::none;
+    /// The run card's buttons, in order: what each shows.
+    std::vector<OutputShows> run_buttons_;
+    std::string raw_output_;  ///< the run's whole output, as the Runner gives it
+    OutputLines all_;         ///< all of it read: its counts and its step
+    static void run_card_tapped(void* context, std::size_t index) noexcept;
+    /// The output's text again, for what is shown.
+    void show_output();
     sq::gui::SelectableText* message_label_ = nullptr;
     sq::gui::SelectableText* state_label_ = nullptr;
     sq::gui::SelectableText* command_label_ = nullptr;
