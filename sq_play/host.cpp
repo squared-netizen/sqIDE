@@ -83,12 +83,18 @@ extern "C" JNIEXPORT void sqplay_on_create(ANativeActivity* activity, void* save
         return;
     }
     std::string detail;
-    const auto loaded = sq::plugin::load(path, &detail);
+    std::string warning;
+    const auto loaded = sq::plugin::load(path, &detail, &warning);
     if (!loaded.has_value()) {
         refuse(activity, play,
                std::format("{} did not load: {}{}", path, loaded.error().what(),
                            detail.empty() ? std::string() : ": " + detail));
         return;
+    }
+    if (!warning.empty()) {
+        // Loaded, but built from another squared than this host (squared's
+        // docs/plans/versions.md: "Load with a warning").
+        __android_log_print(ANDROID_LOG_WARN, kTag, "%s", warning.c_str());
     }
     const auto* game = static_cast<const sq::plugin::Play*>(
         (*loaded)->query(sq::plugin::play_interface, sq::plugin::play_version));

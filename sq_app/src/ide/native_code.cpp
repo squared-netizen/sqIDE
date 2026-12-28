@@ -3848,9 +3848,11 @@ void NativeCode::try_load_library() {
     const std::filesystem::path path = PluginLibraries::path_of(
         files->resolve_platform_path(sq::files::FileType::Local, "usr"), "sqplugin-hello");
     std::string detail;
+    std::string warning; // built from another squared: loaded, and said
     // Kept loaded until the app exits, as every plugin library is; a second
     // try loads the same one again (the system's loader counts it once).
-    const sq::plugin::PluginResult<sq::plugin::Library*> got = sq::plugin::load(path, &detail);
+    const sq::plugin::PluginResult<sq::plugin::Library*> got =
+        sq::plugin::load(path, &detail, &warning);
     if (!got.has_value()) {
         if (got.error().code == sq::plugin::PluginErrorCode::NotFound) {
             show_note(title,
@@ -3866,10 +3868,11 @@ void NativeCode::try_load_library() {
     const void* greeting = library.query("sqplugin-hello.greeting", 1);
     show_note(title,
               std::format("Loaded {} from this app's files through sq.plugin (interface {}). "
-                          "It is {}, and it answered: {}",
+                          "It is {}, and it answered: {}{}",
                           path.string(), sq::plugin::interface_version, library.id(),
                           greeting != nullptr ? static_cast<const char*>(greeting)
-                                              : "nothing (no greeting interface)"));
+                                              : "nothing (no greeting interface)",
+                          warning.empty() ? std::string{} : "\n\nWarning: " + warning));
 }
 
 void NativeCode::follow_plugin_run() {
