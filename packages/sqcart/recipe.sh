@@ -30,7 +30,7 @@ sha256=c0349bb382db44fd8d2d37f185679afa3493b8d801260b4783d0c5a529dc6683
 top=sqcart-$commit
 # "SUB URL SHA256": sqmake, for the build machine (its tools/bootstrap.sh).
 extra="
-sqmake https://github.com/squared-netizen/sqmake/archive/refs/tags/v0.14.0.tar.gz 3343334ee4de10b68d1641d396ce5947d93e7ad6760d10e49942ec93ce8a2a1a
+sqmake https://github.com/squared-netizen/sqmake/archive/refs/tags/v0.14.1.tar.gz f1406133fa6139e8c6d10b839473d2eb61e28079ca7ada4e990557a68d1ff74b
 "
 depends="sysroot runtimes"
 inputs=packages/sqmake.sh

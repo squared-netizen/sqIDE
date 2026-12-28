@@ -13,7 +13,7 @@
 # the same clone. Lua, squared's sq.data and yyjson are vendored in its
 # repository. A git source: the tag's commit is in sources.lock.
 
-version=0.14.0
+version=0.14.1
 license=MIT
 git=https://github.com/squared-netizen/sqmake
 tag=v$version
