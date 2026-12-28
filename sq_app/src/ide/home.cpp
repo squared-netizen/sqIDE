@@ -394,6 +394,17 @@ void HomeView::read_home_json(std::string_view json) {
             const std::string name =
                 a.string_if() != nullptr ? text_of(&a) : text_of(a.find("name"));
             std::string group = a.string_if() != nullptr ? std::string() : text_of(a.find("group"));
+            // squared's console-start (build/android.lua): Build console, on
+            // Build, always the debug build: installed and started with only
+            // its Console, so a crash at start can be read.
+            if (name == "console-start") {
+                buttons_.push_back({.label = "Build console",
+                                    .argv = {"sqmake", "--debug", name},
+                                    .card = "build",
+                                    .description = text_of(a.find("description")),
+                                    .debug = true});
+                continue;
+            }
             buttons_.push_back(
                 {.label = name,
                  .argv = {"sqmake", name},
@@ -651,7 +662,8 @@ void HomeView::read_output(std::string_view json) {
         const std::vector<std::string> was = std::exchange(started_, {});
         const bool ok = run_state_ == "done";
         const bool installs = std::ranges::contains(was, std::string("install")) ||
-                              std::ranges::contains(was, std::string("run"));
+                              std::ranges::contains(was, std::string("run")) ||
+                              std::ranges::contains(was, std::string("console-start"));
         if (ok && installs) {
             set_installed(std::ranges::contains(was, std::string("--debug")) ? "debug" : "release");
         }
