@@ -12,168 +12,6 @@ namespace sqide {
 
 namespace {
 
-/// Folders a person does not edit in: the build's output, version control's.
-[[nodiscard]] bool skipped(const std::string& name) {
-    return name.empty() || name.front() == '.' || name == "build";
-}
-
-/// The icon for a file's type, by its extension; a folder's, open or shut.
-[[nodiscard]] std::string_view icon_name(const std::filesystem::path& path, bool folder,
-                                         bool open) {
-    if (folder) {
-        return open ? "md-folder_open" : "md-folder";
-    }
-    const std::string ext = path.extension().string();
-    if (ext == ".cpp" || ext == ".cppm" || ext == ".hpp" || ext == ".cc" || ext == ".h") {
-        return "md-language_cpp";
-    }
-    if (ext == ".c") {
-        return "md-language_c";
-    }
-    if (ext == ".json") {
-        return "md-code_json";
-    }
-    if (ext == ".lua") {
-        return "md-language_lua";
-    }
-    if (ext == ".md") {
-        return "md-language_markdown";
-    }
-    if (ext == ".py") {
-        return "md-language_python";
-    }
-    if (ext == ".java" || ext == ".kt") {
-        return "md-language_java";
-    }
-    if (ext == ".xml") {
-        return "md-xml";
-    }
-    if (ext == ".png" || ext == ".jpg" || ext == ".webp" || ext == ".svg") {
-        return "md-file_image";
-    }
-    if (ext == ".mk" || ext == ".toml" || ext == ".yml" || ext == ".yaml" || ext == ".ini") {
-        return "md-cog";
-    }
-    return "md-file_document_outline";
-}
-
-/// ls -l's permissions: the type ('d', 'l' or '-'), then rwx for owner, group and others.
-[[nodiscard]] std::string mode_text(const std::filesystem::path& path) {
-    std::error_code error;
-    const std::filesystem::file_status link = std::filesystem::symlink_status(path, error);
-    const std::filesystem::perms perms = link.permissions();
-    std::string text;
-    text += std::filesystem::is_symlink(link)     ? 'l'
-            : std::filesystem::is_directory(link) ? 'd'
-                                                  : '-';
-    using P = std::filesystem::perms;
-    constexpr std::array<std::pair<P, char>, 9> bits{{{P::owner_read, 'r'},
-                                                      {P::owner_write, 'w'},
-                                                      {P::owner_exec, 'x'},
-                                                      {P::group_read, 'r'},
-                                                      {P::group_write, 'w'},
-                                                      {P::group_exec, 'x'},
-                                                      {P::others_read, 'r'},
-                                                      {P::others_write, 'w'},
-                                                      {P::others_exec, 'x'}}};
-    for (const auto& [bit, letter] : bits) {
-        text += (perms & bit) != P::none ? letter : '-';
-    }
-    return text;
-}
-
-/// A size as people read it: "512 B", "1.2 KB", "34 MB".
-[[nodiscard]] std::string size_text(std::uintmax_t bytes) {
-    if (bytes < 1024) {
-        return std::format("{} B", bytes);
-    }
-    constexpr std::array units{"KB", "MB", "GB", "TB"};
-    double size = static_cast<double>(bytes);
-    std::size_t unit = 0;
-    for (size /= 1024.0; size >= 1024.0 && unit + 1 < units.size(); size /= 1024.0) {
-        ++unit;
-    }
-    return size < 10.0 ? std::format("{:.1f} {}", size, units[unit])
-                       : std::format("{:.0f} {}", size, units[unit]);
-}
-
-/// When `path` last changed, in local time: "Dec 16 10:04" this year, "Dec 16 2025" before.
-[[nodiscard]] std::string changed_text(const std::filesystem::path& path) {
-    std::error_code error;
-    const std::filesystem::file_time_type changed = std::filesystem::last_write_time(path, error);
-    if (error) {
-        return {};
-    }
-    const std::time_t at = std::chrono::system_clock::to_time_t(
-        std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-            std::chrono::file_clock::to_sys(changed)));
-    const std::time_t now = std::time(nullptr);
-    // Code's UI thread alone reads the time here: localtime's one buffer, copied at once.
-    const std::tm* local = std::localtime(&now);
-    if (local == nullptr) {
-        return {};
-    }
-    const std::tm today = *local;
-    local = std::localtime(&at);
-    if (local == nullptr) {
-        return {};
-    }
-    const std::tm when = *local;
-    std::array<char, 32> text{};
-    const std::size_t length =
-        std::strftime(text.data(), text.size(),
-                      when.tm_year == today.tm_year ? "%b %e %H:%M" : "%b %e %Y", &when);
-    return {text.data(), length};
-}
-
-/// ls -l's line for `path`: permissions, size (a folder's: how many it holds), when it changed.
-[[nodiscard]] std::string listing(const std::filesystem::directory_entry& entry, bool folder) {
-    std::error_code error;
-    std::string text = mode_text(entry.path()) + "  ";
-    if (folder) {
-        std::size_t count = 0;
-        for (auto it = std::filesystem::directory_iterator(entry.path(), error);
-             !error && it != std::filesystem::directory_iterator(); it.increment(error)) {
-            ++count;
-        }
-        text += std::format("{} item{}", count, count == 1 ? "" : "s");
-    } else {
-        text += size_text(entry.file_size(error));
-    }
-    if (const std::string changed = changed_text(entry.path()); !changed.empty()) {
-        text += "  " + changed;
-    }
-    return text;
-}
-
-/// What the i shows: the full path, the type from the first bytes (read
-/// now, and only these), the magic number and the extension.
-[[nodiscard]] std::vector<std::string> about(const std::filesystem::path& path, bool folder) {
-    std::vector<std::string> lines{"Path: " + path.string()};
-    if (folder) {
-        lines.emplace_back("Type: folder");
-        return lines;
-    }
-    std::array<std::byte, sq::files::sniff_length> head{};
-    std::size_t read = 0;
-    if (std::ifstream in(path, std::ios::binary); in) {
-        in.read(reinterpret_cast<char*>(head.data()), static_cast<std::streamsize>(head.size()));
-        read = static_cast<std::size_t>(in.gcount());
-    } else {
-        lines.emplace_back("Type: cannot be read");
-        return lines;
-    }
-    const std::span<const std::byte> bytes(head.data(), read);
-    const sq::files::Sniffed found = sq::files::sniff(bytes);
-    lines.push_back(std::format("Type: {} ({})", found.kind, found.mime));
-    if (read != 0) {
-        lines.push_back("Magic: " + sq::files::magic_hex(bytes));
-    }
-    const std::string extension = path.extension().string();
-    lines.push_back("Extension: " + (extension.empty() ? std::string("none") : extension));
-    return lines;
-}
-
 /// The folders opened, the process's: kept while the drawer is made again.
 std::set<std::string> opened_folders;
 
@@ -203,19 +41,44 @@ void imported(void* /*context*/, std::string_view path) noexcept {
 
 /// The most the tree is tall before it scrolls, in logical units.
 constexpr float most_height = 520.0F;
-/// How far a level is indented, in logical units.
-constexpr float indent = 16.0F;
+
+/// A chosen card's buttons: a file's, then a folder's (More… is the menu).
+const std::vector<std::string> file_buttons{"Open", "Copy path", "Rename", "More\u2026"};
+const std::vector<std::string> folder_buttons{"New file", "New folder", "Import\u2026",
+                                              "More\u2026"};
+
+sq::gui::DrawablePtr stage_icon(void* stage, std::string_view name) {
+    return static_cast<sq::Stage*>(stage)->icon_named(name);
+}
 
 }  // namespace
 
 FileTree::FileTree(sq::Stage& stage, std::string root, Open open, Moved moved)
     : stage_(stage), root_(std::move(root)), open_(std::move(open)), moved_(std::move(moved)) {
-    scroller_ = &static_cast<Scroller&>(add_actor(std::make_unique<Scroller>(Scroller::Axis::y)));
+    auto column = std::make_unique<sq::gui::LinearLayout>(sq::gui::Direction::vertical);
+    column->set_padding(0.0F);
+    column->set_spacing(4.0F);
+    column_ = column.get();
+    // The workspace itself, first: held (or tapped), what to do in it.
+    const std::string at = root_;
+    auto own = std::make_unique<Held<sq::gui::Button>>(
+        [this, at](float x, float y) { ask(at, true, x, y); },
+        std::filesystem::path(root_).filename().string() + "/");
+    Held<sq::gui::Button>* own_at = own.get();
+    own->set_on_click([this, at, own_at] {
+        const sq::gui::Rectangle b = sq::gui::root_bounds(*own_at);
+        ask(at, true, b.x + (b.width / 2.0F), b.y + (b.height / 2.0F));
+    });
+    static_cast<void>(column->add(std::move(own)));
+    static_cast<void>(add_actor(std::move(column)));
     follow_settings();
-    fill();
+    make_view();
 }
 
 FileTree::~FileTree() {
+    if (view_ != nullptr) {
+        opened_folders.insert(view_->open_folders().begin(), view_->open_folders().end());
+    }
     if (sq::gui::Popups* popups = sq::gui::popups_of(*this)) {
         if (menu_ != nullptr) {
             popups->close(*menu_);
@@ -223,15 +86,56 @@ FileTree::~FileTree() {
     }
 }
 
+void FileTree::make_view() {
+    if (view_ != nullptr) {
+        // The folders it had open, kept for the next (and for the process).
+        std::erase_if(opened_folders, [this](const std::string& f) {
+            return f.starts_with(root_) && !view_->open_folders().contains(f);
+        });
+        opened_folders.insert(view_->open_folders().begin(), view_->open_folders().end());
+        static_cast<void>(column_->remove_actor(*view_));
+        view_ = nullptr;
+    }
+    sq::FilesViewOptions options;
+    options.root = root_;
+    options.skipped = {"build"};
+    options.compact = compact_;
+    options.file_actions = file_buttons;
+    options.folder_actions = folder_buttons;
+    options.icons = &stage_icon;
+    options.icons_context = &stage_;
+    for (const std::string& folder : opened_folders) {
+        if (folder.starts_with(root_)) {
+            options.open.push_back(folder);
+        }
+    }
+    auto view = std::make_unique<sq::FilesView>(std::move(options));
+    view->set_on_action(&FileTree::action, this);
+    view->set_on_open(&FileTree::opened, this);
+    view_ = view.get();
+    static_cast<void>(column_->add(std::move(view), 1.0F));
+    if (!reveal_.empty()) {
+        view_->reveal(reveal_);
+        reveal_.clear();
+    }
+    invalidate_layout();
+}
+
+void FileTree::say(std::string said) {
+    if (view_ != nullptr) {
+        view_->search().set_hint(said);  // empty: the bar's own hint again
+    }
+}
+
 sq::gui::Size FileTree::preferred_size(sq::gui::Painter& painter, const sq::gui::Skin& skin) const {
-    const sq::gui::Size rows = scroller_->preferred_size(painter, skin);
+    const sq::gui::Size rows = column_->preferred_size(painter, skin);
     return {rows.width, std::min(rows.height, most_height)};
 }
 
 void FileTree::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
-    scroller_->set_bounds(0.0F, 0.0F, width(), height());
-    scroller_->invalidate_layout();
-    scroller_->validate_layout(painter, skin);
+    column_->set_bounds(0.0F, 0.0F, width(), height());
+    column_->invalidate_layout();
+    column_->validate_layout(painter, skin);
 }
 
 void FileTree::follow_settings() {
@@ -244,7 +148,7 @@ void FileTree::follow_settings() {
     const bool compact = code_files_compact.get_bool(kept);
     if (compact != compact_) {
         compact_ = compact;
-        dirty_ = true;
+        remake_ = view_ != nullptr;
     }
 }
 
@@ -252,185 +156,57 @@ void FileTree::act(double delta_seconds) {
     follow_settings();
     if (seen_changes_ != folders_changed) {
         seen_changes_ = folders_changed;
-        said_ = import_said;
-        dirty_ = true;
+        say(import_said);
+        if (view_ != nullptr) {
+            view_->refresh();
+        }
     }
     if (chosen_ != sq::gui::ContextMenu::none) {
         const std::uint32_t id = chosen_;
         chosen_ = sq::gui::ContextMenu::none;
         choose(id);
     }
-    if (dirty_) {
-        fill();
+    if (remake_) {
+        remake_ = false;
+        make_view();
     }
     sq::gui::Widget::act(delta_seconds);
 }
 
-void FileTree::fill() {
-    dirty_ = false;
-    auto rows = std::make_unique<sq::gui::Table>();
-    if (!said_.empty()) {
-        auto label = std::make_unique<sq::gui::Label>(said_);
-        label->set_muted(true);
-        label->set_overflow(sq::gui::TextOverflow::wrap);
-        rows->add(std::move(label)).fill_x().grow_x().pad(4.0F);
-        rows->row();
-    }
-    // The workspace itself, first: held, what to do in it (a new file at its root).
-    const std::string root = root_;
-    rows->add(std::make_unique<Held<sq::gui::Button>>(
-                  [this, root](float x, float y) { ask(root, true, x, y); },
-                  std::filesystem::path(root_).filename().string() + "/"))
-        .align(sq::gui::Alignment::start)
-        .pad(2.0F);
-    rows->row();
-    add_rows(*rows, root_, 1);
-    static_cast<void>(scroller_->set_content(std::move(rows)));
-    invalidate_layout();
-}
-
-void FileTree::add_rows(sq::gui::Table& rows, const std::string& folder, int depth) {
-    std::vector<std::filesystem::directory_entry> entries;
-    std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
-        if (!skipped(entry.path().filename().string())) {
-            entries.push_back(entry);
-        }
-    }
-    // Folders first, then files, each by name.
-    std::ranges::sort(entries, [](const auto& a, const auto& b) {
-        std::error_code e;
-        const bool a_dir = a.is_directory(e);
-        const bool b_dir = b.is_directory(e);
-        return a_dir != b_dir ? a_dir : a.path().filename() < b.path().filename();
-    });
-    for (const auto& entry : entries) {
-        std::error_code e;
-        const bool folder_row = entry.is_directory(e);
-        const std::string path = entry.path().string();
-        const bool open = folder_row && opened_folders.contains(path);
-        rows.add(card(entry, folder_row, open))
-            .fill_x()
-            .grow_x()
-            .pad(sq::gui::Insets{.left = indent * static_cast<float>(depth),
-                                 .top = 2.0F,
-                                 .right = 4.0F,
-                                 .bottom = 2.0F});
-        rows.row();
-        if (open) {
-            add_rows(rows, path, depth + 1);
-        }
+void FileTree::opened(void* context, sq::FilesView& /*view*/, std::string_view path) noexcept {
+    auto& self = *static_cast<FileTree*>(context);
+    if (self.open_) {
+        self.open_(std::string(path));
     }
 }
 
-std::unique_ptr<sq::gui::Button> FileTree::small(std::string_view icon, std::function<void()> tap) {
-    auto button = std::make_unique<sq::gui::Button>(std::string(), std::move(tap));
-    button->set_style("plain");
-    if (sq::gui::DrawablePtr drawn = icon_for(&stage_, icon)) {
-        button->set_icon(std::move(drawn));
-    }
-    return button;
-}
-
-std::unique_ptr<sq::gui::Widget> FileTree::card(const std::filesystem::directory_entry& entry,
-                                                bool folder, bool open) {
-    const std::string path = entry.path().string();
-    const bool expanded = !folder && expanded_ == path;
-    auto body = std::make_unique<sq::gui::Table>();
-    // Top: the name (a folder's tap opens or shuts it; a file's grows its
-    // buttons, then opens it), the i at the right.
-    auto name = std::make_unique<Held<sq::gui::Button>>(
-        [this, path, folder](float x, float y) { ask(path, folder, x, y); },
-        entry.path().filename().string() + (folder ? "/" : ""),
-        [this, path, folder] {
-            if (folder) {
-                // Opened or shut: the cards made again next frame.
-                if (!opened_folders.erase(path)) {
-                    opened_folders.insert(path);
-                }
-            } else if (expanded_ == path) {
-                if (open_) {
-                    open_(path);
-                }
-                return;
-            } else {
-                expanded_ = path;
-            }
-            dirty_ = true;
-        });
-    name->set_style("plain");
-    if (sq::gui::DrawablePtr icon = icon_for(&stage_, icon_name(entry.path(), folder, open))) {
-        name->set_icon(std::move(icon));
-    }
-    body->add(std::move(name)).align(sq::gui::Alignment::start).grow_x();
-    const bool shown = !compact_ || expanded || info_ == path;
-    if (shown) {
-        body->add(small("md-information_outline",
-                        [this, path] {
-                            info_ = info_ == path ? std::string() : path;
-                            dirty_ = true;
-                        }))
-            .align(sq::gui::Alignment::end);
-    }
-    body->row();
-    // Under it: ls -l's line, then what the i says, when open.
-    const auto quiet = [&body](std::string text) {
-        auto label = std::make_unique<sq::gui::Label>(std::move(text));
-        label->set_muted(true);
-        label->set_overflow(sq::gui::TextOverflow::wrap);
-        body->add(std::move(label))
-            .column_span(2)
-            .fill_x()
-            .grow_x()
-            .pad(sq::gui::Insets{.left = 12.0F, .top = 0.0F, .right = 8.0F, .bottom = 2.0F});
-        body->row();
-    };
-    if (shown) {
-        quiet(listing(entry, folder));
-    }
-    if (info_ == path) {
-        for (std::string& line : about(entry.path(), folder)) {
-            quiet(std::move(line));
+void FileTree::action(void* context, sq::FilesView& view, std::string_view path,
+                      std::size_t index) noexcept {
+    auto& self = *static_cast<FileTree*>(context);
+    const bool folder = view.chosen_folder();
+    self.held_path_ = std::string(path);
+    self.held_folder_ = folder;
+    if (index + 1 == (folder ? folder_buttons : file_buttons).size()) {
+        // More…: the menu, where the card is.
+        if (const sq::gui::Card* card = view.card_of(path)) {
+            const sq::gui::Rectangle at = sq::gui::root_bounds(*card);
+            self.ask(self.held_path_, folder, at.x + (at.width / 2.0F), at.y + (at.height / 2.0F));
         }
+        return;
     }
-    // A file tapped: its buttons, bottom right.
-    if (expanded) {
-        auto buttons = std::make_unique<sq::gui::Table>();
-        buttons->add(small("md-open_in_app", [this, path] {
-            if (open_) {
-                open_(path);
-            }
-        }));
-        buttons->add(small("md-content_copy", [this, path] {
-            if (sq::app::ClipboardService* clip = stage_.clipboard()) {
-                clip->set_text(path);
-            }
-        }));
-        buttons->add(small("md-rename_box", [this, path] {
-            held_path_ = path;
-            held_folder_ = false;
-            chosen_ = rename_it;  // done in act, as the menu's choices are
-            request_frame();
-        }));
-        auto more = std::make_unique<Held<sq::gui::Button>>(
-            [this, path](float x, float y) { ask(path, false, x, y); }, std::string());
-        more->set_style("plain");
-        if (sq::gui::DrawablePtr icon = icon_for(&stage_, "md-dots_vertical")) {
-            more->set_icon(std::move(icon));
+    static constexpr std::array<std::uint32_t, 3> files{std::uint32_t{0}, copy_path, rename_it};
+    static constexpr std::array<std::uint32_t, 3> folders{new_file, new_folder, import_file};
+    if (!folder && index == 0) {
+        if (self.open_) {
+            self.open_(self.held_path_);
         }
-        Held<sq::gui::Button>* more_at = more.get();
-        more->set_on_click([this, path, more_at] {
-            const sq::gui::Rectangle at = sq::gui::root_bounds(*more_at);
-            ask(path, false, at.x + (at.width / 2.0F), at.y + (at.height / 2.0F));
-        });
-        buttons->add(std::move(more));
-        body->add(std::move(buttons)).column_span(2).align(sq::gui::Alignment::end);
-        body->row();
+        return;
     }
-    auto card = std::make_unique<sq::gui::Stack>();
-    card->add(std::make_unique<sq::gui::Panel>("raised"));
-    card->add(std::move(body));
-    return card;
+    const auto ids = folder ? folders : files;
+    self.held_x_ = 0.0F;
+    self.held_y_ = 0.0F;
+    self.chosen_ = ids.at(index);  // done in act, as the menu's choices are
+    self.request_frame();
 }
 
 void FileTree::ask(const std::string& path, bool folder, float root_x, float root_y) {
@@ -481,15 +257,18 @@ void FileTree::choose(std::uint32_t id) {
                      [this, where](const std::string& name) {
                          const std::filesystem::path made = std::filesystem::path(where) / name;
                          std::error_code error;
+                         std::string said;
                          if (std::filesystem::exists(made, error)) {
-                             said_ = name + " is there already";
+                             said = name + " is there already";
                          } else {
                              std::ofstream out(made);
-                             said_ = out ? std::string() : made.string() + " cannot be made";
+                             said = out ? std::string() : made.string() + " cannot be made";
                          }
-                         opened_folders.insert(where);
-                         dirty_ = true;
-                         if (said_.empty() && open_) {
+                         say(said);
+                         // Read again where it was, and the new one shown and chosen.
+                         view_->refresh();
+                         view_->reveal(made.string());
+                         if (said.empty() && open_) {
                              open_(made.string());
                          }
                      });
@@ -498,11 +277,12 @@ void FileTree::choose(std::uint32_t id) {
             ask_name("New folder in " + std::filesystem::path(where).filename().string(), {},
                      [this, where](const std::string& name) {
                          std::error_code error;
-                         std::filesystem::create_directory(std::filesystem::path(where) / name,
-                                                           error);
-                         said_ = error ? name + ": " + error.message() : std::string();
-                         opened_folders.insert(where);
-                         dirty_ = true;
+                         const std::filesystem::path made = std::filesystem::path(where) / name;
+                         std::filesystem::create_directory(made, error);
+                         say(error ? name + ": " + error.message() : std::string());
+                         // Read again where it was, and the new one shown and chosen.
+                         view_->refresh();
+                         view_->reveal(made.string());
                      });
             break;
         case import_file: {
@@ -529,15 +309,16 @@ void FileTree::choose(std::uint32_t id) {
                              std::filesystem::path(path).parent_path() / name;
                          std::error_code error;
                          if (std::filesystem::exists(to, error)) {
-                             said_ = name + " is there already";
+                             say(name + " is there already");
                          } else {
                              std::filesystem::rename(path, to, error);
-                             said_ = error ? name + ": " + error.message() : std::string();
+                             say(error ? name + ": " + error.message() : std::string());
                              if (!error && moved_) {
                                  moved_(path, to.string());
                              }
+                             view_->reveal(to.string());
                          }
-                         dirty_ = true;
+                         view_->refresh();
                      });
             break;
         case delete_it: {
@@ -552,11 +333,11 @@ void FileTree::choose(std::uint32_t id) {
         case delete_now: {
             std::error_code error;
             std::filesystem::remove_all(path, error);
-            said_ = error ? path + ": " + error.message() : std::string();
+            say(error ? path + ": " + error.message() : std::string());
             if (!error && moved_) {
                 moved_(path, {});
             }
-            dirty_ = true;
+            view_->refresh();
             break;
         }
         default:

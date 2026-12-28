@@ -1,18 +1,16 @@
-// sqIDE: the open workspace's files, as Code's left drawer shows them: a
-// tree of cards (nvim-tree's, as cards), a folder's opened with a tap (kept
-// open for the process), each with its type's icon, its name top left and
-// ls -l's line under it (permissions, size, when it changed). A file's card
-// tapped grows its buttons (Open, Copy path, Rename, more), and tapped again
-// opens the file in Code. The i at a card's top right shows what the file
-// is: its full path, its type from its first bytes (squared's sniff, read
-// only then), its magic number and its extension. Settings' "Compact file
-// list" shows each card as its name alone until tapped. Held, a card opens
-// squared's context menu where the finger is: New file, New folder,
-// Import… (a file from anywhere the app may read, copied in), Copy path,
-// Rename and Delete. A tap away closes it.
-//
-// What the reference's file tree does (the Code screen's reference), in a
-// drawer: left is where, right is what.
+// sqIDE: the open workspace's files, as Code's left drawer and the Files
+// tab show them: squared's file widget, sq::FilesView (sqFiles), the same one
+// every squared app's file dialog is (squared's docs/plans/search-and-files.md):
+// a tree of cards, each with its type's icon, its name at the left and ls -l's
+// line under it; a header that shows the folder of the top card and follows
+// the scroll; squared's search bar over the workspace. A folder's card opens
+// in place; a file's card tapped is chosen (its path and its type show, and
+// its buttons: Open, Copy path, Rename, More…), tapped again it opens in
+// Code. A chosen folder's buttons: New file, New folder, Import…, More…. More…
+// opens squared's context menu (New file, New folder, Import…, Copy path,
+// Rename, Delete), as holding the workspace's own button does. The card tapped
+// stays where it was on the screen. Settings' "Compact file list" shows each
+// card as its name alone until chosen.
 //
 // This file is sqIDE's own (sqterm has none of it).
 
@@ -21,6 +19,7 @@ export module sqide:file_tree;
 import sqterm;
 import :ui;
 import :scroller;
+import sq.dialogs;
 
 export namespace sqide {
 
@@ -130,18 +129,14 @@ private:
         delete_it,  ///< asks first: another menu, Delete alone
         delete_now  ///< Delete, as that menu asks
     };
-    /// The rows made again from the folders (in act: never from inside a row's tap).
-    void fill();
-    void add_rows(sq::gui::Table& rows, const std::string& folder, int depth);
-    /// `entry`'s card: its name (`open`: a folder opened), its line, its i,
-    /// and its buttons when it is the file tapped.
-    [[nodiscard]] std::unique_ptr<sq::gui::Widget> card(
-        const std::filesystem::directory_entry& entry, bool folder, bool open);
-    /// A small button, its icon alone, that does `tap`.
-    [[nodiscard]] std::unique_ptr<sq::gui::Button> small(std::string_view icon,
-                                                         std::function<void()> tap);
-    /// Settings' Compact file list, when the preferences change: the cards made again.
+    /// Settings' Compact file list, when the preferences change: the view made again.
     void follow_settings();
+    /// squared's file widget for the workspace, the open folders kept.
+    void make_view();
+    /// A chosen card's button: `index` in its file's or folder's buttons.
+    static void action(void* context, sq::FilesView& view, std::string_view path,
+                       std::size_t index) noexcept;
+    static void opened(void* context, sq::FilesView& view, std::string_view path) noexcept;
     /// What to do with `path`: held at (`root_x`, `root_y`), the menu opened there.
     void ask(const std::string& path, bool folder, float root_x, float root_y);
     /// `menu` opened where the row was held.
@@ -156,12 +151,15 @@ private:
                   std::function<void(const std::string& name)> then);
     /// The name sheet's OK (or Enter): `name_then_` with a name that is one.
     static void named(void* context, sq::gui::Sheet& sheet, std::uint32_t id);
+    /// What went wrong last, said in the search bar's quiet line (it keeps its room).
+    void say(std::string said);
 
     sq::Stage& stage_;
     std::string root_;
     Open open_;
     Moved moved_;
-    Scroller* scroller_ = nullptr;
+    sq::gui::LinearLayout* column_ = nullptr;  ///< the workspace's button, then the view
+    sq::FilesView* view_ = nullptr;
     sq::gui::SheetSlot sheets_;  ///< the name sheet, while open
     /// What the name sheet open does with the name.
     std::function<void(const std::string& name)> name_then_;
@@ -171,13 +169,11 @@ private:
     float held_x_ = 0.0F;  ///< where it was held, in the tree's units
     float held_y_ = 0.0F;
     std::uint32_t chosen_ = sq::gui::ContextMenu::none;  ///< done in act
-    std::string expanded_;  ///< the file tapped: its card shows its buttons
-    std::string info_;      ///< whose i is open: its card shows what it is
     bool compact_ = false;  ///< Settings' Compact file list
     std::uint64_t settings_generation_ = ~std::uint64_t{0};
-    bool dirty_ = true;
+    bool remake_ = false;             ///< the view made again at the next act
+    std::string reveal_;              ///< shown and chosen once the view is read again
     std::uint64_t seen_changes_ = 0;  ///< an import's, from outside the tree
-    std::string said_;                ///< what went wrong last, shown atop the tree
 };
 
 }  // namespace sqide
