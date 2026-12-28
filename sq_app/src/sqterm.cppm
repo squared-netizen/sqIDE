@@ -239,13 +239,20 @@ private:
         std::string given;  ///< the person's name for it (term.rename_session); first in the list
         /// Its program has ended (or never started): what is typed is dropped.
         bool completed = false;
+        /// A login shell (no command), and when it was started: one that ends
+        /// at once with 127 could not be run, and Android's sh takes its place.
+        bool login = false;
+        std::chrono::steady_clock::time_point started{};
     };
 
     void environment();
     void install(sq::messaging::Telegraph& t);
     void unpack_staged(sq::messaging::Telegraph& t);
     Session& add();
-    void spawn(sq::messaging::Telegraph& t, Session& session, std::string_view command);
+    /// `command` in `session` (none: a login shell), with the app's shell,
+    /// or `program` in its place when it is given.
+    void spawn(sq::messaging::Telegraph& t, Session& session, std::string_view command,
+               std::string_view program = {});
     void ended(sq::messaging::Telegraph& t, Session& session);
     void show(sq::messaging::Telegraph& t, std::size_t which);
     void close(sq::messaging::Telegraph& t, std::size_t which);

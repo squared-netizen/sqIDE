@@ -127,6 +127,8 @@ private:
         /// What a plugin that declared nothing described, by its id: kept by follow().
         std::vector<std::pair<std::string, sq::data::JsonValue>> described;
         std::vector<std::string> failures;
+        /// The plugins that could not describe themselves, by id, and why.
+        std::vector<std::pair<std::string, std::string>> failed;
     };
 
     sq::Settings* settings_ = nullptr;
@@ -136,6 +138,11 @@ private:
     std::vector<std::string> failures_;
     std::uint64_t version_ = 0;
     std::shared_ptr<Answer> pending_;
+    /// Plugins that declared nothing and could not describe themselves
+    /// (a program that timed out), and why: not asked again until the
+    /// plugins change (reload), so opening another workspace reads at once
+    /// instead of waiting out each one again.
+    std::vector<std::pair<std::string, std::string>> describe_failed_;
 };
 
 /// `tool` and `command`'s Ex name: each word capitalised, what is not a
