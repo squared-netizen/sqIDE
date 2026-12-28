@@ -83,8 +83,14 @@ public:
     void ask(std::vector<sq::PluginName> plugins);
 
     /// The workspace shown: its own plugins (`plugins/<id>/SQ-INF/manifest.json`)
-    /// merged after the installed ones, read again when it changes.
+    /// and those of each workspace that holds it, nearest first, merged after
+    /// the installed ones, read again when it changes.
     void set_workspace(std::string_view root);
+
+    /// The plugins set_workspace reads for `root` (what cannot be read in
+    /// `failures`); for tests.
+    [[nodiscard]] static std::vector<sq::PluginName> workspace_plugins_for(
+        const std::string& root, std::vector<std::string>& failures);
 
     /// The answer taken when it is in: true when it was (version() moved).
     bool follow();
