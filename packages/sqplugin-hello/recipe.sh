@@ -4,8 +4,12 @@
 # plugin_library. sqIDE's :SqPluginTryLoad loads it through sq.plugin from
 # the prefix (the app's own files folder) and shows what it answers.
 #
-#   lib/sqplugin/libsqplugin-hello.so   one exported C function,
-#                                       sq_plugin_entry (squared writes it);
+#   lib/sqplugin/libsqplugin-hello.so   three exported C functions, all
+#                                       squared writes: sq_plugin_entry, and
+#                                       sq_plugin_build_id and
+#                                       sq_plugin_squared_commit (the
+#                                       loader's warning when the app's
+#                                       squared differs, squared 1.68.0);
 #                                       its own squared (sq.plugin) and
 #                                       libc++ linked in
 #
@@ -13,10 +17,10 @@
 # as pkg is: the sqmake on PATH, and clang 23 for the build machine against
 # the sysroot and runtimes packages (libc++ linked in, 16 KB pages), against
 # the squared sqterm carries (SQUARED_REV). plugin_library links it with a
-# version script that exports the entry alone and keeps libc++'s symbols
+# version script that exports those three alone and keeps libc++'s symbols
 # inside (--exclude-libs).
 
-version=2
+version=3
 license="sqterm's own"
 file=
 top=
@@ -47,9 +51,11 @@ recipe_build() {
   SQ_BUILD_FILE=packages/sqplugin-hello/build.lua sq_android_build "$ROOT" "$here/obj" libsqplugin-hello.so
   mkdir -p "$out"
   cp "$here/obj/libsqplugin-hello.so" "$out/libsqplugin-hello.so"
-  # The entry alone in its dynamic symbols: nothing of its squared or libc++.
+  # Those three alone in its dynamic symbols (llvm-nm sorts them): nothing
+  # of its squared or libc++.
   local exported= name
   while read -r _ _ name; do exported="$exported${exported:+ }$name"; done \
     < <("$SQ_LLVM/llvm-nm" -D --defined-only "$out/libsqplugin-hello.so")
-  [ "$exported" = sq_plugin_entry ] || { echo "libsqplugin-hello.so exports more than sq_plugin_entry: $exported" >&2; return 1; }
+  local want="sq_plugin_build_id sq_plugin_entry sq_plugin_squared_commit"
+  [ "$exported" = "$want" ] || { echo "libsqplugin-hello.so exports other than $want: $exported" >&2; return 1; }
 }
