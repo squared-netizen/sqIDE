@@ -78,6 +78,7 @@ void squared_main(sq::App& app) {
         static_cast<void>(files->make_directories(FileType::Local, "home"));
         static_cast<void>(files->make_directories(FileType::Local, "usr/tmp"));
         places.home = files->resolve_platform_path(FileType::Local, "home");
+        sqide::set_home_path(places.home);  // cards and drawers say ~/...
         places.tmp = files->resolve_platform_path(FileType::Local, "usr/tmp");
         places.prefix = files->resolve_platform_path(FileType::Local, "usr");
         library_prefix = places.prefix;

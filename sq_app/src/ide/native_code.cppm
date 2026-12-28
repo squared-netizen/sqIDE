@@ -79,6 +79,9 @@ inline constexpr auto code_wrap =
 /// it was). Opened beside the files open already. False when a file named
 /// cannot be mapped; with none named and no main.cpp, Code with no tab. UI
 /// thread.
+/// A file or folder renamed or deleted outside Code (the drawers' file
+/// tree): Code's open files follow it, as a move in Code's own tree does.
+void files_moved(const std::string& from, const std::string& to);
 bool open_native_file(sq::Stage& stage, const std::string& workspace, const std::string& file,
                       std::int64_t line);
 
@@ -625,7 +628,7 @@ private:
     bool commands_shown_ = false;
     /// A plugin command being run: its answer, or why there is none.
     struct PluginRun {
-        std::string title;  ///< `:SqgameMapOpen`
+        std::string title;      ///< `:SqgameMapOpen`
         std::string plugin_id;  ///< its plugin's id: its settings (a play answer's link port)
         bool ok = false;
         std::string text;  ///< why not, when not ok
