@@ -337,8 +337,13 @@ void NewView::rebuild() {
                 lines.push_back(t.description);
             }
             card->set_lines(std::move(lines));
-            line(std::move(card), sq::gui::Insets{.left = margin, .top = card_gap, .right = margin});
+            line(std::move(card),
+                 sq::gui::Insets{.left = margin, .top = card_gap, .right = margin});
         }
+        // Never a screen with no way out but Android's Back: Cancel, to the cards.
+        line(std::make_unique<sq::gui::Button>("Cancel",
+                                               [this] { static_cast<void>(stage_.back()); }),
+             sq::gui::Insets{.left = margin, .top = margin, .right = margin});
     } else if (step_ == Step::form) {
         const Template& t = templates_[*chosen_];
         title_->set_text("New " + (t.title.empty() ? t.id : t.title));
@@ -356,9 +361,19 @@ void NewView::rebuild() {
             boxes_.push_back(box.get());
             line(std::move(box), sides);
         }
-        line(std::make_unique<sq::gui::Button>(extras_.empty() ? "Create" : "Next",
-                                               [this] { next(); }),
-             sq::gui::Insets{.left = margin, .top = margin, .right = margin});
+        // Back to the templates, or on: side by side, at the foot.
+        auto buttons = std::make_unique<sq::gui::Table>();
+        buttons->add(std::make_unique<sq::gui::Button>("Back", [this] { to(Step::pick); }))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+        buttons
+            ->add(std::make_unique<sq::gui::Button>(extras_.empty() ? "Create" : "Next",
+                                                    [this] { next(); }))
+            .fill_x()
+            .grow_x()
+            .pad(4.0F);
+        line(std::move(buttons), sq::gui::Insets{.left = margin, .top = margin, .right = margin});
         say();
     } else {
         // The kits and packages: each a check box, what it is under it.
@@ -368,15 +383,16 @@ void NewView::rebuild() {
             if (std::ranges::none_of(extras_, [kit](const Extra& e) { return e.kit == kit; })) {
                 continue;
             }
-            line(std::make_unique<sq::gui::Label>(kit ? "Kits  (optional)" : "Packages  (optional)"),
-                 sq::gui::Insets{.left = margin, .top = margin, .right = margin});
+            line(
+                std::make_unique<sq::gui::Label>(kit ? "Kits  (optional)" : "Packages  (optional)"),
+                sq::gui::Insets{.left = margin, .top = margin, .right = margin});
             for (std::size_t i = 0; i < extras_.size(); ++i) {
                 const Extra& e = extras_[i];
                 if (e.kit != kit) {
                     continue;
                 }
-                auto box = std::make_unique<sq::gui::CheckBox>(e.title.empty() ? e.id : e.title,
-                                                               e.chosen);
+                auto box =
+                    std::make_unique<sq::gui::CheckBox>(e.title.empty() ? e.id : e.title, e.chosen);
                 box->set_on_change([this, i](bool on) { extras_[i].chosen = on; });
                 box->set_enabled(!waiting);
                 line(std::move(box), sq::gui::Insets{.left = margin, .top = 8.0F, .right = margin});
