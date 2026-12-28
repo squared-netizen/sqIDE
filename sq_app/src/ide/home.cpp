@@ -351,7 +351,7 @@ void HomeView::read_home_json(std::string_view json) {
         buttons_.push_back(
             {.label = "Code", .argv = {}, .does = Action::Does::code, .card = "open"});
     }
-    if (has_layouts(path_)) {
+    if (is_squared_app(path_)) {
         buttons_.push_back(
             {.label = "GUI editor", .argv = {}, .does = Action::Does::editor, .card = "open"});
     }
