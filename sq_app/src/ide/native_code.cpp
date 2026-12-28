@@ -815,6 +815,10 @@ void open_no_file(OpenFiles& open, const std::string& path, std::string title) {
 
 }  // namespace
 
+void files_moved(const std::string& from, const std::string& to) {
+    follow_move(from, to, false);
+}
+
 void quit_nvim_if_saved(sq::nvim::NvimClient& nvim) {
     static constexpr std::string_view lua = R"lua(
 for _, buf in ipairs(vim.api.nvim_list_bufs()) do

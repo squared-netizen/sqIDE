@@ -18,6 +18,7 @@ bool sqide_unfolded = false;            ///< the sqIDE card, open: every screen'
 bool open_workspace = false;
 std::string open_path;    ///< the open workspace's folder
 std::string terminal_in;  ///< where the terminal's shell was last sent (a cd)
+std::string home_path;    ///< the app's home folder (short_path)
 
 }  // namespace
 
@@ -43,6 +44,21 @@ const std::string& workspace_path() noexcept {
 
 void set_workspace_path(std::string path) {
     open_path = std::move(path);
+}
+
+void set_home_path(std::string path) {
+    while (path.size() > 1 && path.ends_with('/')) {
+        path.pop_back();
+    }
+    home_path = std::move(path);
+}
+
+std::string short_path(std::string_view path) {
+    if (!home_path.empty() && path.starts_with(home_path) &&
+        (path.size() == home_path.size() || path[home_path.size()] == '/')) {
+        return "~" + std::string(path.substr(home_path.size()));
+    }
+    return std::string(path);
 }
 
 // The stack: Workspaces at 1, Home at 2, a tool (the terminal) at 3. A
@@ -328,16 +344,30 @@ std::unique_ptr<sq::gui::Table> Drawers::make_content(Side side, sq::gui::Drawer
         table->add(std::move(card)).fill_x().grow_x().pad(card_pad);
         table->row();
         if (sqide_unfolded && !path.empty()) {
-            auto folder = std::make_unique<sq::gui::Label>(path);
+            auto folder = std::make_unique<sq::gui::Label>(short_path(path));
             folder->set_muted(true);
             folder->set_overflow(sq::gui::TextOverflow::wrap);
             table->add(std::move(folder)).fill_x().grow_x().pad(margin);
             table->row();
-            if (left_extra_ && made != nullptr) {
-                if (std::unique_ptr<sq::gui::Widget> extra = left_extra_(*made)) {
-                    table->add(std::move(extra)).fill_x().grow_x();
-                    table->row();
-                }
+            // The workspace's files, on every screen (drawer-cards.md, decided
+            // 2026-12-28): Code's own tree there, else one that opens a file
+            // in Code.
+            std::unique_ptr<sq::gui::Widget> extra;
+            if (made != nullptr && left_extra_) {
+                extra = left_extra_(*made);
+            } else if (made != nullptr) {
+                const std::string root = path;
+                extra = std::make_unique<FileTree>(
+                    stage_, root,
+                    [this, made, root](const std::string& file) {
+                        made->close();
+                        open_code_editor(stage_, root, file, 0);
+                    },
+                    [](const std::string& from, const std::string& to) { files_moved(from, to); });
+            }
+            if (extra) {
+                table->add(std::move(extra)).fill_x().grow_x();
+                table->row();
             }
         }
     } else if (!path.empty()) {
@@ -346,7 +376,7 @@ std::unique_ptr<sq::gui::Table> Drawers::make_content(Side side, sq::gui::Drawer
             made->close();
             ask_workspace(name);
         });
-        card->set_lines({path});
+        card->set_lines({short_path(path)});
         table->add(std::move(card)).fill_x().grow_x().pad(card_pad);
         table->row();
     }
