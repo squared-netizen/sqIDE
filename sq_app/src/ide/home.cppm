@@ -119,6 +119,7 @@ private:
             kit_cancel,       ///< not added
             holder,           ///< open the workspace that holds this one (argv: its path)
             terminal,         ///< the terminal, at the workspace's root
+            plugin,           ///< a plugin's command, run in Code (argv: its Ex line)
         };
         std::string label;
         std::vector<std::string> argv;  ///< what it runs
@@ -229,6 +230,10 @@ private:
     std::string subtitle_;  ///< id, version, what it was made from
     std::string holder_;    ///< the workspace that holds this one (square info's "inside"), or ""
     std::vector<Action> buttons_;
+    /// The plugins' commands a card shows (PluginCommand::home), as of this
+    /// catalog version: added again when it moves.
+    std::uint64_t plugins_seen_ = 0;
+    void plugin_buttons();
     std::vector<std::string> ran_;  ///< "ran: square ..." lines, from opening it
     std::string message_;           ///< opening, or square's error
     std::string key_path_;          ///< where an Android app's signing key goes; empty: none needed

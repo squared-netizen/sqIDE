@@ -54,6 +54,11 @@ struct PluginCommand {
     /// form there (`time_set <turns:int>`).
     std::string console;
     std::string form;
+    /// The Home card it is a button on (`run`), with `label` on the button
+    /// ("Play window"); empty: Commands only. A command that needs an
+    /// argument is never on a card (a tap cannot give one).
+    std::string home;
+    std::string label;
 };
 
 /// What the imported plugins offer, asked off the UI thread.
@@ -91,6 +96,9 @@ public:
     /// `failures`); for tests.
     [[nodiscard]] static std::vector<sq::PluginName> workspace_plugins_for(
         const std::string& root, std::vector<std::string>& failures);
+    /// The commands `plugins` declare, as follow() takes them; for tests.
+    [[nodiscard]] static std::vector<PluginCommand> commands_of(
+        const std::vector<sq::PluginName>& plugins, std::vector<std::string>& failures);
 
     /// The answer taken when it is in: true when it was (version() moved).
     bool follow();

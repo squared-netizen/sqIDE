@@ -50,6 +50,11 @@ void open_code_editor(sq::Stage& stage, std::string workspace, std::string file 
 /// is (CodeAsk); nothing in the grid view, whose right drawer has nvim's
 /// actions. In squared_main, before any screen is made.
 void start_drawers() noexcept;
+
+/// An Ex line (":SqgameRun") run in Code: there at once where Code is
+/// shown, else Code shown first (the open workspace's), as the Commands
+/// panel runs one. UI thread.
+void run_in_code(sq::Stage& stage, std::string line);
 /// That panel, made for `drawer`: the terminal's right drawer has it too
 /// (sqterm's Drawer::panel). nullptr while no workspace is open.
 [[nodiscard]] std::unique_ptr<sq::gui::Widget> commands_panel(sq::Stage& stage,

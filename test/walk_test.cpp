@@ -89,6 +89,21 @@ int main() {
     CHECK(unread.empty());
     CHECK(sqide::PluginCatalog::workspace_plugins_for(game.string(), unread).size() == 2);
 
+    // A plugin's command for a Home card: its card and its button's words.
+    write(game / "plugins" / "plugin.game" / "SQ-INF" / "manifest.json",
+          R"({"consumers": {"squared": {"plugin": {"program": "game-tool"},)"
+          R"( "declares": {"command": [)"
+          R"({"id": "run", "summary": "Play it", "home": "run", "label": "Play window"},)"
+          R"({"id": "log", "summary": "The log"}]}}}})");
+    const auto game_plugins = sqide::PluginCatalog::workspace_plugins_for(game.string(), unread);
+    const auto commands = sqide::PluginCatalog::commands_of(game_plugins, unread);
+    const auto run =
+        std::ranges::find(commands, std::string("run"), &sqide::PluginCommand::command);
+    const auto log =
+        std::ranges::find(commands, std::string("log"), &sqide::PluginCommand::command);
+    CHECK(run != commands.end() && run->home == "run" && run->label == "Play window");
+    CHECK(log != commands.end() && log->home.empty());
+
     sqide::set_editor_workspace(app_dir.string());
 
     sq::walk::Headless::Options options;
