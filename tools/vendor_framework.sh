@@ -18,7 +18,9 @@
 # package code only (git archive of a commit), stops if squared/ differs from
 # the commit it came from (SQUARED_REV; --force overrides, with a backup), and
 # writes only the files that changed, keeping the framework's build output
-# (every directory under squared/build/). It also updates SQUARED_REV.
+# (every directory under squared/build/). It also updates SQUARED_REV, and
+# SQUARED_VERSION (squared-core's version at that commit, for the build's
+# version stamp).
 # Commit both.
 #
 # Runs from anywhere: the repo is found from this script's own path.
@@ -165,8 +167,19 @@ if [ "$(read_rev "$here/SQUARED_REV")" != "$rev" ]; then
   [ "$DRY" = 1 ] || printf '%s\n' "$rev" >"$here/SQUARED_REV"
 fi
 
+# squared's version at that commit, for the build's version stamp
+# (squared's build/version.lua reads it beside squared/).
+package_manifest=$(git -C "$PKG_REPO" show "$rev:packages/package.squared-core/SQ-INF/manifest.json" 2>/dev/null || true)
+version=
+version_re=$'\n  "version": "([^"]+)"'
+[[ $'\n'$package_manifest =~ $version_re ]] && version=${BASH_REMATCH[1]}
+if [ -n "$version" ] && [ "$(cat "$here/SQUARED_VERSION" 2>/dev/null)" != "$version" ]; then
+  echo "  SQUARED_VERSION <- $version"
+  [ "$DRY" = 1 ] || printf '%s\n' "$version" >"$here/SQUARED_VERSION"
+fi
+
 if [ "$DRY" = 1 ]; then
   echo "== dry run: nothing changed"
 else
-  echo "== next: commit squared/ and SQUARED_REV in sqterm"
+  echo "== next: commit squared/, SQUARED_REV and SQUARED_VERSION in sqterm"
 fi

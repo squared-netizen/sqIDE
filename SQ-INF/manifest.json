@@ -1,0 +1,18 @@
+{
+  "format": "squared-cartridge",
+  "format_version": 3,
+  "kind": "workspace",
+  "id": "local.sqide",
+  "version": "0.1.0",
+  "title": "sqIDE",
+  "consumers": {
+    "square": {
+      "roles": {
+        "app": "sq_app",
+        "android": "sq_android",
+        "build": "build",
+        "docs": "docs"
+      }
+    }
+  }
+}
