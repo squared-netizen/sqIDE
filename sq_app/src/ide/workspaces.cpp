@@ -226,8 +226,17 @@ void Workspaces::open(sq::messaging::Telegraph& t, std::string path, std::string
             a != nullptr && a->array_if() != nullptr) {
             actions = "[";
             for (const auto& action : *a->array_if()) {
+                // Its name, what it does and where it is listed (sqmake
+                // 0.14's group; "other" from an older sqmake).
+                std::string group = text_of(action.find("group"));
+                if (group.empty()) {
+                    group = "other";
+                }
                 actions +=
-                    (actions.size() > 1 ? ", " : "") + json_string(text_of(action.find("name")));
+                    std::string(actions.size() > 1 ? ", " : "") +
+                    "{\"name\": " + json_string(text_of(action.find("name"))) +
+                    ", \"description\": " + json_string(text_of(action.find("description"))) +
+                    ", \"group\": " + json_string(group) + "}";
             }
             actions += "]";
         }

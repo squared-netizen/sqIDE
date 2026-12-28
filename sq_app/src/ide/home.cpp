@@ -103,23 +103,28 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     subtitle_label_ = subtitle.get();
     body->add(std::move(subtitle)).fill_x().grow_x().pad(sides);
     body->row();
-    auto actions = std::make_unique<sq::gui::Flow>();
-    actions->set_spacing(8.0F);
-    actions_ = actions.get();
-    body->add(std::move(actions)).fill_x().grow_x().pad(margin);
-    body->row();
     auto message = message_text(stage);
     message_label_ = message.get();
     body->add(std::move(message)).fill_x().grow_x().pad(sides);
-    body->row();
+    body_ = &static_cast<sq::gui::Table&>(add_actor(std::move(body)));
+    // The cards: a column across the screen, scrolled when they are more
+    // than it holds.
+    auto cards = std::make_unique<sq::gui::Table>();
+    cards_ = cards.get();
+    auto cards_pane = std::make_unique<sq::gui::ScrollPane>();
+    cards_pane->set_axes(sq::gui::ScrollAxes::vertical);
+    cards_pane->set_content(std::move(cards));
+    cards_pane_ = &static_cast<sq::gui::ScrollPane&>(add_actor(std::move(cards_pane)));
+    // What the last run said, then its output.
+    auto tail = std::make_unique<sq::gui::Table>();
     auto state = message_text(stage);
     state_label_ = state.get();
-    body->add(std::move(state)).fill_x().grow_x().pad(sides);
-    body->row();
+    tail->add(std::move(state)).fill_x().grow_x().pad(sides);
+    tail->row();
     auto command = message_text(stage, {}, true);
     command_label_ = command.get();
-    body->add(std::move(command)).fill_x().grow_x().pad(sides);
-    body->row();
+    tail->add(std::move(command)).fill_x().grow_x().pad(sides);
+    tail_ = &static_cast<sq::gui::Table&>(add_actor(std::move(tail)));
     auto text = std::make_unique<sq::gui::SelectableText>();
     text->set_clipboard(stage.clipboard());
     text->set_on_tap(&HomeView::output_tapped, this);
@@ -133,12 +138,7 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     output_text_ = text.get();
     auto pane = std::make_unique<sq::gui::ScrollPane>();
     pane->set_content(std::move(text));
-    output_pane_ = pane.get();
-    body->add(std::move(pane))
-        .fill()
-        .grow()
-        .pad(sq::gui::Insets{.left = margin, .top = 8.0F, .right = margin});
-    body_ = &static_cast<sq::gui::Table&>(add_actor(std::move(body)));
+    output_pane_ = &static_cast<sq::gui::ScrollPane&>(add_actor(std::move(pane)));
     // Stop: under the output while one runs, its room taken only then.
     auto stop = std::make_unique<sq::gui::Button>(
         "Stop", [this] { static_cast<void>(stage_.telegraph().do_(addresses::stop)); });
@@ -179,9 +179,26 @@ void HomeView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     } else if (output_pane_->scroll_y() < output_end_) {
         output_follows_ = false;
     }
-    body_->set_bounds(0.0F, 0.0F, width(), height() - below);
-    body_->invalidate_layout();
-    body_->validate_layout(painter, skin);
+    // Top to bottom: what it is, the cards, what the last run said, its
+    // output. Before any run the cards have the room; after one, the
+    // output has what the cards leave, and at least two fifths of it.
+    const float w = width();
+    const auto place = [&](sq::gui::Widget& widget, float y, float h) {
+        widget.set_bounds(0.0F, y, w, h);
+        widget.invalidate_layout();
+        widget.validate_layout(painter, skin);
+    };
+    const float top = body_->height_for_width(painter, skin, w);
+    const float tail = tail_->height_for_width(painter, skin, w);
+    const float room = std::max(0.0F, height() - below - top - tail);
+    const bool output = !run_state_.empty() || !output_.text().empty();
+    const float cards = cards_->height_for_width(painter, skin, w) + margin;
+    const float cards_h = output ? std::min(cards, room * 0.6F) : room;
+    place(*body_, 0.0F, top);
+    place(*cards_pane_, top, cards_h);
+    place(*tail_, top + cards_h, tail);
+    output_pane_->set_visible(output);
+    place(*output_pane_, top + cards_h + tail, std::max(0.0F, room - cards_h));
     output_end_ = std::max(0.0F, output_text_->height() - output_pane_->height());
     if (output_follows_) {
         output_pane_->set_scroll_y(output_end_);
@@ -217,10 +234,13 @@ void run_argv_on_home(sq::Stage& stage, std::vector<std::string> argv, std::stri
 
 void HomeView::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
+    if (const std::size_t tapped = std::exchange(tapped_, no_tap); tapped != no_tap) {
+        run(tapped);
+    }
     if (!pending_verb.empty() && have_home_) {
-        const std::string label = label_of(pending_verb);
+        // Its release variant, as Code's Run and Build always ran.
         for (std::size_t i = 0; i < buttons_.size(); ++i) {
-            if (buttons_[i].does == Action::Does::run && buttons_[i].label == label) {
+            if (buttons_[i].verb == pending_verb && !buttons_[i].debug) {
                 pending_verb.clear();
                 run(i);
                 break;
@@ -289,14 +309,23 @@ void HomeView::read_home_json(std::string_view json) {
         asked_kit_ = text_of(ask->find("kit"));
     }
     if (!asked_kit_.empty()) {
-        buttons_.push_back({.label = "Keep mine", .argv = {}, .does = Action::Does::kit_mine});
         buttons_.push_back(
-            {.label = "Take the kit's", .argv = {}, .does = Action::Does::kit_theirs});
+            {.label = "Keep mine", .argv = {}, .does = Action::Does::kit_mine, .card = "kit"});
+        buttons_.push_back({.label = "Take the kit's",
+                            .argv = {},
+                            .does = Action::Does::kit_theirs,
+                            .card = "kit"});
+        buttons_.push_back({.label = "The kit's beside (.new)",
+                            .argv = {},
+                            .does = Action::Does::kit_beside,
+                            .card = "kit"});
         buttons_.push_back(
-            {.label = "The kit's beside (.new)", .argv = {}, .does = Action::Does::kit_beside});
-        buttons_.push_back({.label = "Don't add", .argv = {}, .does = Action::Does::kit_cancel});
+            {.label = "Don't add", .argv = {}, .does = Action::Does::kit_cancel, .card = "kit"});
     }
     set_workspace_path(path_);  // the terminal goes there (go_terminal)
+    // And the drawers' workspace card says it is open: Home shows one
+    // (opened from its holder, Refresh, or Add kit), not only Workspaces.
+    set_workspace_open(!path_.empty());
     // A terminal opened now starts here, in the workspace (term.start_in).
     static_cast<void>(stage_.telegraph().do_(sqterm::addresses::start_in, std::string_view(path_)));
     if (const sq::data::JsonValue* info = home.find("info")) {
@@ -310,43 +339,79 @@ void HomeView::read_home_json(std::string_view json) {
             if (const std::string from = text_of(made->find("template")); !from.empty()) {
                 subtitle_ += "  |  " + from;
             }
-        }        // Held by another (square's "inside", docs/plans/nested-workspaces.md):
+        }  // Held by another (square's "inside", docs/plans/nested-workspaces.md):
         // which one, and a button back to it.
         holder_ = text_of(info->find("inside"));
         if (!holder_.empty()) {
             subtitle_ += "  |  in " + std::filesystem::path(holder_).filename().string();
         }
     }
+    // The screens: the Open card.
     if (!path_.empty()) {
-        buttons_.push_back({.label = "Code", .argv = {}, .does = Action::Does::code});
+        buttons_.push_back(
+            {.label = "Code", .argv = {}, .does = Action::Does::code, .card = "open"});
+    }
+    if (has_layouts(path_)) {
+        buttons_.push_back(
+            {.label = "GUI editor", .argv = {}, .does = Action::Does::editor, .card = "open"});
+    }
+    if (!path_.empty()) {
+        buttons_.push_back(
+            {.label = "Terminal here", .argv = {}, .does = Action::Does::terminal, .card = "open"});
     }
     if (!holder_.empty()) {
         buttons_.push_back({.label = "Open " + std::filesystem::path(holder_).filename().string(),
                             .argv = {holder_},
-                            .does = Action::Does::holder});
-    }
-    if (has_layouts(path_)) {
-        buttons_.push_back({.label = "GUI editor", .argv = {}, .does = Action::Does::editor});
+                            .does = Action::Does::holder,
+                            .card = "open"});
     }
     if (const sq::data::JsonValue* verbs = home.find("verbs");
         verbs != nullptr && verbs->array_if() != nullptr) {
         for (const auto& v : *verbs->array_if()) {
             const std::string verb = text_of(&v);
-            // `sqmake` alone builds the defaults: build's own argv.
-            buttons_.push_back({.label = label_of(verb),
-                                .argv = verb == "build"
-                                            ? std::vector<std::string>{"sqmake"}
-                                            : std::vector<std::string>{"sqmake", verb}});
+            // Each verb twice, debug and release (sqmake's --debug), on its
+            // card: Build's, Run's (run and install) or Test's. Test once:
+            // its tests are the debug build's.
+            const std::string card = verb == "install" ? "run" : verb;
+            if (verb != "test") {
+                buttons_.push_back({.label = label_of(verb) + " debug",
+                                    .argv = {"sqmake", "--debug", verb},
+                                    .card = card,
+                                    .verb = verb,
+                                    .debug = true});
+            }
+            buttons_.push_back(
+                {.label = verb == "test" ? label_of(verb) : label_of(verb) + " release",
+                 .argv = {"sqmake", verb},
+                 .card = card,
+                 .verb = verb});
         }
     }
     if (const sq::data::JsonValue* actions = home.find("actions");
         actions != nullptr && actions->array_if() != nullptr) {
         for (const auto& a : *actions->array_if()) {
-            const std::string name = text_of(&a);
+            // {name, description, group}; a name alone from an older sqIDE's model.
+            const std::string name =
+                a.string_if() != nullptr ? text_of(&a) : text_of(a.find("name"));
+            std::string group = a.string_if() != nullptr ? std::string() : text_of(a.find("group"));
+            // squared's console-start (build/android.lua): Build console, on
+            // Build, always the debug build: installed and started with only
+            // its Console, so a crash at start can be read.
+            if (name == "console-start") {
+                buttons_.push_back({.label = "Build console",
+                                    .argv = {"sqmake", "--debug", name},
+                                    .card = "build",
+                                    .description = text_of(a.find("description")),
+                                    .debug = true});
+                continue;
+            }
             buttons_.push_back(
                 {.label = name,
                  .argv = {"sqmake", name},
-                 .does = name == "console" ? Action::Does::console : Action::Does::run});
+                 .does = name == "console" ? Action::Does::console : Action::Does::run,
+                 .card = group.empty() ? std::string("other") : group,
+                 .description =
+                     a.string_if() != nullptr ? std::string() : text_of(a.find("description"))});
         }
     }
     if (const sq::data::JsonValue* key = home.find("key"); key != nullptr) {
@@ -358,16 +423,112 @@ void HomeView::read_home_json(std::string_view json) {
     }
 }
 
+namespace {
+
+/// A card's title: Home's own, or a group's name with its first letter up
+/// and '-' or '_' as spaces ("dev-tools": "Dev tools").
+std::string card_title(std::string_view group) {
+    if (group == "kit") {
+        return "Add kit";
+    }
+    if (group == "key") {
+        return "Signing key";
+    }
+    std::string t(group);
+    for (char& c : t) {
+        if (c == '-' || c == '_') {
+            c = ' ';
+        }
+    }
+    if (!t.empty() && t.front() >= 'a' && t.front() <= 'z') {
+        t.front() = static_cast<char>(t.front() - 'a' + 'A');
+    }
+    return t;
+}
+
+/// What Home's own cards are for, the first of their lines.
+std::string_view card_line(std::string_view group) {
+    if (group == "open") {
+        return "Screens for this workspace";
+    }
+    if (group == "build") {
+        return "Debug has the Console and debug code; release is what you ship";
+    }
+    if (group == "run") {
+        return "Put it on this device, and start it (Run)";
+    }
+    if (group == "test") {
+        return "The build file's tests";
+    }
+    return {};
+}
+
+}  // namespace
+
+void HomeView::card_action(void* context, std::size_t index) noexcept {
+    // Run at the next act, not inside the card's event: what it runs may
+    // make the cards again, this one with them.
+    auto* shown = static_cast<Shown*>(context);
+    if (index < shown->actions.size()) {
+        shown->home->tapped_ = shown->actions[index];
+    }
+}
+
 void HomeView::show_actions() {
-    while (actions_->child_count() > 0) {
-        static_cast<void>(actions_->remove_actor(*actions_->child_at(actions_->child_count() - 1)));
+    // A new column each time (a Table keeps counting rows past a clear).
+    const float scrolled = cards_pane_->scroll_y();
+    auto column = std::make_unique<sq::gui::Table>();
+    cards_ = column.get();
+    cards_pane_->set_content(std::move(column));
+    cards_pane_->set_scroll_y(scrolled);
+    shown_.clear();
+    // The cards' order: what Home asks first, then the screens, then
+    // sqmake's verbs' cards, then the build file's groups as they come,
+    // Other last (docs/plans/home-cards.md, answer 2).
+    std::vector<std::string> order{"kit", "console", "key", "open", "build", "run", "test"};
+    for (const Action& a : buttons_) {
+        if (a.card != "other" && !std::ranges::contains(order, a.card)) {
+            order.push_back(a.card);
+        }
     }
-    for (std::size_t i = 0; i < buttons_.size(); ++i) {
-        auto b = std::make_unique<sq::gui::Button>(buttons_[i].label, [this, i] { run(i); });
-        buttons_[i].button = b.get();
-        static_cast<void>(actions_->add(std::move(b)));
+    order.emplace_back("other");
+    bool first = true;
+    for (const std::string& group : order) {
+        auto shown = std::make_unique<Shown>();
+        shown->home = this;
+        std::vector<std::string> labels;
+        std::vector<std::string> lines;
+        if (const std::string_view line = card_line(group); !line.empty()) {
+            lines.emplace_back(line);
+        }
+        for (std::size_t i = 0; i < buttons_.size(); ++i) {
+            if (buttons_[i].card != group) {
+                continue;
+            }
+            shown->actions.push_back(i);
+            labels.push_back(buttons_[i].label);
+            if (!buttons_[i].description.empty()) {
+                lines.push_back(buttons_[i].label + ": " + buttons_[i].description);
+            }
+        }
+        if (labels.empty()) {
+            continue;
+        }
+        auto card = std::make_unique<sq::gui::Card>(card_title(group));  // its body runs nothing
+        card->set_lines(std::move(lines));
+        card->set_actions(std::move(labels));
+        card->set_on_action(&HomeView::card_action, shown.get());
+        shown_.push_back(std::move(shown));
+        if (!first) {
+            cards_->row();
+        }
+        first = false;
+        static_cast<void>(cards_->add(std::move(card))
+                              .fill_x()
+                              .grow_x()
+                              .pad(sq::gui::Insets{.left = margin, .top = 8.0F, .right = margin}));
     }
-    actions_->invalidate_layout();
+    cards_->invalidate_layout();
     show_state();
 }
 
@@ -377,11 +538,6 @@ void HomeView::show_state() {
     set_message(*message_label_, message_);
     const bool running = run_state_ == "running";
     stop_->set_visible(running);
-    for (const Action& a : buttons_) {
-        if (a.button != nullptr) {
-            a.button->set_enabled(!(running && a.runs()));
-        }
-    }
     if (run_state_.empty()) {
         // Before a run: how Home was opened.
         std::string ran;
@@ -416,10 +572,12 @@ void HomeView::key_buttons() {
     }
     message_ = "No signing key (" + key_path_ +
                "): Import key (yours, from shared storage) or New key (a new one)";
-    buttons_.push_back({.label = "Import key", .argv = {}, .does = Action::Does::import_key});
+    buttons_.push_back(
+        {.label = "Import key", .argv = {}, .does = Action::Does::import_key, .card = "key"});
     buttons_.push_back({.label = "New key",
                         .argv = {"apkpack", "keygen", key_path_},
-                        .does = Action::Does::new_key});
+                        .does = Action::Does::new_key,
+                        .card = "key"});
 }
 
 void HomeView::import_key() {
@@ -504,7 +662,8 @@ void HomeView::read_output(std::string_view json) {
         const std::vector<std::string> was = std::exchange(started_, {});
         const bool ok = run_state_ == "done";
         const bool installs = std::ranges::contains(was, std::string("install")) ||
-                              std::ranges::contains(was, std::string("run"));
+                              std::ranges::contains(was, std::string("run")) ||
+                              std::ranges::contains(was, std::string("console-start"));
         if (ok && installs) {
             set_installed(std::ranges::contains(was, std::string("--debug")) ? "debug" : "release");
         }
@@ -569,6 +728,10 @@ void HomeView::run(std::size_t action) {
             static_cast<void>(
                 stage_.telegraph().do_(addresses::open, std::string_view(b.argv.front())));
         }
+        return;
+    }
+    if (b.does == Action::Does::terminal) {
+        go_terminal(stage_, InWorkspace::root);  // the shell to its root, every time
         return;
     }
     if (b.does == Action::Does::editor) {
@@ -661,8 +824,12 @@ void HomeView::ask_console(bool shown) {
             "(sqmake --debug run), install it and open the Console?";
         buttons_.push_back({.label = "Rebuild as console build",
                             .argv = {},
-                            .does = Action::Does::console_rebuild});
-        buttons_.push_back({.label = "Cancel", .argv = {}, .does = Action::Does::console_cancel});
+                            .does = Action::Does::console_rebuild,
+                            .card = "console"});
+        buttons_.push_back({.label = "Cancel",
+                            .argv = {},
+                            .does = Action::Does::console_cancel,
+                            .card = "console"});
     } else if (message_.starts_with("The installed build has no Console")) {
         message_.clear();
     }

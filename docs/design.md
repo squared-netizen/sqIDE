@@ -78,10 +78,13 @@ launch ─► Workspaces (the root)
             ├─ New ─► pane: template, name, options ─► push Home
             └─ Clone ─► pane: URL ─► push Home
 
-Home ─┬─ Code ─────► push Code
-      ├─ GUI editor ► push GUI editor
-      ├─ Run, Install, Test, an action ─► the terminal, running it
-      └─ Terminal ──► push Terminal (cd here)
+Home: a column of cards, each a group with its buttons (sq_app/docs/plans/home-cards.md)
+  ├─ Open: Code ─► push Code; GUI editor ─► push GUI editor;
+  │        Terminal here ─► push Terminal (cd here); the holder ─► its Home
+  ├─ Build: Build debug, Build release ─► run below, on Home
+  ├─ Run: Run and Install, debug and release ─► run below
+  ├─ Test, then build.lua's groups (an action's `group`), Other last
+  └─ a card's body runs nothing; only its buttons do
 
 Back, on any screen ─► the screen beneath; on Workspaces, Android's Back
 ```
