@@ -227,7 +227,9 @@ private:
     CommandUse use_;
     std::function<void()> close_;
     std::vector<std::pair<std::string, std::vector<std::string>>> plugins_;
-    sq::gui::Table* top_ = nullptr;  ///< the line and Close
+    /// Close and squared's search bar (words, sqedit's match, or a command
+    /// line), its field the line that runs.
+    sq::gui::SearchBar* top_ = nullptr;
     sq::gui::TextField* line_ = nullptr;
     sq::gui::Tree* tree_ = nullptr;
     std::vector<Group> groups_;

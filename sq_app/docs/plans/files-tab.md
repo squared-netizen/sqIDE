@@ -110,3 +110,16 @@ right first lines, and any extension still allowed.
 4. **The +:** "After the last tab".
 5. **The wizard:** "In squared's dialog" (a create mode in FileDialog).
 6. **Files' features in every app:** "Yes, after the wizard" (Sprint B).
+
+## Dec 28: on squared's file widget
+
+Files (the drawer's tree and the Files tab) is squared's `sq::FilesView` now,
+the same widget as every app's file dialog (squared's
+`docs/plans/search-and-files.md`, Sprint 4): a header that shows the folder
+of the top card and follows the scroll, squared's search bar over the
+workspace (words, or sqedit's `match PATTERN`), and a tapped card that stays
+where it was. The hold menu's items are buttons on the chosen card too
+(a file: Open, Copy path, Rename, More…; a folder: New file, New folder,
+Import…, More…), so none is reached only by a long press; More… and holding
+the workspace's own button open the menu as before. The i card is gone: a
+chosen card shows its path and its type.

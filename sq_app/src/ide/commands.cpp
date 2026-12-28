@@ -6,6 +6,7 @@ module sqide;
 
 import sqterm;
 import sq.code;
+import sq.text;
 import std;
 
 namespace sqide {
@@ -203,30 +204,24 @@ constexpr std::array<NvimGroup, 9> nvim_groups{{
       "diffupdate", "redraw", "terminal"}},
 }};
 
-[[nodiscard]] char lower(char c) noexcept {
-    return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-}
-
-/// `part` in `whole`, case aside.
-[[nodiscard]] bool has(std::string_view whole, std::string_view part) {
-    return part.empty() ||
-           !std::ranges::search(whole, part, {}, lower, lower).empty();
-}
-
-/// The line's words, its ':' and spaces left out.
-[[nodiscard]] std::vector<std::string_view> words_of(std::string_view line) {
-    std::vector<std::string_view> out;
-    while (!line.empty()) {
-        const std::size_t from = line.find_first_not_of(" :\t");
-        if (from == std::string_view::npos) {
-            break;
-        }
-        line.remove_prefix(from);
-        const std::size_t end = std::min(line.find_first_of(" \t"), line.size());
-        out.push_back(line.substr(0, end));
-        line.remove_prefix(end);
+/// What the line searches for: squared's query, as every search bar reads
+/// it, or (a line that starts with ':') a command line's words alone, so
+/// nvim's own :match stays a command.
+[[nodiscard]] sq::text::Query query_of(std::string_view line) {
+    const std::size_t from = line.find_first_not_of(" \t");
+    if (from != std::string_view::npos && line[from] == ':') {
+        std::string words(line.substr(from + 1));
+        std::ranges::replace(words, '\'', ' ');
+        std::ranges::replace(words, '"', ' ');
+        return sq::text::Query::parse(words);
     }
-    return out;
+    return sq::text::Query::parse(line);
+}
+
+/// A search with a pattern (sqedit's match), not a command to run.
+[[nodiscard]] bool is_pattern(const sq::text::Query& query) {
+    return query.kind() == sq::text::Query::Kind::pattern ||
+           query.kind() == sq::text::Query::Kind::broken;
 }
 
 /// The line has an argument: a command's name, then more.
@@ -677,18 +672,17 @@ CommandsPane::CommandsPane(sq::Stage& stage, ExLine& ex, std::vector<std::string
       own_(std::move(own)),
       use_(std::move(use)),
       close_(std::move(close)) {
-    auto top = std::make_unique<sq::gui::Table>();
-    top->add(std::make_unique<sq::gui::Label>(":")).pad(4.0F);
-    auto line = std::make_unique<sq::gui::TextField>();
-    line_ = line.get();
-    top->add(std::move(line)).fill_x().grow_x().pad(4.0F);
-    top->add(std::make_unique<sq::gui::Button>("Close", [this] {
-            if (close_) {
-                close_();
-            }
-        }))
-        .pad(4.0F);
-    top_ = &static_cast<sq::gui::Table&>(add_actor(std::move(top)));
+    // squared's search bar, as every search line is (words, or sqedit's
+    // match PATTERN); its field is also the command line Enter runs.
+    auto top = std::make_unique<sq::gui::SearchBar>();
+    top->set_leading(std::make_unique<sq::gui::Button>("Close", [this] {
+        if (close_) {
+            close_();
+        }
+    }));
+    top->set_hint("a command, words, or match 'PEG' (:match is nvim's)");
+    line_ = &top->field();
+    top_ = &static_cast<sq::gui::SearchBar&>(add_actor(std::move(top)));
     tree_ = &static_cast<sq::gui::Tree&>(add_actor(std::make_unique<sq::gui::Tree>()));
     fill();
     tree_->set_model(this);
@@ -732,7 +726,9 @@ void CommandsPane::input_capture(sq::gui::InputEvent& event) {
           event.navigation == sq::app::Navigation::activate))) {
         if (event.type == sq::gui::InputType::key_down) {
             const std::string typed = line_->text();
-            if (typed.find_first_not_of(" :") != std::string::npos) {
+            // A pattern searches; it is not a command (its rows are tapped).
+            if (typed.find_first_not_of(" :") != std::string::npos &&
+                !is_pattern(query_of(typed))) {
                 run(typed);
             }
         }
@@ -774,8 +770,9 @@ void CommandsPane::act(double delta_seconds) {
             }
         }
     }
+    static_cast<void>(top_->read());  // the bar's query first: its count comes from fill()
     const std::string& now = line_->text();
-    if (!asking_ && has_argument(now) && now != asked_) {
+    if (!asking_ && has_argument(now) && now != asked_ && !is_pattern(query_of(now))) {
         asked_ = now;
         matches_.clear();
         ex_.ask(asked_);
@@ -830,18 +827,17 @@ void CommandsPane::fill() {
     shown_ = line_->text();
     groups_.clear();
     const std::vector<std::string> pins = pinned_lines();
-    const std::vector<std::string_view> words = words_of(shown_);
-    const bool searching = !words.empty();
-    // Each word of the search in the command's name or its group's.
+    const sq::text::Query query = query_of(shown_);
+    const bool searching = !query.empty();
+    // The search (squared's query) over the command's name and its group's.
     const auto passing = [&](const std::vector<std::string>& names,
                              std::initializer_list<std::string_view> over) {
         std::vector<std::string> out;
+        std::vector<std::string_view> texts;
         for (const std::string& name : names) {
-            if (std::ranges::all_of(words, [&](std::string_view word) {
-                    return has(name, word) || std::ranges::any_of(over, [&](std::string_view g) {
-                               return has(g, word);
-                           });
-                })) {
+            texts.assign({name});
+            texts.insert(texts.end(), over.begin(), over.end());
+            if (query.matches(texts)) {
                 out.push_back(name);
             }
         }
@@ -859,7 +855,7 @@ void CommandsPane::fill() {
         made.open = searching ? !made.lines.empty() : is_open(key);
         add_group(std::move(made));
     };
-    if (has_argument(shown_)) {
+    if (has_argument(shown_) && !is_pattern(query)) {
         // What the line completes to: a match tapped runs.
         std::vector<std::string> lines;
         lines.reserve(matches_.size());
@@ -936,11 +932,20 @@ void CommandsPane::fill() {
             groups_[neovim].open = searching || is_open("Neovim");
         }
     }
+    // How many commands it found (Neovim's All holds its kinds' again).
+    if (searching) {
+        std::size_t found = 0;
+        for (const Group& made : groups_) {
+            const bool kind = made.parent != no_parent && made.key != "Neovim/All";
+            found += kind ? 0 : made.lines.size();
+        }
+        top_->set_found(found);
+    }
 }
 
 void CommandsPane::children(sq::gui::Tree& /*tree*/, std::uint64_t parent,
                             sq::gui::TreeChildren& out) {
-    const bool searching = !words_of(shown_).empty();
+    const bool searching = !query_of(shown_).empty();
     const auto group_row = [&](std::size_t g) {
         const Group& made = groups_[g];
         const std::size_t count = searching ? made.lines.size() : made.total;

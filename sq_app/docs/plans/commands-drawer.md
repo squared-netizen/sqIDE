@@ -138,3 +138,12 @@ A column of buttons of one width and one height, labels cut with an ellipsis, si
 - **Closing the pane:** Close beside the ':' line, a file tab, or running a
   command.
 
+## Dec 28: squared's search bar
+
+The Commands pane's line is squared's `SearchBar` (squared's
+`docs/plans/search-and-files.md`, Sprint 4): words, each starting a word of
+a command's name or its group's (a capital starts a word: `build` finds
+SqBuild), or sqedit's `match PATTERN`; a quiet line says how many were
+found. Enter still runs the line as a command, except a pattern. nvim has
+its own `:match`, so a line that starts with `:` is a command line, never
+a search pattern: `:match Error /x/` runs nvim's.
