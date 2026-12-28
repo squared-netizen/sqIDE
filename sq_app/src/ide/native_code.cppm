@@ -70,9 +70,10 @@ inline constexpr auto code_indent_tabs =
 /// Typing an opening bracket or quote puts its closer after it (on by default).
 inline constexpr auto code_auto_close =
     sq::SettingEntry::toggle("code.auto_close", "Close brackets and quotes (native editor)", true);
-/// Long lines wrapped at the view's edge (off by default: the view scrolls across).
+/// Long lines wrapped at the view's edge (on by default, 2026-12-28: a line cut
+/// at the right edge gave no sign there was more; off, the view scrolls across).
 inline constexpr auto code_wrap =
-    sq::SettingEntry::toggle("code.wrap", "Wrap long lines (native editor)", false);
+    sq::SettingEntry::toggle("code.wrap", "Wrap long lines (native editor)", true);
 
 /// Show `file` (a workspace's, relative to it or absolute; empty: the one
 /// shown, or the workspace's main.cpp) natively, at `line` (1-based; 0: where
