@@ -103,6 +103,14 @@ jobs:
           done
           for name in sqmake sqedit apkpack; do echo "$RUNNER_TEMP/$name/build" >> "$GITHUB_PATH"; done
 
+      # sqIDE's screens on this machine (test/host.lua): sq.walk visits
+      # every screen and pane in a first launch, an activity made again and
+      # a second launch, and checks the GUI editor's workspace tests.
+      - name: Host tests
+        run: |
+          set -euo pipefail
+          CXX=clang++ CC=clang sqmake -f test/host.lua -j4 test
+
       - name: No NDK, no Android SDK tools
         run: |
           echo "ANDROID_NDK_HOME=" >> "$GITHUB_ENV"
