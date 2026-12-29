@@ -28,12 +28,13 @@ jobs:
           echo "$ANDROID_HOME"; ls "$ANDROID_HOME" "$ANDROID_HOME/licenses"
           sm=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
           time "$sm" --install emulator platform-tools "system-images;android-${{ matrix.api }};google_apis;x86_64" < /dev/null | tail -5
+          export ANDROID_AVD_HOME=$HOME/avd; mkdir -p $ANDROID_AVD_HOME
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n t -k "system-images;android-${{ matrix.api }};google_apis;x86_64" -d pixel_6
           export PATH=$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH
           emulator -accel-check || true
           avdmanager list avd 2>/dev/null || true; ls -la ~/.android/avd ~/.config/.android/avd 2>/dev/null || true
           (emulator -avd t -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 3 > emu.log 2>&1 &)
-          sleep 15; cat emu.log
+          sleep 10; cat emu.log
           time timeout 200 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
           adb shell getprop | grep -iE 'abi|bridge|fingerprint'
           tail -20 emu.log
