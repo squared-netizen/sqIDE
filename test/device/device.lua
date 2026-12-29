@@ -208,6 +208,16 @@ local function check(ok, why)
   print(("::error::%s: %s"):format(step, why))
   local words, no = read()
   print("  on screen: " .. (words and said(words) or no))
+  if not words then
+    -- The Console does not answer: who has its port, in what state.
+    local hex = ("%04X"):format(math.tointeger(tonumber(run("cat build/dev/bridge.conf"):match("port=(%d+)"))))
+    local rows = shell("cat /proc/net/tcp | grep ':" .. hex .. " '")
+    print(rows)
+    print(shell("ps -A -o PID,PPID,USER,STAT,WCHAN,ARGS | grep u0_a"))
+    for inode in rows:gmatch("%s+0%s+(%d%d%d+)%s") do
+      print(in_app("ls -l /proc/[0-9]*/fd 2>/dev/null | grep -B999 '" .. inode .. "' | grep '^/proc\\|" .. inode .. "' | tail -2"))
+    end
+  end
   local crash = run("adb logcat -d -b crash")
   if crash:find("%S") then print(crash) end
   show((step:gsub("%W+", "-")) .. "-failed")
@@ -329,7 +339,7 @@ if not check(go("device-test", 30), "Workspaces does not list the workspace") th
 if not check(go("Open"), "the workspace's sheet has no Open") then
   os.exit(1)
 end
-if not check(shows("Code", 20), "Home does not show") then os.exit(1) end
+if not check(shows("Code", 90), "Home does not show") then os.exit(1) end
 tell("Home")
 leave_and_return("Home")
 

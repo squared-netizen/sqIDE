@@ -64,7 +64,7 @@ jobs:
 
       # sqmake keeps what it compiled by its inputs (~/.cache/sqmake): the last
       # run's, so only what changed is compiled again.
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v5
         with:
           path: ~/.cache/sqmake
           key: device-${{ matrix.api }}-${{ github.sha }}
@@ -142,6 +142,12 @@ jobs:
             { tail -n 40 "$RUNNER_TEMP/emulator.log"; exit 1; }
           adb shell getprop ro.build.fingerprint
           adb install -g build/debug/sqterm.apk
+
+      # Kept before the test, so a run that fails keeps it too.
+      - uses: actions/cache/save@v5
+        with:
+          path: ~/.cache/sqmake
+          key: device-${{ matrix.api }}-${{ github.sha }}
 
       - name: Left and come back to
         env: {SQCONSOLE: build/sqconsole/sqconsole}

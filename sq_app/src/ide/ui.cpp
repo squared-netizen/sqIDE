@@ -20,6 +20,16 @@ std::string open_path;    ///< the open workspace's folder
 std::string terminal_in;  ///< where the terminal's shell was last sent (a cd)
 std::string home_path;    ///< the app's home folder (short_path)
 
+/// The open workspace's folder, for bring_back_workspace; "" when closed.
+constexpr std::string_view open_key = "workspace.open";
+
+void keep_open(std::string_view path) {
+    sq::preferences::Preferences* kept = sqterm::preferences();
+    if (kept != nullptr && kept->get_text(open_key, "") != path) {
+        static_cast<void>(kept->set(open_key, sq::data::JsonValue(std::string(path))));
+    }
+}
+
 }  // namespace
 
 std::unique_ptr<sq::gui::SelectableText> message_text(sq::Stage& stage, std::string text,
@@ -43,6 +53,24 @@ const std::string& workspace_path() noexcept {
 }
 
 void set_workspace_path(std::string path) {
+    open_path = std::move(path);
+    if (!open_path.empty()) {
+        keep_open(open_path);
+    }
+}
+
+void bring_back_workspace(sq::Stage& stage) {
+    const sq::preferences::Preferences* kept = sqterm::preferences();
+    if (open_workspace || kept == nullptr) {
+        return;
+    }
+    std::string path(kept->get_text(open_key, ""));
+    std::error_code error;
+    if (path.empty() || !std::filesystem::is_directory(path, error)) {
+        return;
+    }
+    open_workspace = true;
+    static_cast<void>(stage.telegraph().do_(addresses::open, std::string_view(path)));
     open_path = std::move(path);
 }
 
@@ -74,6 +102,7 @@ void go_workspaces(sq::Stage& stage) {
 void close_workspace(sq::Stage& stage) {
     open_workspace = false;
     open_path.clear();
+    keep_open({});
     terminal_in.clear();
     // New terminal sessions start in home again.
     static_cast<void>(stage.telegraph().do_(sqterm::addresses::start_in, std::string_view{}));

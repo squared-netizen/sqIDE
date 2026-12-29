@@ -200,6 +200,7 @@ const Problem* OutputLines::problem(std::size_t index) const noexcept {
 // ---- Home ---------------------------------------------------------------------------------------
 
 HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
+    bring_back_workspace(stage);
     // What it is; what it can do; what the last run said, then its output.
     auto body = std::make_unique<sq::gui::Table>();
     auto title = std::make_unique<sq::gui::Label>("Home");

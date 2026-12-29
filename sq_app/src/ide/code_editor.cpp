@@ -1060,6 +1060,13 @@ sq::SettingSection native_editor_settings() noexcept {
 }
 
 std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage) {
+    if (!workspace_open()) {
+        // Brought back by Android after it ended the app: the same workspace.
+        bring_back_workspace(stage);
+        if (workspace_open()) {
+            open_code_editor(stage, workspace_path(), {}, 0);
+        }
+    }
     if (!grid_view()) {
         // The grid view's nvims are not shown now: asked to quit, so the
         // native view's nvim has the socket (one with anything unsaved, or a
