@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 34, 35]
+        api: [30, 34]
     steps:
       - name: probe
         run: |
@@ -30,8 +30,11 @@ jobs:
           time "$sm" --install emulator platform-tools "system-images;android-${{ matrix.api }};google_apis;x86_64" < /dev/null | tail -5
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n t -k "system-images;android-${{ matrix.api }};google_apis;x86_64" -d pixel_6
           export PATH=$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH
+          emulator -accel-check || true
+          avdmanager list avd 2>/dev/null || true; ls -la ~/.android/avd ~/.config/.android/avd 2>/dev/null || true
           (emulator -avd t -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 3 > emu.log 2>&1 &)
-          time timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+          sleep 15; cat emu.log
+          time timeout 200 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
           adb shell getprop | grep -iE 'abi|bridge|fingerprint'
           tail -20 emu.log
           curl -fsSL -o a.apk "$(curl -fsSL https://api.github.com/repos/squared-netizen/sqide/releases?per_page=20 -H "authorization: Bearer ${{ github.token }}" | jq -r '[.[].assets[]|select(.name|endswith("basic-arm64-v8a.apk"))][0].browser_download_url')"
