@@ -84,20 +84,57 @@ std::string OutputLines::only(std::string_view text, std::uint8_t severity) {
 
 // ---- the output ---------------------------------------------------------------------------------
 
+namespace {
+
+/// FNV-1a over `bytes`, from `hash`: what OutputLines keeps of the text it read.
+[[nodiscard]] std::uint64_t fnv(std::string_view bytes,
+                                std::uint64_t hash = 14695981039346656037ULL) noexcept {
+    for (const char c : bytes) {
+        hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ULL;
+    }
+    return hash;
+}
+
+}  // namespace
+
 void OutputLines::set(std::string_view text) {
-    text_.clear();
-    line_start_.clear();
-    line_problem_.clear();
-    problems_.clear();
-    counted_ = 0;
-    errors_ = 0;
-    warnings_ = 0;
-    step_ = 0;
-    steps_ = 0;
-    std::size_t start = 0;
+    const bool grows = kept_.raw_done > 0 && kept_.raw_done <= text.size() &&
+                       fnv(text.substr(0, kept_.raw_done)) == kept_.raw_hash;
+    if (!grows) {
+        text_.clear();
+        line_start_.clear();
+        line_problem_.clear();
+        problems_.clear();
+        kept_ = {};
+        kept_.raw_hash = fnv({});
+    } else {
+        // Back to the whole lines read last time: what came after them (a
+        // line not yet ended, the blank lines taken off the end) read again.
+        if (line_start_.size() >= kept_.lines) {
+            line_start_.resize(kept_.lines);
+            line_problem_.resize(kept_.lines);
+            text_.resize(kept_.text_size);
+        }
+        while (line_start_.size() < kept_.lines) {  // blank lines taken off: put back
+            if (!line_start_.empty()) {
+                text_ += '\n';
+            }
+            line_start_.push_back(text_.size());
+            line_problem_.push_back(-1);
+        }
+        problems_.erase(problems_.begin() + static_cast<std::ptrdiff_t>(kept_.problems),
+                        problems_.end());
+    }
+    counted_ = kept_.counted;
+    errors_ = kept_.errors;
+    warnings_ = kept_.warnings;
+    step_ = kept_.step;
+    steps_ = kept_.steps;
+    std::size_t start = kept_.raw_done;
     while (start <= text.size()) {
         std::size_t end = text.find('\n', start);
-        if (end == std::string_view::npos) {
+        const bool whole = end != std::string_view::npos;
+        if (!whole) {
             end = text.size();
         }
         std::string_view l = text.substr(start, end - start);
@@ -126,6 +163,18 @@ void OutputLines::set(std::string_view text) {
         line_start_.push_back(text_.size());
         text_ += l;
         line_problem_.push_back(problem);
+        if (whole) {
+            kept_.raw_hash = fnv(text.substr(start, end + 1 - start), kept_.raw_hash);
+            kept_.raw_done = end + 1;
+            kept_.text_size = text_.size();
+            kept_.lines = line_start_.size();
+            kept_.problems = problems_.size();
+            kept_.counted = counted_;
+            kept_.errors = errors_;
+            kept_.warnings = warnings_;
+            kept_.step = step_;
+            kept_.steps = steps_;
+        }
         start = end + 1;
     }
     while (line_start_.size() > 1 && line_start_.back() == text_.size()) {
@@ -808,7 +857,10 @@ void HomeView::read_output(std::string_view json) {
             start({"sqmake", "console"}, "console");
         }
     }
-    raw_output_ = text_of(o.find("output"));
+    // Into raw_output_'s own storage: no new string once it held as much.
+    const sq::data::JsonValue* output = o.find("output");
+    const std::string* said = output != nullptr ? output->string_if() : nullptr;
+    raw_output_.assign(said != nullptr ? std::string_view(*said) : std::string_view());
     all_.set(raw_output_);
     // A failed run with nothing counted to tap (a link error's words, a
     // tool's own): its output opened, or the reason is nowhere to be seen.
@@ -1020,11 +1072,15 @@ void HomeView::set_installed(std::string_view kind) const {
 }
 
 void HomeView::show_output() {
-    const std::string text =
-        output_shows_ == OutputShows::errors     ? OutputLines::only(raw_output_, 1)
-        : output_shows_ == OutputShows::warnings ? OutputLines::only(raw_output_, 2)
-                                                 : raw_output_;
-    output_.set(text);
+    // All of it read straight from raw_output_ (no copy: while a run goes on,
+    // only its new lines are read); errors or warnings filtered first.
+    std::string filtered;
+    if (output_shows_ == OutputShows::errors || output_shows_ == OutputShows::warnings) {
+        filtered = OutputLines::only(raw_output_, output_shows_ == OutputShows::errors ? 1 : 2);
+    }
+    output_.set(output_shows_ == OutputShows::errors || output_shows_ == OutputShows::warnings
+                    ? std::string_view(filtered)
+                    : std::string_view(raw_output_));
     if (output_.text() != output_text_->text()) {
         output_text_->set_text(output_.text());  // following its end, if it was (layout)
         copied_ = false;

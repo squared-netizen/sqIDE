@@ -44,7 +44,10 @@ using Problem = sq::code::BuildProblem;
 /// ..."). UI thread only.
 class OutputLines {
 public:
-    /// All of it anew.
+    /// All of it. While a run goes on its output only grows: when `text`
+    /// begins with every whole line read last time, those are kept and only
+    /// what came after them is read, so a build's next line costs that line,
+    /// not the whole output again. Anything else is read anew.
     void set(std::string_view text);
     /// Its lines, joined, without '\r' or trailing blank lines.
     [[nodiscard]] const std::string& text() const noexcept { return text_; }
@@ -79,6 +82,21 @@ private:
     std::size_t warnings_ = 0;
     std::uint32_t step_ = 0;
     std::uint32_t steps_ = 0;
+    /// What the whole lines read so far left: set() goes on from here when
+    /// the next text begins with the same `raw_done_` bytes (their hash).
+    struct Kept {
+        std::size_t raw_done = 0;
+        std::uint64_t raw_hash = 0;
+        std::size_t text_size = 0;
+        std::size_t lines = 0;
+        std::size_t problems = 0;
+        std::size_t counted = 0;
+        std::size_t errors = 0;
+        std::size_t warnings = 0;
+        std::uint32_t step = 0;
+        std::uint32_t steps = 0;
+    };
+    Kept kept_{};
 };
 
 /// The open workspace, drawn from the model's ws.home and run.output. UI
