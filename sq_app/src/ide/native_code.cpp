@@ -443,10 +443,21 @@ private:
     std::uint32_t keys_ = 0;
 };
 
+/// clangd being started on a thread of its own (language_server): what it
+/// made, read by the UI thread only once `done` says it is all there.
+struct ServerStart {
+    std::atomic<bool> done{false};
+    std::unique_ptr<sq::code::LspClient> lsp;  ///< none: not installed, or it did not start
+    sq::code::BraceStyle braces = sq::code::BraceStyle::attach;
+    std::string snippets_folder;
+};
+
 /// A workspace's open files, and the one shown. The process's.
 struct OpenFiles {
     /// Its language server (clangd), started with its first C or C++ file.
     std::unique_ptr<sq::code::LspClient> lsp;
+    /// Its start, while it runs on its thread (language_server, adopt_server).
+    std::shared_ptr<ServerStart> starting;
     /// Vim keys: its nvim, the view's text edited by it (over its RPC channel).
     std::unique_ptr<sq::code::NvimMode> vim;
     /// What the view sends `vim` (the view's key sink while Vim keys have it).
@@ -501,7 +512,11 @@ constexpr int most_server_restarts = 3;
 /// The largest file given to the language server whole (bigger: colours by the lexer only).
 constexpr std::size_t most_lsp_bytes = std::size_t{8} << 20U;
 
-/// clangd, from the packages' prefix (llvm-tools); none when it is not installed.
+/// clangd, from the packages' prefix (llvm-tools), started for a workspace
+/// on a thread of its own: started in the frame it took up to 174 ms (a
+/// fork, its reader thread, its first messages, the brace style read;
+/// Jesse's log, 2026-12-29). Until it is ready its files are kept without
+/// it; adopt_server takes it at the frame after it is done.
 [[nodiscard]] sq::code::LspClient* language_server(sq::Stage& stage, const std::string& workspace,
                                                    OpenFiles& open) {
     if (open.lsp != nullptr || open.lsp_tried) {
@@ -517,33 +532,39 @@ constexpr std::size_t most_lsp_bytes = std::size_t{8} << 20U;
     places.home = files->resolve_platform_path(FileType::Local, "home");
     places.tmp = files->resolve_platform_path(FileType::Local, "usr/tmp");
     places.prefix = files->resolve_platform_path(FileType::Local, "usr");
-    const std::string clangd = places.prefix + "/bin/clangd";
-    std::error_code error;
-    if (!std::filesystem::exists(clangd, error)) {
-        return nullptr;  // llvm-tools not installed: quiet, the lexer's colours only
-    }
-    auto lsp = std::make_unique<sq::code::LspClient>();
-    sq::code::LspClient::Options options;
-    options.program = clangd;
-    options.root = workspace;
-    options.environment = environment(places);
-    // compile_commands.json is the build's (sqmake's, or square intel's).
-    options.arguments = {"--compile-commands-dir=build", "--header-insertion=never"};
-    // Forms (a for loop, a call's arguments) as snippets, with their stops.
-    options.snippets = true;
-    if (!lsp->start(options).has_value()) {
-        return nullptr;
-    }
-    // The project's brace style, for the forms put in (Settings may override).
-    if (std::ifstream in(std::filesystem::path(workspace) / ".clang-format", std::ios::binary);
-        in) {
-        const std::string text{std::istreambuf_iterator<char>(in),
-                               std::istreambuf_iterator<char>()};
-        open.braces = sq::code::brace_style_of(text);
-    }
-    open.snippets_folder = places.home + "/.config/sqide/snippets";
-    open.lsp = std::move(lsp);
-    return open.lsp.get();
+    auto start = std::make_shared<ServerStart>();
+    open.starting = start;
+    // Detached, holding its own share: dropped meanwhile (a restart, the
+    // workspace closed), the server it made goes with the thread's share.
+    std::thread([start, places = std::move(places), workspace] {
+        const std::string clangd = places.prefix + "/bin/clangd";
+        std::error_code error;
+        if (std::filesystem::exists(clangd, error)) {  // else llvm-tools is not installed
+            auto lsp = std::make_unique<sq::code::LspClient>();
+            sq::code::LspClient::Options options;
+            options.program = clangd;
+            options.root = workspace;
+            options.environment = environment(places);
+            // compile_commands.json is the build's (sqmake's, or square intel's).
+            options.arguments = {"--compile-commands-dir=build", "--header-insertion=never"};
+            // Forms (a for loop, a call's arguments) as snippets, with their stops.
+            options.snippets = true;
+            if (lsp->start(options).has_value()) {
+                // The project's brace style, for the forms put in (Settings may override).
+                if (std::ifstream in(std::filesystem::path(workspace) / ".clang-format",
+                                     std::ios::binary);
+                    in) {
+                    const std::string text{std::istreambuf_iterator<char>(in),
+                                           std::istreambuf_iterator<char>()};
+                    start->braces = sq::code::brace_style_of(text);
+                }
+                start->snippets_folder = places.home + "/.config/sqide/snippets";
+                start->lsp = std::move(lsp);
+            }
+        }
+        start->done.store(true, std::memory_order_release);
+    }).detach();
+    return nullptr;
 }
 
 /// `file` given to its workspace's language server, and its edits after:
@@ -871,7 +892,26 @@ void drop_server(OpenFiles& open, bool again) {
     }
     // Ended on a thread of its own: a server slow to go never holds a frame.
     sq::code::LspClient::stop_later(std::move(open.lsp));
+    open.starting.reset();  // one being started goes when its thread ends
     open.lsp_tried = !again;
+}
+
+/// The language server, once its thread has started it: taken, and the
+/// files kept without it given to it (their sync made again this frame).
+void adopt_server(OpenFiles& open) {
+    if (open.starting == nullptr || !open.starting->done.load(std::memory_order_acquire)) {
+        return;
+    }
+    const std::shared_ptr<ServerStart> start = std::exchange(open.starting, nullptr);
+    if (start->lsp == nullptr) {
+        return;  // not installed, or it did not start: the lexer's colours only
+    }
+    open.braces = start->braces;
+    open.snippets_folder = std::move(start->snippets_folder);
+    open.lsp = std::move(start->lsp);
+    for (OpenFile& file : open.files) {
+        unsync_file(file);
+    }
 }
 
 void stop_native_helpers(const std::string& workspace) {
@@ -1247,6 +1287,10 @@ void NativeCode::follow_server(double delta_seconds) {
     OpenFiles* files = current();
     if (files == nullptr) {
         return;
+    }
+    if (files->starting != nullptr) {
+        adopt_server(*files);
+        request_frame_in(0.1);  // looked at again until it is ready
     }
     for (OpenFile& file : files->files) {
         sync_file(stage_, shown_workspace, *files, file);
