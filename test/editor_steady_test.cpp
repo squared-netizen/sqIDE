@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 
+import sq.dev;
 import sq.walk;
 import sqide;
 
@@ -114,6 +115,30 @@ int main() {
     CHECK(view->height() == tall);
     CHECK(view->camera().x == before.x && view->camera().y == before.y &&
           view->camera().zoom == before.zoom);
+
+    // Nothing changing: a frame makes nothing (Jesse's log, 2026-12-29: the
+    // editor rebuilt its texts and ran the audit twice in every frame), with
+    // nothing selected and with a widget selected.
+    const auto idle = [&] {
+        for (int i = 0; i < 4; ++i) {
+            window.frame(app);
+        }
+        std::uint64_t made = 0;
+        for (int i = 0; i < 10; ++i) {
+            sq::dev::frame_begin();
+            window.frame(app);
+            made += sq::dev::frame_end().count;
+        }
+        return made;
+    };
+    CHECK(idle() == 0);
+    view->select(1);
+    CHECK(idle() == 0);
+    bool described = false;  // the selected widget's lines, made once
+    each<sq::gui::Label>(*ui->content(), [&](sq::gui::Label& l) {
+        described = described || l.text().starts_with("button");
+    });
+    CHECK(described);
 
     if (failures != 0) {
         std::fprintf(stderr, "editor_steady_test: %d failed\n", failures);

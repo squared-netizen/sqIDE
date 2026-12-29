@@ -308,15 +308,18 @@ void TerminalView::act(double delta_seconds) {
             sequence_ = shot->sequence;
         }
     }
-    // The sessions: "SHOWN\n", then "ENDED\tNAME\tLABEL\n" each.
+    // The sessions: "SHOWN\n", then "ENDED\tNAME\tLABEL\n" each. The model
+    // sends the list again whenever a program sets its title (a shell may at
+    // every prompt): read into the rows kept, and the drawers made again only
+    // when more than a label changed; a label alone is set on its button.
     if (const auto list = stage_.telegraph().snapshot(addresses::sessions);
         list && list->sequence != sessions_sequence_) {
         sessions_sequence_ = list->sequence;
-        drawers_dirty_ = true;  // their rows, and the right drawer's actions
-        request_frame();        // made at the next frame (the top of act)
         const std::string_view text(reinterpret_cast<const char*>(list->bytes.data()),
                                     list->bytes.size());
-        sessions_.clear();
+        bool rows_changed = false;  // a session came, went, ended or is another shown
+        bool labels_changed = false;
+        std::size_t count = 0;
         std::size_t at = 0;
         bool first = true;
         while (at < text.size()) {
@@ -336,15 +339,43 @@ void TerminalView::act(double delta_seconds) {
                     if (selecting_ || bar_shown_) {
                         clear_selection();
                     }
+                    rows_changed = true;
                 }
             } else if (line.size() >= 2) {
                 const std::string_view rest = line.substr(2);
                 const std::size_t tab = std::min(rest.find('\t'), rest.size());
-                sessions_.push_back(
-                    {.label = std::string(rest.substr(std::min(tab + 1, rest.size()))),
-                     .name = std::string(rest.substr(0, tab)),
-                     .ended = line[0] == '1'});
+                const std::string_view name = rest.substr(0, tab);
+                const std::string_view label = rest.substr(std::min(tab + 1, rest.size()));
+                const bool ended = line[0] == '1';
+                if (count == sessions_.size()) {
+                    sessions_.push_back(
+                        {.label = std::string(label), .name = std::string(name), .ended = ended});
+                    rows_changed = true;
+                } else {
+                    SessionRow& row = sessions_[count];
+                    if (row.name != name || row.ended != ended) {
+                        row.name.assign(name);
+                        row.ended = ended;
+                        rows_changed = true;
+                    }
+                    if (row.label != label) {
+                        row.label.assign(label);
+                        labels_changed = true;
+                    }
+                }
+                ++count;
             }
+        }
+        if (count != sessions_.size()) {
+            sessions_.resize(count);
+            rows_changed = true;
+        }
+        if (rows_changed || session_buttons_.size() != sessions_.size()) {
+            drawers_dirty_ = true;  // their rows, and the right drawer's actions
+            request_frame();        // made at the next frame (the top of act)
+        } else if (labels_changed) {
+            relabel_sessions();
+            request_frame();
         }
     }
     // A full-screen program started or ended: its screen, or the shell's, at
@@ -454,7 +485,7 @@ void TerminalView::paint(sq::gui::Painter& painter, const sq::gui::Skin& /*skin*
                           .cursor = cursor_color()};
     // 1 to 3: the cells (cell_painter.cpp), the selection over their
     // backgrounds and under their glyphs.
-    paint_cells(painter, glyphs_, rows_of(view, rows, columns), place, cursor, [&] {
+    paint_cells(painter, glyphs_, rows_of(view, rows, columns), place, cursor, [&]() noexcept {
         if (!selecting_) {
             return;
         }
@@ -537,8 +568,27 @@ void TerminalView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) 
     sq::gui::Widget::layout(painter, skin);
 }
 
+std::string TerminalView::session_label(std::size_t i) const {
+    const SessionRow& s = sessions_[i];
+    return std::format("{}{}  {}{}", i == shown_session_ ? "> " : "", i + 1, s.label,
+                       s.ended ? "  (ended)" : "");
+}
+
+void TerminalView::relabel_sessions() {
+    for (std::size_t i = 0; i < session_buttons_.size() && i < sessions_.size(); ++i) {
+        std::string label = session_label(i);
+        if (session_buttons_[i]->text() != label) {
+            session_buttons_[i]->set_text(std::move(label));
+        }
+    }
+    if (right_title_ != nullptr && shown_session_ < sessions_.size()) {
+        right_title_->set_text(sessions_[shown_session_].label);
+    }
+}
+
 void TerminalView::fill_drawers() {
     const Drawer& d = the_drawer();
+    right_title_ = nullptr;
     auto& telegraph = stage_.telegraph();
     // The left: the app's buttons, the sessions (each with its menu), and at
     // the foot, in a thumb's reach, New session, then Keyboard and Exit.
@@ -574,20 +624,16 @@ void TerminalView::fill_drawers() {
             .pad(sq::gui::Insets{.left = 12.0F, .top = 12.0F, .right = 12.0F, .bottom = 4.0F});
         left->row();
     }
+    session_buttons_.clear();
+    session_buttons_.reserve(sessions_.size());
     for (std::size_t i = 0; i < sessions_.size(); ++i) {
-        const SessionRow& s = sessions_[i];
-        std::string label = (i == shown_session_ ? "> " : "") + std::to_string(i + 1) + "  " +
-                            s.label + (s.ended ? "  (ended)" : "");
         auto row = std::make_unique<sq::gui::Table>();
-        row->add(std::make_unique<sq::gui::Button>(
-                     std::move(label),
-                     [this, i, &telegraph] {
-                         left_->close();
-                         static_cast<void>(
-                             telegraph.do_(addresses::session, static_cast<std::int64_t>(i)));
-                     }))
-            .fill_x()
-            .grow_x();
+        auto button = std::make_unique<sq::gui::Button>(session_label(i), [this, i, &telegraph] {
+            left_->close();
+            static_cast<void>(telegraph.do_(addresses::session, static_cast<std::int64_t>(i)));
+        });
+        session_buttons_.push_back(button.get());
+        row->add(std::move(button)).fill_x().grow_x();
         // Its menu: Rename, Ctrl-C, Ctrl-D, Close.
         row->add(std::make_unique<sq::gui::Button>("...",
                                                    [this, i] {
@@ -633,7 +679,9 @@ void TerminalView::fill_drawers() {
     }
     auto right = std::make_unique<sq::gui::Table>();
     if (actions) {
-        right->add(std::make_unique<sq::gui::Label>(sessions_[shown_session_].label))
+        auto title = std::make_unique<sq::gui::Label>(sessions_[shown_session_].label);
+        right_title_ = title.get();
+        right->add(std::move(title))
             .align(sq::gui::Alignment::start)
             .pad(sq::gui::Insets{.left = 12.0F, .top = 16.0F, .right = 12.0F, .bottom = 8.0F});
         right->row();

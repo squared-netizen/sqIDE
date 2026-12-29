@@ -747,6 +747,7 @@ void EditorView::build_body(bool wide) {
     tool_buttons_.clear();
     detail_labels_.clear();
     shown_.clear();
+    texts_inputs_.reset();  // new labels: their texts set again
     auto body = std::make_unique<sq::gui::Table>();
 
     auto title = std::make_unique<sq::gui::Label>();
@@ -875,10 +876,52 @@ void EditorView::build_body(bool wide) {
     static_cast<void>(holder_->set_content(std::move(body)));
 }
 
+EditorView::Inputs EditorView::inputs() const noexcept {
+    Inputs in;
+    in.shown = shown_generation_;
+    in.skin = skin_;
+    in.selected = view_ != nullptr ? view_->selected() : sq::gui::LayoutView::none;
+    in.file = file_;
+    in.files = book_.size();
+    in.camera = static_cast<std::uint8_t>(camera_mode_);
+    in.layout = layout_.has_value();
+    in.preview = preview_;
+    in.sizes = sizes_;
+    in.bad = message_bad_;
+    if (layout_ && view_ != nullptr) {
+        // Every widget's place in the design, mixed into one number: a
+        // layout pass that moves one is seen, and nothing is made.
+        std::uint64_t mixed = 1469598103934665603ULL;
+        const auto mix = [&mixed](float value) noexcept {
+            mixed ^= std::bit_cast<std::uint32_t>(value);
+            mixed *= 1099511628211ULL;
+        };
+        const sq::gui::Size screen = view_->design_size();
+        mix(screen.width);
+        mix(screen.height);
+        for (std::size_t i = 0; i < layout_->nodes().size(); ++i) {
+            const sq::gui::Rectangle at = view_->design_bounds_of(i);
+            mix(at.x);
+            mix(at.y);
+            mix(at.width);
+            mix(at.height);
+        }
+        in.places = mixed;
+    }
+    return in;
+}
+
 void EditorView::show_texts() {
     if (title_ == nullptr) {
         return;  // not made yet: the first layout makes them
     }
+    const Inputs in = inputs();
+    if (texts_inputs_ == in && texts_path_ == path_ && texts_message_ == message_) {
+        return;  // the same as last time: no text made
+    }
+    texts_inputs_ = in;
+    texts_path_ = path_;
+    texts_message_ = message_;
     std::vector<std::string> now;
     std::string title = "GUI editor";
     if (book_.size() > 0) {
@@ -1145,6 +1188,7 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     }
     if (show_pending_) {
         show_pending_ = false;
+        ++shown_generation_;  // the texts and the audit read it again
         if (layout_) {
             sq::gui::LayoutHooks hooks;
             hooks.icon = &icon_for;  // the layout's icons, as the app draws them
@@ -1181,6 +1225,7 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     if (sizes_pending_) {
         // The three sizes: the open file, as the app shows it, each fitted.
         sizes_pending_ = false;
+        ++shown_generation_;
         sq::gui::LayoutHooks hooks;
         hooks.icon = &icon_for;
         hooks.context = &stage_;
@@ -1355,11 +1400,24 @@ void EditorView::keep_camera() noexcept {
     }
 }
 
-std::vector<sq::gui::AuditFinding> EditorView::findings() const {
+const std::vector<sq::gui::AuditFinding>& EditorView::findings() const {
     // squared's audit over the widgets the view built, at the size and the
-    // classes it shows: a touch's size, an exit in a thumb's reach.
+    // classes it shows: a touch's size, an exit in a thumb's reach. Run
+    // again only when what it reads has changed.
+    Inputs in = inputs();
+    // What only the texts read.
+    in.selected = 0;
+    in.file = 0;
+    in.files = 0;
+    in.camera = 0;
+    in.bad = false;
+    if (findings_inputs_ == in) {
+        return findings_;
+    }
+    findings_inputs_ = in;
+    findings_.clear();
     if (!layout_ || skin_ == nullptr || preview_ || sizes_) {
-        return {};
+        return findings_;
     }
     std::vector<sq::gui::Widget*> widgets(layout_->nodes().size(), nullptr);
     for (std::size_t i = 0; i < widgets.size(); ++i) {
@@ -1368,7 +1426,8 @@ std::vector<sq::gui::AuditFinding> EditorView::findings() const {
     const sq::gui::Size screen = view_->design_size();
     const sq::gui::LayoutClass classes =
         view_->layout_class().value_or(sq::gui::layout_class_of(*view_));
-    return sq::gui::audit(*layout_, widgets, *skin_, screen, classes);
+    findings_ = sq::gui::audit(*layout_, widgets, *skin_, screen, classes);
+    return findings_;
 }
 
 std::vector<std::string> EditorView::describe() const {
