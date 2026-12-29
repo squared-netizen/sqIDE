@@ -3628,7 +3628,7 @@ bool EditorView::canvas_pinch(const sq::gui::PinchEvent& event) {
 }
 
 sq::SettingSection editor_settings() noexcept {
-    return {.title = "GUI editor", .entries = editor_entries, .plugin = {}, .id = "gui_editor", .icon = {}};
+    return {.title = "GUI editor", .entries = editor_entries, .plugin = {}, .id = "gui_editor", .icon = "md-view_dashboard_edit_outline"};
 }
 
 void EditorScreen::build(sq::gui::LayoutWriter& root) {

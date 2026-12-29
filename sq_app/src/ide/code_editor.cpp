@@ -1048,7 +1048,7 @@ void CodeScreen::build(sq::gui::LayoutWriter& root) {
 }
 
 sq::SettingSection code_settings() noexcept {
-    return {.title = "Code", .entries = code_entries, .plugin = {}, .id = "code", .icon = {}};
+    return {.title = "Code", .entries = code_entries, .plugin = {}, .id = "code", .icon = "md-code_tags"};
 }
 
 sq::SettingSection native_editor_settings() noexcept {
@@ -1056,7 +1056,7 @@ sq::SettingSection native_editor_settings() noexcept {
             .entries = native_entries,
             .plugin = {},
             .id = "native_editor",
-            .icon = {}};
+            .icon = "md-pencil_outline"};
 }
 
 std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage) {

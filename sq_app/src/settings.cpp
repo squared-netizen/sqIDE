@@ -27,7 +27,7 @@ constexpr std::array terminal_sections{sq::SettingSection{.title = "Terminal",
                                                           .entries = terminal_entries,
                                                           .plugin = {},
                                                           .id = "terminal",
-                                                          .icon = {}}};
+                                                          .icon = "md-console"}};
 
 }  // namespace
 

@@ -104,8 +104,9 @@ jobs:
             if [ "$name" = sqgui ]; then tag=v0.9.0; fi  # the player's layouts need it
             git clone --quiet --depth 1 --branch "$tag" "https://github.com/squared-netizen/$name" "$RUNNER_TEMP/$name"
           done
+          # For this machine: with SQ_SYSROOT set, sqgui builds for the phone.
           export CXX="clang++ -stdlib=libc++" CC=clang
-          SQUARED="$PWD/near/squared/packages/package.squared-core/tree/squared" \
+          env -u SQ_SYSROOT -u SQ_RUNTIMES -u SQ_LLVM_BIN SQUARED="$PWD/near/squared/packages/package.squared-core/tree/squared" \
             sqmake -C "$RUNNER_TEMP/sqgui" -j4 build/sqgui-gen
           sqmake -C "$RUNNER_TEMP/sqdrive" -j4 build/sqdrive
           unset CXX CC
