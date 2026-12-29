@@ -1,54 +1,139 @@
+# sqIDE left and come back to, on Android (test/device/device.lua): the
+# debug APK on an emulator, its words read and tapped, Home pressed, the
+# activity made again, the process killed, and each time the same screen
+# asked for, with and without a game open in the play window
+# (squared's docs/plans/test-gaps.md, Sprint 3).
+#
+# The emulator is x86_64 and runs the phone's own arm64 library through
+# Android's translation, so the code tested is the code he installs, built
+# for debugging. What it is not is his phone: another GPU driver, another
+# maker's Android, and no Android 16.
 name: device
 
 on:
   push:
-    branches: [claude/project-thread-bokgjj]
+    branches: [main, claude/project-thread-bokgjj]
+    paths: &paths
+      - sq_app/**
+      - sq_android/**
+      - sq_play/**
+      - squared/**
+      - packages/**
+      - build.lua
+      - sq/**
+      - test/device/**
+      - .github/actions/**
+      - .github/workflows/device.yml
+  pull_request:
+    paths: *paths
+  schedule:
+    - cron: "0 14 * * 1"  # the newest Android system image and sqgame's main
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  GH_TOKEN: ${{ github.token }}
+
 jobs:
-  probe:
+  device:
+    name: Android ${{ matrix.api }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 34]
+        api: [30, 35]
     steps:
-      - name: probe
+      - uses: actions/checkout@v6
+      # The game the play window runs, and the squared it is built against,
+      # beside each other as Jesse's clones are.
+      - uses: actions/checkout@v6
+        with: {repository: squared-netizen/sqgame, path: near/sqgame}
+      - uses: actions/checkout@v6
+        with: {repository: squared-netizen/squared, path: near/squared}
+
+      - name: clang 23, the sysroot and runtimes packages, sqmake, sqedit and apkpack
+        uses: ./.github/actions/toolchain
+
+      # Booted while the rest builds. Its own folder for the AVD: without
+      # ANDROID_AVD_HOME the emulator looks elsewhere than avdmanager wrote.
+      - name: The emulator, started
         run: |
-          set -x
-          ls -l /dev/kvm; nproc; free -g; df -h / /mnt
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          sleep 1; ls -l /dev/kvm
-          echo "$ANDROID_HOME"; ls "$ANDROID_HOME" "$ANDROID_HOME/licenses"
-          sm=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
-          time "$sm" --install emulator platform-tools "system-images;android-${{ matrix.api }};google_apis;x86_64" < /dev/null | tail -5
-          export ANDROID_AVD_HOME=$HOME/avd; mkdir -p $ANDROID_AVD_HOME
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n t -k "system-images;android-${{ matrix.api }};google_apis;x86_64" -d pixel_6
-          export PATH=$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH
-          emulator -accel-check || true
-          avdmanager list avd 2>/dev/null || true; ls -la ~/.android/avd ~/.config/.android/avd 2>/dev/null || true
-          (emulator -avd t -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 3 > emu.log 2>&1 &)
-          sleep 10; cat emu.log
-          time timeout 200 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
-          adb shell getprop | grep -iE 'abi|bridge|fingerprint'
-          tail -20 emu.log
-          curl -fsSL -o a.apk "$(curl -fsSL https://api.github.com/repos/squared-netizen/sqide/releases?per_page=20 -H "authorization: Bearer ${{ github.token }}" | jq -r '[.[].assets[]|select(.name|endswith("basic-arm64-v8a.apk"))][0].browser_download_url')"
-          ls -l a.apk
-          adb install a.apk
-          adb logcat -c
-          adb shell am start -W -n dev.squared.sqide/dev.squared.SquaredActivity
-          sleep 15
-          adb exec-out screencap -p > a.png
-          adb shell pidof dev.squared.sqide
-          adb logcat -d | grep -iE 'sqterm|sqide|DEBUG|libc |AndroidRuntime|nativebridge|berberis|houdini|ndk_trans' | tail -80
+          image="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$image" < /dev/null | tail -n 1
+          export ANDROID_AVD_HOME=$RUNNER_TEMP/avd
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n phone -k "$image" -d pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -gpu swiftshader_indirect \
+            -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 3 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      # Its packages: zsh and pkg, as the test release has, and square and
+      # sqmake, which its Workspaces and Home ask.
+      - name: sqIDE, the debug build
+        env: {ANDROID_NDK_HOME: "", ANDROID_NDK_ROOT: "", ANDROID_NDK: "", ANDROID_NDK_LATEST_HOME: ""}
+        run: |
+          set -euo pipefail
+          bash tools/fetch_packages.sh --bundle basic,square,sqmake
+          sqmake --debug -j4
+          ls -l build/debug/sqterm.apk
+
+      - name: sqgame, built for the play window
+        env: {ANDROID_NDK_HOME: "", ANDROID_NDK_ROOT: "", ANDROID_NDK: "", ANDROID_NDK_LATEST_HOME: ""}
+        run: |
+          set -euo pipefail
+          near/squared/packages/package.squared-core/tree/squared/tools/vendor_third_party.sh
+          for name in sqgui sqdrive; do
+            tag=$(bash -c ". packages/$name/recipe.sh; echo v\$version")
+            if [ "$name" = sqgui ]; then tag=v0.9.0; fi  # the player's layouts need it
+            git clone --quiet --depth 1 --branch "$tag" "https://github.com/squared-netizen/$name" "$RUNNER_TEMP/$name"
+          done
+          export CXX="clang++ -stdlib=libc++" CC=clang
+          SQUARED="$PWD/near/squared/packages/package.squared-core/tree/squared" \
+            sqmake -C "$RUNNER_TEMP/sqgui" -j4 build/sqgui-gen
+          sqmake -C "$RUNNER_TEMP/sqdrive" -j4 build/sqdrive
+          unset CXX CC
+          export PATH="$RUNNER_TEMP/sqgui/build:$RUNNER_TEMP/sqdrive/build:$PATH"
+          (cd near/sqgame/player && sqmake --debug -j4 build/debug/libsqgame-play.so)
+          game=build/game
+          mkdir -p "$game"
+          cp near/sqgame/player/build/debug/libsqgame-play.so "$game/"
+          cp -R near/sqgame/player/build/debug-assets "$game/assets"
+          cp near/sqgame/player/build/dev/bridge.conf "$game/"
+          cp -R near/sqgame/plugins "$game/"
+          for c in universe.colony campaign.first-landing; do
+            sqdrive pack "near/sqgame/test/data/$c" "$game/$c.sq"
+          done
+          ls -l "$game"
+
+      - name: sqconsole, for this machine
+        run: |
+          set -euo pipefail
+          CXX=clang++ CC=clang sqmake -f test/device/sqconsole.lua -j4
+
+      - name: The emulator, ready
+        run: |
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' ||
+            { tail -n 40 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          adb shell getprop ro.build.fingerprint
+          adb install -g build/debug/sqterm.apk
+
+      - name: Left and come back to
+        env: {SQCONSOLE: build/sqconsole/sqconsole}
+        run: lua5.4 test/device/device.lua --game build/game
+
+      - name: Android's log
+        if: failure()
+        run: adb logcat -d | tail -n 400
+
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: probe-${{ matrix.api }}
-          path: "*.png"
+          name: pictures-${{ matrix.api }}
+          path: build/device/*.png

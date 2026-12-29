@@ -27,6 +27,8 @@ on:
       - packages/sqmake/**
       - build.lua
       - sq/**
+      - test/**
+      - .github/actions/**
       - .github/workflows/apk.yml
   pull_request:
     paths:  # the same list as push
@@ -40,6 +42,8 @@ on:
       - packages/sqmake/**
       - build.lua
       - sq/**
+      - test/**
+      - .github/actions/**
       - .github/workflows/apk.yml
   workflow_dispatch:
     inputs:
@@ -60,56 +64,31 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: clang 23
-        run: |
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm-23.list
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends clang-23 lld-23 llvm-23 zstd \
-            libc++-23-dev libc++abi-23-dev
-          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
-
-      - name: sysroot and runtimes, from the release
-        run: |
-          set -euo pipefail
-          prefix=$RUNNER_TEMP/prefix
-          mkdir -p "$prefix" "$RUNNER_TEMP/dl"
-          bash packages/build.sh --keys > keys.txt
-          for name in sysroot runtimes; do
-            version= key=
-            while read -r n v k _; do if [ "$n" = "$name" ]; then version=$v key=$k; fi; done < keys.txt
-            file=$name-$version-$key.tar.zst
-            gh release download packages -R squared-netizen/sqterm -p "$file" -D "$RUNNER_TEMP/dl" ||
-              { echo "::error::$file is not in the release yet (sqterm's packages workflow publishes it from its main)"; exit 1; }
-            tar --zstd -xf "$RUNNER_TEMP/dl/$file" -C "$prefix"
-          done
-          {
-            echo "SQ_SYSROOT=$prefix/share/sysroot"
-            echo "SQ_RUNTIMES=$prefix"
-            echo "SQ_LLVM_BIN=/usr/lib/llvm-23/bin"
-          } >> "$GITHUB_ENV"
-
-      - name: sqedit, apkpack and sqmake for this machine, at their recipes' tags
-        run: |
-          set -euo pipefail
-          for name in sqmake sqedit apkpack; do
-            tag=$(bash -c ". packages/$name/recipe.sh; echo v\$version")
-            git clone --quiet --depth 1 --branch "$tag" "https://github.com/squared-netizen/$name" "$RUNNER_TEMP/$name"
-          done
-          # sqmake from a compiler and a shell (no make), then it builds the others.
-          (cd "$RUNNER_TEMP/sqmake" && CXX=clang++ CC=clang AR=llvm-ar sh tools/bootstrap.sh)
-          for name in sqedit apkpack; do
-            CXX=clang++ CC=clang "$RUNNER_TEMP/sqmake/build/sqmake" -C "$RUNNER_TEMP/$name" -j4 "build/$name"
-          done
-          for name in sqmake sqedit apkpack; do echo "$RUNNER_TEMP/$name/build" >> "$GITHUB_PATH"; done
+      - name: clang 23, the sysroot and runtimes packages, sqmake, sqedit and apkpack
+        uses: ./.github/actions/toolchain
 
       # sqIDE's screens on this machine (test/host.lua): sq.walk visits
       # every screen and pane in a first launch, an activity made again and
       # a second launch, and checks the GUI editor's workspace tests.
+      # Then with squared's asserts on and memory checked: each finds what
+      # the other two pass (squared's docs/plans/test-gaps.md).
       - name: Host tests
+        env: {CXX: clang++, CC: clang}
         run: |
           set -euo pipefail
-          CXX=clang++ CC=clang sqmake -f test/host.lua -j4 test
+          sqmake -f test/host.lua -j4 test
+
+      - name: Host tests, asserts on
+        env: {CXX: clang++, CC: clang}
+        run: |
+          set -euo pipefail
+          sqmake --debug -f test/host.lua -j4 test
+
+      - name: Host tests, under AddressSanitizer and UndefinedBehaviorSanitizer
+        env: {CXX: clang++, CC: clang, SQUARED_SANITIZE: "1"}
+        run: |
+          set -euo pipefail
+          sqmake --debug -f test/host.lua -j4 test
 
       - name: No NDK, no Android SDK tools
         run: |

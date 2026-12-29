@@ -10,10 +10,11 @@
 -- Android here: main.cpp's squared_main is the phone's, sq_android/ is not.
 
 local opt = mode.debug and {"-O0", "-g"} or {"-O2", "-g"}
-toolchain.cxxflags = {"-std=c++23", "-stdlib=libc++", opt}
-toolchain.cflags = {opt}
-toolchain.ldflags = {"-stdlib=libc++", "-pthread"}
-toolchain.build = mode.debug and "build/host-debug" or "build/host"
+local sanitize = include("squared/build/sanitize.lua")
+toolchain.cxxflags = {"-std=c++23", "-stdlib=libc++", opt, sanitize.flags}
+toolchain.cflags = {opt, sanitize.flags}
+toolchain.ldflags = {"-stdlib=libc++", "-pthread", sanitize.flags}
+toolchain.build = mode.debug and (sanitize.on and "build/host-sanitize" or "build/host-debug") or "build/host"
 -- As the APK's build.lua: the model's snapshots and zstd's headers.
 local flags = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=12"}
 squared_settings = {root = "squared", platform = "host", graphics = "null", debug = mode.debug,
@@ -41,7 +42,7 @@ end
 
 verb("test", {needs = tests, desc = "sqIDE's host tests", call = function()
   for _, t in ipairs(tests) do
-    local status = exec({t})
+    local status = exec{sanitize.command(t)}
     if status ~= 0 then return status end
   end
   return 0
