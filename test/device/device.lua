@@ -304,10 +304,13 @@ must("adb shell " .. quoted("run-as " .. package .. " sh -c " .. quoted(
 -- what is in the home folder.
 step = "the second start"
 print("== " .. step)
+print(shell("ls /proc/sys/fs/binfmt_misc; cat /proc/sys/fs/binfmt_misc/arm64_exe"))
+print(in_app("cd files; HOME=$PWD/home usr/bin/square --json find $PWD/home; echo = $?; usr/bin/zsh --version; echo = $?; ls -l usr/bin | head -5"))
+print(run("adb logcat -d | grep -i 'avc.*denied' | grep -i sqide | tail -n 5"))
 in_app("kill -9 " .. (pid() or ""))
 wait(5, function() return not pid() end)
 open()
-check(go("device-test", 30), "Workspaces does not list the workspace")
+if not check(go("device-test", 30), "Workspaces does not list the workspace") then os.exit(1) end
 check(go("Open"), "the workspace's sheet has no Open")
 check(shows("Code", 20), "Home does not show")
 tell("Home")
