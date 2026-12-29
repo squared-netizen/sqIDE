@@ -3686,6 +3686,7 @@ void NativeCode::run_plugin(const PluginCommand& command, std::string_view line)
     auto run = std::make_shared<PluginRun>();
     run->title = ":" + command.ex;
     run->plugin_id = command.id;
+    run->from_home = running_from_home_;
     show_status(run->title + "... (:SqPluginStop stops it)");
     std::jthread worker([run, command, args = std::move(*args),
                          context = sq::data::JsonValue(std::move(context)),
@@ -3940,7 +3941,7 @@ void NativeCode::follow_plugin_run() {
         const std::shared_ptr<PluginRun> run = std::move(plugin_runs_[i].first);
         plugin_runs_.erase(plugin_runs_.begin() + static_cast<std::ptrdiff_t>(i));
         if (!run->ok) {
-            show_status(run->text);
+            say_failed(*run, run->text);
             continue;
         }
         const sq::tool::ToolAnswer& answer = run->answer;
@@ -3992,6 +3993,15 @@ void NativeCode::follow_plugin_run() {
     }
 }
 
+void NativeCode::say_failed(const PluginRun& run, const std::string& why) {
+    if (run.from_home) {
+        say_on_home(why);  // where its button was (Jesse, Dec 29: Code shown, no reason)
+        go_home(stage_);
+        return;
+    }
+    show_status(why);
+}
+
 void NativeCode::follow_play_answer(const PluginRun& run) {
     PlayWindow& play = PlayWindow::the();
     switch (run.answer.action) {
@@ -4015,7 +4025,7 @@ void NativeCode::follow_play_answer(const PluginRun& run) {
                                                 named.empty() ? title + ": the build" : named);
                            });
             if (!why.empty()) {
-                show_status(why);
+                say_failed(run, run.title + ": " + why);
             }
             play_checked_ = false;
             request_frame_in(0.1);
@@ -5971,7 +5981,9 @@ void NativeCode::act(double delta_seconds) {
                         break;
                     }
                 }
+                running_from_home_ = asked.from_home;
                 use_command(asked.line);
+                running_from_home_ = false;
                 break;
             case CodeAsk::hold: {
                 const sq::gui::Rectangle here = sq::gui::root_bounds(*this);
