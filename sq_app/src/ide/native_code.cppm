@@ -96,8 +96,10 @@ struct CodeAt {
     float x = 0.0F;
     float y = 0.0F;
 };
+/// `from_home`: a Home button's line, so one Code cannot run sends its
+/// reason back to Home, which is shown again, rather than leaving Code shown.
 void ask_code(CodeAsk ask, std::string line = {}, std::optional<std::size_t> pin = std::nullopt,
-              std::optional<CodeAt> at = std::nullopt);
+              std::optional<CodeAt> at = std::nullopt, bool from_home = false);
 /// What ask_code left for Code forgotten (Code could not be shown).
 void forget_code_ask() noexcept;
 
