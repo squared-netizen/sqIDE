@@ -367,6 +367,7 @@ struct PendingAsk {
     std::string line;
     std::optional<std::size_t> pin;
     std::optional<CodeAt> at;
+    bool from_home = false;
 };
 std::optional<PendingAsk> pending_ask;
 
@@ -5877,9 +5878,18 @@ void NativeCode::follow_editing() {
                                                     : CompletionList::Shape::column);
 }
 
+/// An Ex line's command: its first word, without blanks or ':' before it.
+std::string_view command_name(std::string_view line) noexcept {
+    while (!line.empty() && (line.front() == ' ' || line.front() == ':')) {
+        line.remove_prefix(1);
+    }
+    return line.substr(0, std::min(line.find_first_of(" \t"), line.size()));
+}
+
 void ask_code(CodeAsk ask, std::string line, std::optional<std::size_t> pin,
-              std::optional<CodeAt> at) {
-    pending_ask = PendingAsk{.ask = ask, .line = std::move(line), .pin = pin, .at = at};
+              std::optional<CodeAt> at, bool from_home) {
+    pending_ask = PendingAsk{
+        .ask = ask, .line = std::move(line), .pin = pin, .at = at, .from_home = from_home};
     if (native_awake != nullptr) {
         native_awake->request_frame();  // shown now: taken in this act
     }
@@ -5891,11 +5901,26 @@ void forget_code_ask() noexcept {
 
 void NativeCode::act(double delta_seconds) {
     if (pending_ask) {
+        // The plugins' commands first: Code may be shown just now, for this
+        // ask (Home's Play window), its list not yet taken from the
+        // catalog; it said "not one of the plugins'" while they were there
+        // (Jesse, Dec 29). While they are still being read, it waits.
+        follow_plugins();
+    }
+    if (pending_ask && (pending_ask->ask == CodeAsk::pane || !PluginCatalog::the().asking())) {
         // From the Commands panel, on this screen or another (it showed this).
         const PendingAsk asked = std::move(*pending_ask);
         pending_ask.reset();
         switch (asked.ask) {
             case CodeAsk::run:
+                if (asked.from_home) {
+                    const std::string_view name = command_name(asked.line);
+                    if (std::ranges::find(commands_, name, &Command::name) == commands_.end()) {
+                        say_on_home(why_no_command(name));  // Home, not Code, is where it was
+                        go_home(stage_);
+                        break;
+                    }
+                }
                 use_command(asked.line);
                 break;
             case CodeAsk::hold: {

@@ -359,6 +359,10 @@ void run_argv_on_home(sq::Stage& stage, std::vector<std::string> argv, std::stri
 
 void HomeView::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
+    if (std::string said = take_home_said(); !said.empty()) {
+        message_ = std::move(said);  // a button's line Code could not run
+        show_state();
+    }
     if (const std::size_t tapped = std::exchange(tapped_, no_tap); tapped != no_tap) {
         run(tapped);
     }
@@ -930,7 +934,7 @@ void HomeView::run(std::size_t action) {
     const Action b = buttons_[action];  // a copy: showing again replaces them
     if (b.does == Action::Does::plugin) {
         if (!b.argv.empty()) {
-            run_in_code(stage_, b.argv.front());  // Code runs it, as from Commands
+            run_from_home(stage_, b.argv.front());  // Code runs it, as from Commands
         }
         return;
     }

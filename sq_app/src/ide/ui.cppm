@@ -104,6 +104,11 @@ void go_workspaces(sq::Stage& stage);  ///< back to the root
 /// home again, and the Workspaces screen (its cards) shown.
 void close_workspace(sq::Stage& stage);
 void go_home(sq::Stage& stage);  ///< the open workspace's Home
+/// Shown in Home's message as it next acts (why a Home button's line did
+/// not run). UI thread.
+void say_on_home(std::string said);
+/// What say_on_home left, taken (empty when nothing). UI thread.
+[[nodiscard]] std::string take_home_said();
 /// Where the terminal's shell goes as it is shown, a workspace being open.
 enum class InWorkspace : std::uint8_t {
     as_left,     ///< where it is (a session just opened, Code's, is shown)

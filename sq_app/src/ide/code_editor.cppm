@@ -55,6 +55,9 @@ void start_drawers() noexcept;
 /// shown, else Code shown first (the open workspace's), as the Commands
 /// panel runs one. UI thread.
 void run_in_code(sq::Stage& stage, std::string line);
+/// run_in_code for a Home button: a line Code cannot run says why on Home,
+/// shown again, instead of leaving Code shown with it in its status line.
+void run_from_home(sq::Stage& stage, std::string line);
 /// That panel, made for `drawer`: the terminal's right drawer has it too
 /// (sqterm's Drawer::panel). nullptr while no workspace is open.
 [[nodiscard]] std::unique_ptr<sq::gui::Widget> commands_panel(sq::Stage& stage,

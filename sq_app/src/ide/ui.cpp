@@ -80,6 +80,18 @@ void close_workspace(sq::Stage& stage) {
     go_workspaces(stage);
 }
 
+namespace {
+std::string home_said;  ///< say_on_home's, until Home takes it
+}  // namespace
+
+void say_on_home(std::string said) {
+    home_said = std::move(said);
+}
+
+std::string take_home_said() {
+    return std::exchange(home_said, {});
+}
+
 void go_home(sq::Stage& stage) {
     if (!open_workspace) {
         go_workspaces(stage);  // no Home yet: the cards, to open one
