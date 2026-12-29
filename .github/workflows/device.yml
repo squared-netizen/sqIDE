@@ -89,6 +89,8 @@ jobs:
           bash near/sqterm/tools/fetch_packages.sh --bundle basic,square,sqmake
           rm -rf sq_android/assets/packages
           mv near/sqterm/sq_android/assets/packages sq_android/assets/
+          mkdir -p ~/.android
+          apkpack keygen ~/.android/apkpack.pem  # this run's own: nothing here is released
           sqmake --debug -j4
           ls -l build/debug/sqterm.apk
 
