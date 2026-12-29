@@ -18,8 +18,8 @@
 // nvim`). One the app names (term.open_session) it finds again: shown if it
 // runs, run again in its place if it ended. The list (term.sessions) is
 // published when one starts, ends,
-// changes its title or is closed. Every session has the grid the widget
-// asked for, and the theme's palette.
+// changes its title or is closed, and only when it says something new. Every session has the grid
+// the widget asked for, and the theme's palette.
 //
 // A selection's text (do term.copy, two places) is made here, where the
 // scrollback is: Terminal::copy_text into the snapshot term.copied, which the
@@ -497,7 +497,11 @@ void Shell::publish(sq::messaging::Telegraph& t) {
 }
 
 void Shell::publish_list(sq::messaging::Telegraph& t) {
-    std::string text = std::to_string(active_) + "\n";
+    // Built in the model's frame scratch (reset each turn), and sent only when
+    // it says something new: a shell sets its title at every prompt, and the
+    // list it makes is most often the one already sent.
+    sq::ArenaText text(sq::scratch());
+    text.format("{}\n", active_);
     for (const auto& session : sessions_) {
         const std::string_view title = session->terminal.title();
         text += session->completed ? "1\t" : "0\t";
@@ -514,12 +518,18 @@ void Shell::publish_list(sq::messaging::Telegraph& t) {
         text += label.substr(0, label.find_first_of("\r\n"));
         text += '\n';
     }
-    const std::span<std::byte> room = t.snapshot(addresses::sessions, text.size());
-    if (room.size() < text.size()) {
+    const std::string_view list = text;
+    if (list == listed_) {
         return;
     }
-    std::memcpy(room.data(), text.data(), text.size());
-    static_cast<void>(t.publish(addresses::sessions, text.size()));
+    const std::span<std::byte> room = t.snapshot(addresses::sessions, list.size());
+    if (room.size() < list.size()) {
+        return;
+    }
+    std::memcpy(room.data(), list.data(), list.size());
+    if (t.publish(addresses::sessions, list.size())) {
+        listed_.assign(list);
+    }
 }
 
 }  // namespace sqterm

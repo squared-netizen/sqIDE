@@ -122,7 +122,9 @@ public:
     /// squared's accessibility audit of the layout shown, at its size and
     /// classes: a widget under a touch's size, an exit out of a thumb's reach.
     /// The count is in the title; a selected widget's finding, in its lines.
-    [[nodiscard]] std::vector<sq::gui::AuditFinding> findings() const;
+    /// Kept while what it is made of stays (the layout shown, its widgets'
+    /// places, the skin): the title and the lines read it at every frame.
+    [[nodiscard]] const std::vector<sq::gui::AuditFinding>& findings() const;
     void act(double delta_seconds) override;
     void paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,
                float stage_y) const override;
@@ -170,6 +172,32 @@ private:
     Overlay* overlay_ = nullptr;
     std::optional<bool> built_wide_;  ///< the orientation the Table was made for
     std::vector<std::string> shown_;  ///< what the labels say, to set only what changed
+    /// What the title, the lines and the audit are made of, read with no
+    /// text made: when it is as it was, show_texts makes nothing and the
+    /// audit is not run again (Jesse's log, 2026-12-29: every frame made the
+    /// texts and ran the audit twice).
+    struct Inputs final {
+        std::uint64_t shown = 0;   ///< shown_generation_
+        std::uint64_t places = 0;  ///< the widgets' places in the design, mixed
+        const sq::gui::Skin* skin = nullptr;
+        std::size_t selected = 0;
+        std::size_t file = 0;
+        std::size_t files = 0;
+        std::uint8_t camera = 0;
+        bool layout = false;
+        bool preview = false;
+        bool sizes = false;
+        bool bad = false;
+        bool operator==(const Inputs&) const = default;
+    };
+    [[nodiscard]] Inputs inputs() const noexcept;
+    std::optional<Inputs> texts_inputs_;  ///< what the texts were last made of
+    std::string texts_path_;              ///< path_ then
+    std::string texts_message_;           ///< message_ then
+    mutable std::optional<Inputs> findings_inputs_;
+    mutable std::vector<sq::gui::AuditFinding> findings_;
+    /// One more each time the preview is shown again (a file read, an edit).
+    std::uint64_t shown_generation_ = 0;
 
     /// One of the properties (properties.cppm): its key in the file, what it
     /// was, what it is now. A cell's (pad, span, grow, fill, align) is read

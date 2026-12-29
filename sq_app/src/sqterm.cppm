@@ -24,6 +24,7 @@ export import sq.graphics;
 export import sq.term;
 export import sq.preferences;
 export import sq.settings;
+import sq.function;
 import std;
 
 export namespace sqterm {
@@ -276,6 +277,7 @@ private:
     std::uint16_t rows_ = 24;
     std::vector<std::unique_ptr<Session>> sessions_;
     std::size_t active_ = 0;  ///< the one shown, typed to
+    std::string listed_;  ///< the list last sent (term.sessions): the same one is not sent again
     std::unique_ptr<std::byte[]> buffer_;
 };
 
@@ -384,7 +386,7 @@ void prepare_cells(Glyphs& glyphs, const CellRows& rows);
 /// then underlines and lines through, then a bar cursor.
 void paint_cells(sq::gui::Painter& painter, Glyphs& glyphs, const CellRows& rows,
                  const CellPlace& place, const CellCursor& cursor,
-                 const std::function<void()>& between = {});
+                 sq::FunctionRef<void() noexcept> between = {});
 
 /// The terminal widget: the newest screen, drawn; what is typed, sent.
 /// Touch for a full-screen program (program_pane.cpp): while one runs on the
@@ -516,6 +518,10 @@ private:
     // at its foot; the right one the shown session's actions (Drawer::actions).
     /// What they hold, made again: in act, never from inside one of their taps.
     void fill_drawers();
+    /// A session's row in the left drawer: "> 2  label  (ended)".
+    [[nodiscard]] std::string session_label(std::size_t i) const;
+    /// Only labels changed: set on the buttons fill_drawers made.
+    void relabel_sessions();
     /// A session's menu, a popup; renaming, a field for its name.
     void open_menu(std::size_t session, bool renaming);
     void close_menu() noexcept;
@@ -576,6 +582,10 @@ private:
     sq::gui::Drawer* left_ = nullptr;
     sq::gui::Drawer* right_ = nullptr;
     sq::gui::Button* keyboard_ = nullptr;  ///< says what a tap will do, the drawer opened
+    /// The left drawer's session buttons and the right drawer's title, as
+    /// fill_drawers made them: a label changed is set on them in place.
+    std::vector<sq::gui::Button*> session_buttons_;
+    sq::gui::Label* right_title_ = nullptr;
     bool drawers_dirty_ = true;            ///< to be filled again (fill_drawers), in act
     sq::gui::Widget* menu_ = nullptr;      ///< the open session menu (a popup)
     std::optional<std::size_t> menu_session_;
