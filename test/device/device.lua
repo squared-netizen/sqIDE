@@ -93,9 +93,18 @@ local function shows(text, seconds, part, conf)
   return wait(seconds or 10, function() return find(read(conf), text, part) end)
 end
 
+-- Where sqIDE's window starts on the screen: under the camera's cutout, on a
+-- phone that has one. The app counts its pixels from there; adb's, from the
+-- screen's corner.
+local function corner()
+  local x, y = shell("dumpsys input | grep SquaredActivity | grep -F 'frame=[' | grep -v 'Letterbox\\|InputSink'")
+                 :match("frame=%[(%-?%d+),(%-?%d+)%]")
+  return math.tointeger(x) or 0, math.tointeger(y) or 0
+end
 -- A finger down and up at a word's middle, for as long as a finger is.
 local function tap(word)
-  local x, y = word[1] + word[3] // 2, word[2] + word[4] // 2
+  local left, top = corner()
+  local x, y = left + word[1] + word[3] // 2, top + word[2] + word[4] // 2
   print(("  tap %d,%d: %s"):format(x, y, word[5]))
   shell(("input swipe %d %d %d %d 80"):format(x, y, x, y))
 end
@@ -318,10 +327,6 @@ wait(5, function() return not pid() end)
 open()
 if not check(go("device-test", 30), "Workspaces does not list the workspace") then os.exit(1) end
 if not check(go("Open"), "the workspace's sheet has no Open") then
-  -- Who had the touch: the windows Android gives it to, top first, and what
-  -- it said of the ones it dropped.
-  print(run("adb logcat -d | grep -i 'inputdispatcher\\|inputreader\\|untrusted touch\\|InputManager' | tail -n 30"))
-  print(shell("wm size; wm density; dumpsys input | sed -n '/Input Dispatcher State/,$p' | cut -c1-400 | head -150"))
   os.exit(1)
 end
 if not check(shows("Code", 20), "Home does not show") then os.exit(1) end
