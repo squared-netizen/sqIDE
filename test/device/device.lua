@@ -93,7 +93,12 @@ local function shows(text, seconds, part, conf)
   return wait(seconds or 10, function() return find(read(conf), text, part) end)
 end
 
-local function tap(word) shell(("input tap %d %d"):format(word[1] + word[3] // 2, word[2] + word[4] // 2)) end
+-- A finger down and up at a word's middle, for as long as a finger is.
+local function tap(word)
+  local x, y = word[1] + word[3] // 2, word[2] + word[4] // 2
+  print(("  tap %d,%d: %s"):format(x, y, word[5]))
+  shell(("input swipe %d %d %d %d 80"):format(x, y, x, y))
+end
 
 -- A picture of the screen as Android composed it: its size, and every
 -- eighth pixel of every eighth row, the bars' rows left out.
@@ -133,7 +138,9 @@ end
 
 local function pid() return (shell("pidof " .. package):match("%d+")) end
 local function play_pid() return (shell("pidof " .. package .. ":play"):match("%d+")) end
-local function front() return shell("dumpsys activity activities"):match("ResumedActivity[^\n]-(dev%.squared%.[%w%./]+)") or "" end
+local function front()
+  return shell("dumpsys activity activities"):match("ResumedActivity[^\n]-(dev%.squared%.[%w%./]+)") or ""
+end
 
 -- The words, for the log.
 local function tell(name)
@@ -163,6 +170,7 @@ local function go(text, seconds)
       sleep(0.5) -- laid out and still
       tap(find(read(), text) or word)
       sleep(1)
+      print("  then: " .. said(read()))
       return true
     end
     shell("input swipe 540 1600 540 900 300")
@@ -309,8 +317,12 @@ in_app("kill -9 " .. (pid() or ""))
 wait(5, function() return not pid() end)
 open()
 if not check(go("device-test", 30), "Workspaces does not list the workspace") then os.exit(1) end
-check(go("Open"), "the workspace's sheet has no Open")
-check(shows("Code", 20), "Home does not show")
+if not check(go("Open"), "the workspace's sheet has no Open") then
+  print(run("adb logcat -d -s sqterm:* | tail -n 40"))
+  print(shell("dumpsys input | grep -i -A3 'focused\\|touchable' | head -40"))
+  os.exit(1)
+end
+if not check(shows("Code", 20), "Home does not show") then os.exit(1) end
 tell("Home")
 leave_and_return("Home")
 
@@ -344,6 +356,37 @@ if game then
   leave_and_return("the game crashed")
 else
   print("no --game: the runs with a game open were left out")
+end
+
+-- What a plugin costs a start (squared's docs/plans/extensions.md, Sprint 1:
+-- a start with sqgame's plugin installed equals one without it). Said, not
+-- judged: an emulator's times are not a phone's, but its two are alike.
+local function starts()
+  local times, memory = {}, {}
+  for i = 1, 7 do
+    shell("am force-stop " .. package)
+    sleep(1)
+    local said_ = shell("am start -W -n " .. activity)
+    times[i] = tonumber(said_:match("TotalTime: (%d+)")) or 0
+    sleep(3)
+    memory[i] = tonumber(shell("dumpsys meminfo " .. package):match("TOTAL PSS:%s*(%d+)")
+      or shell("dumpsys meminfo " .. package):match("TOTAL%s+(%d+)")) or 0
+  end
+  table.sort(times)
+  table.sort(memory)
+  return times[4], memory[4]
+end
+
+if game then
+  step = "a plugin's cost"
+  local kept = "files/preferences/tree/plugins"
+  local without, without_memory = starts()
+  in_app("mkdir -p " .. kept .. "/plugin.sqgame && cp /data/local/tmp/seed/home/device-test/plugins/plugin.sqgame/SQ-INF/manifest.json "
+    .. kept .. "/plugin.sqgame/")
+  local with, with_memory = starts()
+  print(("== a start: %d ms, %d KB; with sqgame's plugin installed: %d ms, %d KB (the middle of 7 each)")
+    :format(without, without_memory, with, with_memory))
+  print("  " .. (in_app("find files -name plugin.sqgame"):gsub("\n", " ")))
 end
 
 print(failures == 0 and "device: ok" or ("device: %d failed"):format(failures))

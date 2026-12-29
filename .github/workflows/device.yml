@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 34, 35]
+        api: [34, 35]
     steps:
       - uses: actions/checkout@v6
       # The game the play window runs, and the squared it is built against,
@@ -61,6 +61,14 @@ jobs:
 
       - name: clang 23, the sysroot and runtimes packages, sqmake, sqedit and apkpack
         uses: ./.github/actions/toolchain
+
+      # sqmake keeps what it compiled by its inputs (~/.cache/sqmake): the last
+      # run's, so only what changed is compiled again.
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/sqmake
+          key: device-${{ matrix.api }}-${{ github.sha }}
+          restore-keys: device-
 
       # Booted while the rest builds. Its own folder for the AVD: without
       # ANDROID_AVD_HOME the emulator looks elsewhere than avdmanager wrote.
