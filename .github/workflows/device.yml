@@ -149,7 +149,8 @@ jobs:
 
       - name: Android's log
         if: failure()
-        run: adb logcat -d | tail -n 400
+        run: |
+          adb logcat -d -s sqterm:* sqplay:* AndroidRuntime:E DEBUG:* ActivityManager:W | tail -n 600
 
       - uses: actions/upload-artifact@v6
         if: always()

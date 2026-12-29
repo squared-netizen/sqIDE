@@ -318,8 +318,10 @@ wait(5, function() return not pid() end)
 open()
 if not check(go("device-test", 30), "Workspaces does not list the workspace") then os.exit(1) end
 if not check(go("Open"), "the workspace's sheet has no Open") then
-  print(run("adb logcat -d -s sqterm:* | tail -n 40"))
-  print(shell("dumpsys input | grep -i -A3 'focused\\|touchable' | head -40"))
+  -- Who had the touch: the windows Android gives it to, top first, and what
+  -- it said of the ones it dropped.
+  print(run("adb logcat -d | grep -i 'inputdispatcher\\|inputreader\\|untrusted touch\\|InputManager' | tail -n 30"))
+  print(shell("wm size; wm density; dumpsys input | sed -n '/Input Dispatcher State/,$p' | cut -c1-400 | head -150"))
   os.exit(1)
 end
 if not check(shows("Code", 20), "Home does not show") then os.exit(1) end
