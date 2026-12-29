@@ -3,12 +3,17 @@
 // shown, where it once said ":SqgameRun is not one of sqIDE's commands or
 // the plugins'" (Jesse, 2026-12-29, Play window on player's Home), its list
 // not yet taken from the plugins. One Code cannot run says why on Home,
-// shown again, rather than leaving Code shown.
+// shown again, rather than leaving Code shown. Then (Jesse, later that day:
+// "play window still takes me to main"), end to end: the plugin really runs
+// and answers as sqgame's Run does, and the play window is asked to start
+// (its build on Home's Run card); one that fails says why on Home.
 //
 // The app is sqIDE's own (squared_main), opened headless (sq.walk).
 
 #include <stdio.h>
+#include <stdlib.h>
 
+import sq.data;
 import sq.walk;
 import sqide;
 
@@ -76,12 +81,28 @@ int main() {
     write(game / "SQ-INF" / "manifest.json", R"({"kind": "workspace", "title": "game"})");
     write(game / "plugins" / "plugin.game" / "SQ-INF" / "manifest.json",
           R"({"title": "game", "consumers": {"squared": {)"
-          R"("plugin": {"program": "sqide-test-no-such-game"},)"
+          R"("plugin": {"program": "sqide-test-game"},)"
           R"("declares": {"command": [{"id": "run", "home": "run", "label": "Play window",)"
-          R"("summary": "Run it"}]}}}})");
+          R"("summary": "Run it"}, {"id": "broken", "home": "run", "summary": "Fail"}]}}}})");
     const fs::path player = game / "player";
     write(player / "SQ-INF" / "manifest.json", R"({"kind": "workspace", "title": "player"})");
     write(player / "main.cpp", "int main() {}\n");
+
+    // The game's program: what it was asked kept, and an answer.
+    const fs::path bin = fresh("home-run-bin");
+    const fs::path asked = bin / "asked.json";
+    // Run answers as sqgame's does: the play window to start, after a build.
+    // Broken answers as a game that cannot start: its reason.
+    write(bin / "sqide-test-game",
+          "#!/bin/sh\ncat > '" + asked.string() + "'\nif grep -q broken '" + asked.string() +
+              "'; then echo '{\"sq\": 1, \"ok\": false, \"error\": {\"code\": \"no_campaign\", "
+              "\"message\": \"no campaign in this workspace\"}}'; exit 0; fi\n"
+              "echo '{\"sq\": 1, \"ok\": true, \"result\": {\"kind\": \"play\", \"action\": "
+              "\"start\", \"start\": {\"build\": {\"argv\": [\"true\"], \"title\": "
+              "\"Building the game\"}}}}'\n");
+    fs::permissions(bin / "sqide-test-game", fs::perms::owner_all);
+    const std::string path = bin.string() + ":" + std::getenv("PATH");
+    ::setenv("PATH", path.c_str(), 1);
 
     sq::walk::Headless::Options options;
     options.assets = fs::absolute("sq_android/assets").string();
@@ -99,19 +120,55 @@ int main() {
     CHECK(app.stage.showing<sqide::HomeScreen>());
 
     // The game's Run, as Home's Play window runs it (named for its program):
-    // Code shown, and the command found there (its program is missing here,
-    // which Code says, but no word comes back to Home).
-    sqide::run_from_home(app.stage, ":SqideTestNoSuchGameRun");
+    // Code shown, and the command found there and called, for the player
+    // (sqgame's program looks up from it for the game).
+    sqide::run_from_home(app.stage, ":SqideTestGameRun");
     for (int i = 0; i < 20 && !app.stage.showing<sqide::CodeScreen>(); ++i) {
         window.frame(app);
     }
     CHECK(app.stage.showing<sqide::CodeScreen>());
-    for (int i = 0; i < 40; ++i) {
+    std::string request;
+    for (int i = 0; i < 200 && request.empty(); ++i) {
+        window.frame(app);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::ifstream in(asked);
+        request.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    const sq::data::JsonParseResult sent = sq::data::parse_json(request);
+    CHECK(sent.has_value());
+    const sq::data::JsonValue* context = sent.has_value() ? sent->find("context") : nullptr;
+    const sq::data::JsonValue* workspace =
+        context != nullptr ? context->find("workspace") : nullptr;
+    CHECK(workspace != nullptr && workspace->string_if() != nullptr &&
+          fs::path(*workspace->string_if()) == player);
+    // Its answer taken: the play window asked to start (its build first,
+    // on Home's Run card), and nothing said to have failed.
+    sqide::PlayWindow& play = sqide::PlayWindow::the();
+    for (int i = 0; i < 200 && !play.busy(); ++i) {
         window.frame(app);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    CHECK(app.stage.showing<sqide::CodeScreen>());
-    CHECK(sqide::take_home_said().empty());
+    CHECK(play.state() == sqide::PlayState::building);
+    for (int i = 0; i < 20 && !app.stage.showing<sqide::HomeScreen>(); ++i) {
+        window.frame(app);
+    }
+    CHECK(app.stage.showing<sqide::HomeScreen>());
+    CHECK(!shows(app.stage, "SqideTestGameRun:"));
+    static_cast<void>(play.stop());
+    for (int i = 0; i < 100 && play.busy(); ++i) {
+        window.frame(app);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    // A game that cannot start: Home again, with the game's reason.
+    std::filesystem::remove(asked);
+    sqide::run_from_home(app.stage, ":SqideTestGameBroken");
+    for (int i = 0; i < 300 && !shows(app.stage, "no campaign in this workspace"); ++i) {
+        window.frame(app);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(app.stage.showing<sqide::HomeScreen>());
+    CHECK(shows(app.stage, "no campaign in this workspace"));
 
     // A line no one has: back to Home, which says why.
     sqide::go_home(app.stage);
