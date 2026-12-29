@@ -1105,9 +1105,9 @@ namespace {
 /// `ask` for Code: there at once where Code is shown, else Code shown first
 /// (the open workspace's, as it was left), which takes it as it acts.
 void in_code(sq::Stage& stage, CodeAsk ask, std::string line, std::optional<std::size_t> pin,
-             std::optional<CodeAt> at) {
+             std::optional<CodeAt> at, bool from_home = false) {
     const bool here = stage.showing<CodeScreen>();
-    ask_code(ask, std::move(line), pin, here ? at : std::nullopt);
+    ask_code(ask, std::move(line), pin, here ? at : std::nullopt, from_home);
     if (here) {
         return;
     }
@@ -1122,6 +1122,10 @@ void in_code(sq::Stage& stage, CodeAsk ask, std::string line, std::optional<std:
 
 void run_in_code(sq::Stage& stage, std::string line) {
     in_code(stage, CodeAsk::run, std::move(line), std::nullopt, std::nullopt);
+}
+
+void run_from_home(sq::Stage& stage, std::string line) {
+    in_code(stage, CodeAsk::run, std::move(line), std::nullopt, std::nullopt, true);
 }
 
 std::unique_ptr<sq::gui::Widget> commands_panel(sq::Stage& stage, sq::gui::Drawer& drawer) {
