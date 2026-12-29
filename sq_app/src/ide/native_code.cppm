@@ -638,7 +638,14 @@ private:
         sq::tool::ToolAnswer answer;
         std::shared_ptr<ReplacePlan> plan;  ///< an `edits` answer's, read off the UI thread
         std::atomic<bool> done = false;
+        /// A Home button's: why it failed is said on Home, shown again.
+        bool from_home = false;
     };
+    /// The line being run is a Home button's (run_from_home): its plugin
+    /// run is marked so. Set and cleared around that one line.
+    bool running_from_home_ = false;
+    /// Why a plugin run failed: on Home for a Home button's, else the status line.
+    void say_failed(const PluginRun& run, const std::string& why);
     /// A plugin's `play` answer: start, stop, or the crash log.
     void follow_play_answer(const PluginRun& run);
     /// The plugin commands running, side by side, each on a thread of its own.
