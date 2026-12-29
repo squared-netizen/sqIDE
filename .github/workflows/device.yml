@@ -53,6 +53,11 @@ jobs:
         with: {repository: squared-netizen/sqgame, path: near/sqgame}
       - uses: actions/checkout@v6
         with: {repository: squared-netizen/squared, path: near/squared}
+      # Whose packages release the app's packages come from: at its main's
+      # recipes, which that release always has. A squared vendored here first
+      # gives `pkg` a key sqterm has not built yet.
+      - uses: actions/checkout@v6
+        with: {repository: squared-netizen/sqterm, path: near/sqterm}
 
       - name: clang 23, the sysroot and runtimes packages, sqmake, sqedit and apkpack
         uses: ./.github/actions/toolchain
@@ -80,7 +85,10 @@ jobs:
         env: {ANDROID_NDK_HOME: "", ANDROID_NDK_ROOT: "", ANDROID_NDK: "", ANDROID_NDK_LATEST_HOME: ""}
         run: |
           set -euo pipefail
-          bash tools/fetch_packages.sh --bundle basic,square,sqmake
+          cp tools/fetch_packages.sh near/sqterm/tools/
+          bash near/sqterm/tools/fetch_packages.sh --bundle basic,square,sqmake
+          rm -rf sq_android/assets/packages
+          mv near/sqterm/sq_android/assets/packages sq_android/assets/
           sqmake --debug -j4
           ls -l build/debug/sqterm.apk
 
