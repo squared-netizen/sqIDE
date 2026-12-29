@@ -87,12 +87,14 @@ right first lines, and any extension still allowed.
 - [ ] dialogs.md
 
 **Sprint B: Files' cards in squared (after A)**
-- [ ] The tree of cards, icons, ls line, info and hold menu in sq.dialogs
-- [ ] sqIDE's Files pane and FileDialog both use it
+- [x] The tree of cards, icons and ls line in sq.dialogs (`FilesView`; what
+      the hold menu does is still here, `file_tree.cpp`)
+- [x] sqIDE's Files pane and FileDialog both use it
 
 **Tasks (sqIDE)**
 - [ ] A temporary Files tab: `:SqFiles` adds and shows it; opening a file
-      or a long press closes it
+      or a long press closes it (built as a pane in the code's place, with
+      no tab: `:SqFiles` again, or opening a file, closes it)
 - [ ] Back while Files shows closes it and returns to the last screen
 - [ ] The + after the last tab opens New with sqIDE's kinds (needs
       Sprint A)

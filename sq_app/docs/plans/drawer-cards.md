@@ -62,4 +62,4 @@ folder (~/sqgame/player), on the cards and in the drawers.
 - [x] Home marks the workspace open when it shows one (sqIDE PR 243)
 - [x] Paths shown from the home folder, not /data/user/0/...
 - [ ] The details beside the folder (title, id, version, template)
-- [ ] Test build for Jesse's phone
+- [x] Test build for Jesse's phone

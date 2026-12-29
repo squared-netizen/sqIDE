@@ -82,4 +82,4 @@ one screen does sits beside it.
       sqIDE screen
 - [x] sqterm's right drawer holds the commands panel on every session
 - [x] docs/design.md's two drawers rewritten
-- [ ] Test build for your phone
+- [x] Test build for your phone
