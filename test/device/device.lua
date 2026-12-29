@@ -135,6 +135,41 @@ local function pid() return (shell("pidof " .. package):match("%d+")) end
 local function play_pid() return (shell("pidof " .. package .. ":play"):match("%d+")) end
 local function front() return shell("dumpsys activity activities"):match("ResumedActivity[^\n]-(dev%.squared%.[%w%./]+)") or "" end
 
+-- The words, for the log.
+local function tell(name)
+  print("  " .. name .. ": " .. said(read()))
+end
+
+-- A small grey picture of the screen, for a log with no way to open a PNG:
+-- a PGM in base64.
+local function show(name)
+  local seen = picture(name)
+  local width = (seen.width + 7) // 8
+  local grey = {}
+  for i, pixel in ipairs(seen.pixels) do
+    grey[i] = string.char(((pixel & 0xFF) + (pixel >> 8 & 0xFF) * 2 + (pixel >> 16 & 0xFF)) // 4)
+  end
+  local file = assert(io.open(out .. "/small.pgm", "wb"))
+  file:write(("P5 %d %d 255\n"):format(width, #grey // width), table.concat(grey))
+  file:close()
+  print("PGM " .. name .. " " .. run("gzip -9c " .. out .. "/small.pgm | base64 -w0"))
+end
+
+-- Taps the text `text`, scrolling down to it when it is not on the screen.
+local function go(text, seconds)
+  for _ = 1, 6 do
+    local word = shows(text, seconds or 4)
+    if word then
+      sleep(0.5) -- laid out and still
+      tap(find(read(), text) or word)
+      sleep(1)
+      return true
+    end
+    shell("input swipe 540 1600 540 900 300")
+    seconds = 2
+  end
+end
+
 -- As the launcher starts it.
 local function open()
   shell("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n " .. activity)
@@ -158,7 +193,7 @@ local function check(ok, why)
   print("  on screen: " .. (words and said(words) or no))
   local crash = run("adb logcat -d -b crash")
   if crash:find("%S") then print(crash) end
-  picture((step:gsub("%W+", "-")) .. "-failed")
+  show((step:gsub("%W+", "-")) .. "-failed")
   return false
 end
 
@@ -262,14 +297,53 @@ end
 shell("rm -rf /data/local/tmp/seed")
 must(("adb push -q %s /data/local/tmp/seed"):format(seed))
 shell("chmod -R a+rX /data/local/tmp/seed")
-print(in_app("cp -R /data/local/tmp/seed/home/. files/home/ && cp /data/local/tmp/seed/bin/sqgame files/usr/bin/ && chmod 755 files/usr/bin/sqgame && ls files/home files/usr/bin"))
-print(said(read()))
-local function show(name)
-  picture(name)
-  run("convert " .. out .. "/" .. name .. ".png -resize 25% -colors 16 " .. out .. "/small.png")
-  print("PNG " .. name .. " " .. run("base64 -w0 " .. out .. "/small.png"))
+must("adb shell " .. quoted("run-as " .. package .. " sh -c " .. quoted(
+  "cp -R /data/local/tmp/seed/home/. files/home/ && cp /data/local/tmp/seed/bin/sqgame files/usr/bin/ && chmod 755 files/usr/bin/sqgame")))
+
+-- The packages were unpacked as it first started; started again, square lists
+-- what is in the home folder.
+step = "the second start"
+print("== " .. step)
+in_app("kill -9 " .. (pid() or ""))
+wait(5, function() return not pid() end)
+open()
+check(go("device-test", 30), "Workspaces does not list the workspace")
+check(go("Open"), "the workspace's sheet has no Open")
+check(shows("Code", 20), "Home does not show")
+tell("Home")
+leave_and_return("Home")
+
+step = "Code"
+check(go("Code"), "Home has no Code")
+sleep(4)
+tell("Code")
+leave_and_return("Code")
+
+if game then
+  -- Home's Play window, as a person runs the game.
+  step = "the play window"
+  print("== " .. step)
+  shell("input keyevent KEYCODE_BACK")
+  check(shows("Code", 10), "Back does not go Home")
+  check(go("Play window"), "Home has no Play window")
+  local running = check(wait(30, function() return play_pid() and front():find("PlayActivity", 1, true) end),
+    "the play window did not open: " .. front())
+  sleep(5)
+  print("  the game: " .. bridge(game_conf, "screens"))
+  local seen = picture("game")
+  print("  the game's picture: " .. seen.colours .. " colours")
+  show("game")
+  open()
+  sleep(2)
+  tell("sqIDE, the game open")
+  leave_and_return("the game open")
+  check(play_pid(), "the game ended while sqIDE was left and returned to")
+  in_app("kill -9 " .. (play_pid() or ""))
+  sleep(1)
+  leave_and_return("the game crashed")
+else
+  print("no --game: the runs with a game open were left out")
 end
-show("first")
-sleep(3)
-print(said(read()))
-print((bridge("build/dev/bridge.conf", "screens")))
+
+print(failures == 0 and "device: ok" or ("device: %d failed"):format(failures))
+os.exit(failures == 0 and 0 or 1)
