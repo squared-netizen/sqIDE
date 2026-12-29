@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 35]
+        api: [30, 34, 35]
     steps:
       - uses: actions/checkout@v6
       # The game the play window runs, and the squared it is built against,
