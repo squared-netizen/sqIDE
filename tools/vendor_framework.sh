@@ -5,6 +5,10 @@
 #   tools/vendor_framework.sh              the package commit in SQUARED_REV
 #   tools/vendor_framework.sh --latest     the package's last commit; records it
 #   tools/vendor_framework.sh --dry-run    say what would happen
+#   tools/vendor_framework.sh --check      change nothing: fail when squared/
+#                                          is not SQUARED_REV's, and say how
+#                                          many framework changes it is behind
+#                                          (CI's; squared's docs/plans/api-audit.md)
 #
 # Options:
 #   --package DIR   the squared resources repo
@@ -31,15 +35,17 @@ PKG_REPO=$HOME/projects/squared-pg/resources/.squared
 TREE=packages/package.squared-core/tree
 LATEST=0
 DRY=0
+CHECK=0
 FORCE=0
 need() { [ $# -ge 2 ] && [ -n "$2" ] || { echo "$1 needs a value" >&2; exit 2; }; }
 while [ $# -gt 0 ]; do
   case $1 in
     --latest) LATEST=1 ;;
     --dry-run) DRY=1 ;;
+    --check) CHECK=1 ;;
     --force) FORCE=1 ;;
     --package) need "$@"; PKG_REPO=$2; shift ;;
-    -h | --help) head -n 24 "$0" | tail -n +2; exit 0 ;;
+    -h | --help) head -n 28 "$0" | tail -n +2; exit 0 ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -142,6 +148,17 @@ if [ -d "$here/squared" ]; then
     fi
     echo "  --force: replacing squared/ despite local changes (backed up)"
   fi
+fi
+
+if [ "$CHECK" = 1 ]; then
+  echo "  squared/ is package $short's"
+  behind=$(git -C "$PKG_REPO" log --oneline --first-parent "$rev..HEAD" -- "$TREE" | wc -l)
+  if [ "$behind" -gt 0 ]; then
+    [ -z "${GITHUB_ACTIONS:-}" ] || printf '::warning::'
+    echo "squared/ is $behind framework change(s) behind squared's main: tools/vendor_framework.sh --latest takes them"
+    git -C "$PKG_REPO" log --oneline --first-parent "$rev..HEAD" -- "$TREE" | head -n 10
+  fi
+  exit 0
 fi
 
 rm -rf "$TMP/x"; mkdir -p "$TMP/x"
