@@ -319,6 +319,36 @@ sq::gui::PointerEvent inside_of(const sq::gui::Widget& part, sq::gui::PointerEve
     return event;
 }
 
+/// Lines the message keeps room for: a longer one scrolls in them.
+constexpr int message_lines = 2;
+
+/// The message, always `message_lines` tall, a longer one scrolling inside
+/// (Jesse, 2026-12-28: "the widgets move afterwards, instead of staying
+/// where my eyes and fingers are"): a message that wrapped to another line
+/// made the preview shorter, which fitted it again and moved the pads.
+class SteadyMessage final : public sq::gui::Widget {
+public:
+    explicit SteadyMessage(std::unique_ptr<sq::gui::SelectableText> text) {
+        auto scroll = std::make_unique<sq::gui::ScrollPane>();
+        static_cast<void>(scroll->set_content(std::move(text)));
+        scroll_ = &static_cast<sq::gui::ScrollPane&>(add_actor(std::move(scroll)));
+    }
+    [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
+                                               const sq::gui::Skin& skin) const override {
+        // As SelectableText measures its lines.
+        const float line = std::max(
+            1.0F, painter.measure_text("M", skin.label_style("default").font.get()).height);
+        return {0.0F, line * static_cast<float>(message_lines)};
+    }
+    void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override {
+        scroll_->set_bounds(0.0F, 0.0F, width(), height());
+        scroll_->validate_layout(painter, skin);
+    }
+
+private:
+    sq::gui::ScrollPane* scroll_ = nullptr;
+};
+
 }  // namespace
 
 // ---- navigation ---------------------------------------------------------------------------------
@@ -650,10 +680,13 @@ public:
         const float strip = side + (2.0F * gap);
         const sq::gui::Size room{width(), std::max(0.0F, height() - strip)};
         o.view_->set_bounds(0.0F, 0.0F, room.width, room.height);
-        if (room.width != o.view_room_.width || room.height != o.view_room_.height) {
-            o.view_room_ = room;
-            o.view_->fit();  // another size (a turn, the UI's zoom): the screen fitted again
+        // Another width (a turn, the UI's zoom): the screen fitted again. Only
+        // another height (a line of the tools or the texts above it): the
+        // camera stays, so nothing under your eyes or fingers moves.
+        if (room.width != o.view_room_.width || o.view_room_.height <= 0.0F) {
+            o.view_->fit();
         }
+        o.view_room_ = room;
         const float top = std::max(0.0F, height() - side - gap);
         o.camera_->set_bounds(gap, top, side, side);
         o.pad_->set_bounds(std::max(0.0F, width() - side - gap), top, side, side);
@@ -763,7 +796,7 @@ void EditorView::build_body(bool wide) {
     }
     auto message = message_text(stage_);
     message_label_ = message.get();
-    details->add(std::move(message)).fill_x().grow_x();
+    details->add(std::make_unique<SteadyMessage>(std::move(message))).fill_x().grow_x();
 
     // The tools: a button each, in lines that wrap (columns in landscape).
     auto tools = std::make_unique<sq::gui::Flow>(wide ? sq::gui::Flow::Direction::column
@@ -1116,8 +1149,19 @@ void EditorView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
             sq::gui::LayoutHooks hooks;
             hooks.icon = &icon_for;  // the layout's icons, as the app draws them
             hooks.context = &stage_;
+            // The same file again (after an edit, or Read again): the camera
+            // stays where it was, so what you were looking at stays put; a
+            // new file is fitted.
+            const bool again =
+                !shown_name_.empty() && file_ < book_.size() && book_.name(file_) == shown_name_;
+            const sq::gui::LayoutView::Camera camera = view_->camera();
             static_cast<void>(view_->show(*layout_, skin, hooks));
+            if (again) {
+                view_->set_camera(camera);
+            }
+            shown_name_ = file_ < book_.size() ? std::string(book_.name(file_)) : std::string();
         } else {
+            shown_name_.clear();
             view_->clear_layout();
         }
         view_->set_pointer_shown(true);

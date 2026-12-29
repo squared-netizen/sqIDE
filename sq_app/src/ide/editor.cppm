@@ -318,6 +318,8 @@ private:
     std::string workspace_;
     sq::gui::LayoutBook book_;  ///< the workspace's layouts, read as the build reads them
     std::size_t file_ = 0;
+    /// The file the preview shows, by name, so the same one shown again keeps its camera.
+    std::string shown_name_;
     std::optional<sq::gui::Layout> layout_;  ///< the open file's, in book_'s tables
     const sq::gui::Skin* skin_ = nullptr;    ///< the skin it was laid out in (findings)
     bool show_pending_ = false;
