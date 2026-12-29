@@ -2,6 +2,10 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 
+module;
+
+#include <sys/stat.h>
+
 module sqide;
 
 import sqterm;
@@ -86,22 +90,24 @@ constexpr double grid_ask_after = 1.0;
 
 /// A file as the disk has it: when it was last written, and its size.
 struct Stamp {
-    std::filesystem::file_time_type written{};
+    std::int64_t written_ns = 0;  ///< its modification time, in nanoseconds
     std::uintmax_t size = 0;
     bool exists = false;
     bool operator==(const Stamp&) const = default;
 };
 
-[[nodiscard]] Stamp stamp_of(const std::string& path) {
-    std::error_code error;
-    Stamp stamp;
-    stamp.written = std::filesystem::last_write_time(path, error);
-    if (error) {
+/// One stat, with nothing made: Code checks its open files' stamps every
+/// few seconds (Jesse's log, 2026-12-29: std::filesystem made a path of
+/// each, two allocations a check).
+[[nodiscard]] Stamp stamp_of(const std::string& path) noexcept {
+    struct stat st{};
+    if (::stat(path.c_str(), &st) != 0) {
         return {};
     }
-    stamp.size = std::filesystem::file_size(path, error);
-    stamp.exists = !error;
-    return stamp;
+    return {.written_ns =
+                (static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1'000'000'000) + st.st_mtim.tv_nsec,
+            .size = static_cast<std::uintmax_t>(st.st_size),
+            .exists = true};
 }
 
 /// Where `what` is next found at or after `from`, going on past the end
