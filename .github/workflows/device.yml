@@ -12,7 +12,7 @@ name: device
 
 on:
   push:
-    branches: [main, claude/project-thread-bokgjj]
+    branches: [main]
     paths: &paths
       - sq_app/**
       - sq_android/**

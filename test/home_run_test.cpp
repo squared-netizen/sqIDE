@@ -90,13 +90,19 @@ int main() {
     write(player / "main.cpp", "int main() {}\n");
 
     // The game's program: what it was asked kept, and an answer.
-    const fs::path bin = fresh("home-run-bin");
+    // It is where pkg puts it, the app's own usr/bin, and only there: this
+    // test once put it on PATH itself, and did not see that on a phone the
+    // app never found it (Jesse, 2026-12-29 and 30, Play window).
+    const fs::path local = fresh("home-run-local");
+    const fs::path bin = local / "usr" / "bin";
+    fs::create_directories(bin);
     const fs::path asked = bin / "asked.json";
     // Run answers as sqgame's does: the play window to start, after a build.
     // Now answers as it does when the library is up to date (after Build
     // debug): the window to start, no build. Broken answers as a game that
     // cannot start: its reason. Asked by command, as the request names it.
     const std::string script = R"(#!/bin/sh
+PATH=/usr/bin:/bin
 cat > 'ASKED'
 if grep -q '"command": *"now"' 'ASKED'; then
   echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start": {"version": 1}}}'
@@ -114,12 +120,10 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
     }
     write(bin / "sqide-test-game", text);
     fs::permissions(bin / "sqide-test-game", fs::perms::owner_all);
-    const std::string path = bin.string() + ":" + std::getenv("PATH");
-    ::setenv("PATH", path.c_str(), 1);
 
     sq::walk::Headless::Options options;
     options.assets = fs::absolute("sq_android/assets").string();
-    options.local = fresh("home-run-local").string();
+    options.local = local.string();
     sq::walk::Headless window(options);
     sq::App app;
     CHECK(window.open(app));

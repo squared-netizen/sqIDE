@@ -25,6 +25,8 @@
 // unpacked into it at the first start, relocated from sqterm's folder as they
 // land (sq_app/src/unpack.cpp).
 
+#include <stdlib.h>  // setenv
+
 import sqterm;
 
 import sqide;
@@ -84,6 +86,22 @@ void squared_main(sq::App& app) {
         library_prefix = places.prefix;
         app_folder = std::filesystem::path(places.home).parent_path();
         sqterm::stage_packages(*files, places);
+    }
+    // The app's own environment, as its shells and builds have it: PATH with
+    // the prefix's bin first, HOME, TMPDIR. A plugin's program and sqedit are
+    // run straight from here (sq::tool, by name), and with Android's own PATH
+    // none that pkg installed was ever found: Play window did nothing on a
+    // phone. Before the model's thread starts, and only what differs, as
+    // squared_main runs again at each launch.
+    if (!places.prefix.empty()) {
+        for (const std::string& e : sqide::environment(places)) {
+            const std::size_t eq = e.find('=');
+            const std::string name = e.substr(0, eq);
+            const char* now = std::getenv(name.c_str());
+            if (now == nullptr || e.compare(eq + 1, std::string::npos, now) != 0) {
+                ::setenv(name.c_str(), e.c_str() + eq + 1, 1);
+            }
+        }
     }
     sqterm::Places for_workspaces = places;
     for_workspaces.staged.clear();  // the Shell unpacks them; the cards need only where
