@@ -32,6 +32,16 @@ import sq.messaging;
 
 export namespace sqide {
 
+/**
+ * @brief One line in the play window's trace, files/play/trace.txt: each
+ * step from Home's button to the window, so one try on a phone shows where a
+ * Run stopped (Jesse, Dec 30: Play window failed, and no file said why).
+ * `begin` starts the file again: a button press, a typed :SqgameRun. Safe
+ * from any thread; nothing if sqIDE has no files folder. Kept to the newest
+ * 200 lines.
+ */
+void play_trace(std::string_view line, bool begin = false) noexcept;
+
 /// Where a test play stands.
 enum class PlayState : std::uint8_t {
     idle,      ///< no game since sqIDE started

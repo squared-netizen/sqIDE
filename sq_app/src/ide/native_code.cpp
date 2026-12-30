@@ -1122,6 +1122,12 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
 
 NativeCode::~NativeCode() {
     stage_.take_back(nullptr, nullptr);
+    if (!plugin_runs_.empty()) {
+        // Code went while a plugin's call was out: its answer is not acted on.
+        play_trace(
+            std::format("Code: closed with {} plugin call(s) still out; their answers are lost",
+                        plugin_runs_.size()));
+    }
     for (auto& [ask, worker] : health_asks_) {
         worker.request_stop();  // their programs stopped: the joins are short
     }
@@ -3683,6 +3689,8 @@ void NativeCode::run_plugin(const PluginCommand& command, std::string_view line)
                                 {"text", sq::data::JsonValue(view_->selected_text())}}));
         }
     }
+    play_trace(std::format("Code: calling `{} call` command {} for workspace {}", command.program,
+                           command.command, shown_workspace));
     auto run = std::make_shared<PluginRun>();
     run->title = ":" + command.ex;
     run->plugin_id = command.id;
@@ -3940,6 +3948,12 @@ void NativeCode::follow_plugin_run() {
         plugin_runs_[i].second.join();
         const std::shared_ptr<PluginRun> run = std::move(plugin_runs_[i].first);
         plugin_runs_.erase(plugin_runs_.begin() + static_cast<std::ptrdiff_t>(i));
+        play_trace(std::format("Code: {} answered: {}{}", run->title, run->ok ? "ok" : "failed: ",
+                               run->ok ? std::format(" (kind {}, play action {}, has build {})",
+                                                     static_cast<int>(run->answer.kind),
+                                                     static_cast<int>(run->answer.action),
+                                                     run->answer.start.find("build") != nullptr)
+                                       : run->text));
         if (!run->ok) {
             say_failed(*run, run->text);
             continue;
@@ -4038,6 +4052,7 @@ void NativeCode::follow_play_answer(const PluginRun& run) {
                                      named.empty() ? title + ": the build" : named);
                 },
                 runs_before);
+            play_trace("Code: play start: " + (why.empty() ? std::string("taken") : why));
             if (!why.empty()) {
                 say_failed(run, run.title + ": " + why);
             } else if (run.from_home && play.state() == PlayState::starting) {
@@ -5996,7 +6011,13 @@ void NativeCode::act(double delta_seconds) {
         // (Jesse, Dec 29). While they are still being read, it waits.
         follow_plugins();
     }
+    if (pending_ask && pending_ask->from_home && !traced_waiting_ &&
+        PluginCatalog::the().asking()) {
+        traced_waiting_ = true;
+        play_trace("Code: waiting for the plugins' commands to be read");
+    }
     if (pending_ask && (pending_ask->ask == CodeAsk::pane || !PluginCatalog::the().asking())) {
+        traced_waiting_ = false;
         // From the Commands panel, on this screen or another (it showed this).
         const PendingAsk asked = std::move(*pending_ask);
         pending_ask.reset();
@@ -6004,7 +6025,11 @@ void NativeCode::act(double delta_seconds) {
             case CodeAsk::run:
                 if (asked.from_home) {
                     const std::string_view name = command_name(asked.line);
+                    play_trace(std::format("Code: {} commands known; running :{}", commands_.size(),
+                                           name));
                     if (std::ranges::find(commands_, name, &Command::name) == commands_.end()) {
+                        play_trace("Code: :" + std::string(name) +
+                                   " is not a known command: " + why_no_command(name));
                         say_on_home(why_no_command(name));  // Home, not Code, is where it was
                         go_home(stage_);
                         break;

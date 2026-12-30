@@ -13,6 +13,7 @@
 //   :scroller    a widget that scrolls another, dragged from anywhere in it
 //   :completion_list  Code's completions to pick from, on a ground the code shows through
 //   :new_layout  the GUI editor's New sheet: a name, a kind and a shape
+//   :layout_desk the layout files the GUI editor has open: text, undo, saving
 //   :editor      the GUI editor: a workspace's layouts, shown, steered by two pads
 //   :code_editor Code: the workspace's nvim, embedded, painted as the terminal is
 //   :file_tree   the open workspace's files, in Code's left drawer
@@ -36,6 +37,7 @@ export import :properties;
 export import :scroller;
 export import :completion_list;
 export import :new_layout;
+export import :layout_desk;
 export import :editor;
 export import :file_tree;
 export import :commands;

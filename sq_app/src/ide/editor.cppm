@@ -33,6 +33,7 @@ import :palette;
 import :properties;
 import :scroller;
 import :new_layout;
+import :layout_desk;
 import sq.icons;
 
 export namespace sqide {
@@ -44,6 +45,11 @@ namespace addresses {
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> edit{"ed.edit"};
 /// What became of the last: {"status": N, "output": sqgui's JSON, or why not}.
 inline constexpr sq::messaging::SnapshotKey edited{"ed.edited"};
+/// Write the layout files waiting in layout_saves() (layout_desk.cppm).
+inline constexpr sq::messaging::Key<void, sq::messaging::do_> save{"ed.save"};
+/// How the last went: {"path", "how": 0 written, 1 changed, 2 failed, "why",
+/// "mark": the text's, in decimal}.
+inline constexpr sq::messaging::SnapshotKey saved{"ed.saved"};
 /// Open a file at a line in the workspace's own neovim (Code), through its
 /// socket: {"workspace": DIR, "file": PATH, "line": N}. Nothing when that
 /// neovim is not running (Home starts it at the line instead).
@@ -66,8 +72,8 @@ inline constexpr sq::messaging::SnapshotKey described{"ed.described"};
 /// as Workspaces runs square (the model's thread, never the UI's).
 class Editor final {
 public:
-    static constexpr std::array takes{addresses::edit.name(), addresses::go_to.name(),
-                                      addresses::describe.name()};
+    static constexpr std::array takes{addresses::edit.name(), addresses::save.name(),
+                                      addresses::go_to.name(), addresses::describe.name()};
 
     explicit Editor(sqterm::Places places) : places_(std::move(places)) {}
 
@@ -75,9 +81,13 @@ public:
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
 
 private:
+    /// Every waiting file written, each answered.
+    void save(sq::messaging::Telegraph& t);
     void go_to(std::string_view request);
     void describe(sq::messaging::Telegraph& t, std::string_view request);
     sqterm::Places places_;
+    /// What was last written to each file, by its mark.
+    std::map<std::string, std::uint64_t, std::less<>> written_;
 };
 
 /// The app's icons: the APK's fonts/SymbolsNerdFontMono-Regular.ttf (Nerd
@@ -285,6 +295,7 @@ private:
         grow,
         fill,
         undo,
+        redo,
         // The grid's: the selected cell's table.
         add_row,
         add_column,
@@ -308,10 +319,10 @@ private:
     /// tablet (medium) and a big one (expanded), side by side; or back.
     void set_sizes(bool on);
 
-    /// Ask the model for one edit of the open file: sqgui's arguments after
-    /// the layout's name; `then` is the path to select once it is read again.
+    /// One edit of the open file, made now (LayoutDesk::apply): sqgui's
+    /// arguments without the layout's name; `then` is the path to select.
     void request(std::vector<std::string> args, std::string then);
-    /// Several edits as one (sqgui batch: checked once, one Undo).
+    /// Several edits as one (checked once, one Undo).
     void request_all(std::vector<std::vector<std::string>> edits, std::string then);
     /// The table the selected node is a cell of: its rows' path (`rows`,
     /// `rows[3][0].rows`), the cell's row and column, and each row's cells
@@ -333,7 +344,16 @@ private:
                     float oy) const;
     void drop(const Kind& kind, Drop at);
     void use(Tool tool);
-    /// The answer to the last edit, read: the file again, the selection.
+    /// An edit made, or why not: shown, `then` selected.
+    void made(const std::expected<sqgui::Change, std::string>& change, std::string then);
+    /// Undo's or Redo's step, shown.
+    void turned(const std::optional<sqgui::History::Turn>& turn, bool back);
+    /// Edits given to the model to write; its answers heard (act).
+    void save_layouts();
+    void saved(std::string_view json);
+    std::uint64_t saved_sequence_ = 0;
+    bool have_saved_ = false;
+    /// What a sqgui command did (New, Rename, Landing, Add): the files read again.
     void edited(std::string_view json);
 
     static void selected(void* context, std::size_t node) noexcept;
@@ -344,7 +364,8 @@ private:
     sq::Stage& stage_;
     Drawers drawers_;
     std::string workspace_;
-    sq::gui::LayoutBook book_;  ///< the workspace's layouts, read as the build reads them
+    LayoutDesk& desk_;            ///< the workspace's layouts: their text, undo and redo
+    sq::gui::LayoutBook& book_;  ///< the desk's, read as the build reads them
     std::size_t file_ = 0;
     /// The file the preview shows, by name, so the same one shown again keeps its camera.
     std::string shown_name_;

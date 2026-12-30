@@ -10,6 +10,9 @@ module;
 module sqide;
 
 import sqterm;
+import sqgui.edit;
+import sqgui.history;
+import sqgui.structure;
 
 namespace sqide {
 
@@ -127,12 +130,13 @@ struct ToolEntry {
     std::string_view label;
     std::string_view icon;
 };
-constexpr std::array<ToolEntry, 12> tool_entries{{
+constexpr std::array<ToolEntry, 13> tool_entries{{
     {"Edit", "md-pencil"},
     {"Delete", "md-delete"},
     {"Grow", "md-arrow_expand_all"},
     {"Fill", "md-arrow_expand_horizontal"},
     {"Undo", "md-undo"},
+    {"Redo", "md-redo"},
     {"+Row", "md-table_row_plus_after"},
     {"+Col", "md-table_column_plus_after"},
     {"-Row", "md-table_row_remove"},
@@ -448,6 +452,22 @@ std::string make_layouts_folder(const std::string& workspace) {
 
 // ---- the model's part: sqgui's edits ------------------------------------------------------------
 
+void Editor::save(sq::messaging::Telegraph& t) {
+    while (const std::optional<LayoutSave> one = layout_saves().take()) {
+        const auto last = written_.find(one->path);
+        const LayoutSaved how =
+            write_layout(*one, last != written_.end() ? std::optional(last->second) : std::nullopt);
+        const std::uint64_t mark = text_mark(one->text);
+        if (how.how == LayoutSaved::How::written) {
+            written_[one->path] = mark;
+        }
+        publish_text(t, addresses::saved,
+                     std::format(R"({{"path": {}, "how": {}, "why": {}, "mark": "{}"}})",
+                                 json_string(one->path), static_cast<int>(how.how),
+                                 json_string(how.why), mark));
+    }
+}
+
 void Editor::go_to(std::string_view request) {
     const auto parsed = sq::data::parse_json(request);
     if (!parsed.has_value()) {
@@ -544,6 +564,10 @@ void Editor::receive(sq::messaging::Telegraph& t, const sq::messaging::Received&
     }
     if (received.telegram.address().name == addresses::describe.name()) {
         describe(t, {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
+        return;
+    }
+    if (received.telegram.address().name == addresses::save.name()) {
+        save(t);
         return;
     }
     if (received.telegram.address().name != addresses::edit.name()) {
@@ -1053,7 +1077,22 @@ void EditorView::palette_dragged(void* context, sq::gui::Widget& pressed, float 
 // -----------------------------------------------------------------------------------
 
 EditorView::EditorView(sq::Stage& stage)
-    : stage_(stage), drawers_(stage), workspace_(editor_workspace) {
+    : stage_(stage),
+      drawers_(stage),
+      workspace_(editor_workspace),
+      desk_(LayoutDesk::on(workspace_)),
+      book_(desk_.book()) {
+    // Answers from before this screen are no one's; the first after is its own.
+    const auto from_now = [&](const sq::messaging::SnapshotKey& key, std::uint64_t& at,
+                              bool& have) {
+        if (const auto shot = stage_.telegraph().snapshot(key)) {
+            at = shot->sequence;
+            have = true;
+        }
+    };
+    from_now(addresses::edited, edited_sequence_, have_edited_);
+    from_now(addresses::described, described_sequence_, have_described_);
+    from_now(addresses::saved, saved_sequence_, have_saved_);
     // The Table, then the canvas over its slot, the overlay, the drawers.
     holder_ = &static_cast<sq::gui::MarginContainer&>(
         add_actor(std::make_unique<sq::gui::MarginContainer>()));
@@ -1126,7 +1165,7 @@ EditorView::EditorView(sq::Stage& stage)
 EditorView::~EditorView() = default;
 
 void EditorView::read_again() {
-    book_.read(sq::gui::LayoutBook::place_of(workspace_));
+    desk_.read();
     palette_ = read_palette(workspace_);
     built_wide_.reset();  // the palette's buttons made again
     open(file_);
@@ -1285,24 +1324,18 @@ void EditorView::act(double delta_seconds) {
         grabbed(this, sq::gui::LayoutView::GrabPhase::drop, grabbed_.value_or(0),
                 view_->pointer_x(), view_->pointer_y());
     }
-    if (const auto shot = stage_.telegraph().snapshot(addresses::edited);
-        shot && (!have_edited_ || shot->sequence != edited_sequence_)) {
-        const bool first = !have_edited_;
-        edited_sequence_ = shot->sequence;
-        have_edited_ = true;
-        if (!first) {  // an answer from before this screen is no one's
-            edited({reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
+    const auto heard = [&](const sq::messaging::SnapshotKey& key, std::uint64_t& at, bool& have,
+                           void (EditorView::*told)(std::string_view)) {
+        if (const auto shot = stage_.telegraph().snapshot(key);
+            shot && (!have || shot->sequence != at)) {
+            at = shot->sequence;
+            have = true;
+            (this->*told)({reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
         }
-    }
-    if (const auto shot = stage_.telegraph().snapshot(addresses::described);
-        shot && (!have_described_ || shot->sequence != described_sequence_)) {
-        const bool first = !have_described_;
-        described_sequence_ = shot->sequence;
-        have_described_ = true;
-        if (!first) {
-            described({reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
-        }
-    }
+    };
+    heard(addresses::edited, edited_sequence_, have_edited_, &EditorView::edited);
+    heard(addresses::described, described_sequence_, have_described_, &EditorView::described);
+    heard(addresses::saved, saved_sequence_, have_saved_, &EditorView::saved);
     if (!editor_show.empty()) {
         show_address(std::exchange(editor_show, {}));
     }
@@ -1755,22 +1788,116 @@ void EditorView::paint_overlay(sq::gui::Painter& painter, const sq::gui::Skin& s
 // ---- editing
 // --------------------------------------------------------------------------------------
 
+namespace {
+
+/// sqgui's edits (`set`, `unset`, `insert`, `remove`, `move`: its command
+/// line's words, without the layout), one after another on `text`.
+[[nodiscard]] sqgui::Changed edits_of(std::string text,
+                                      std::span<const std::vector<std::string>> edits) {
+    std::string did;
+    for (const std::vector<std::string>& e : edits) {
+        const auto at = e.size() > 1 ? sqgui::parse_path(e[1]) : std::nullopt;
+        if (!at) {
+            return std::unexpected("not a place in the file");
+        }
+        const std::string_view verb = e[0];
+        std::expected<std::string, std::string> made = std::unexpected("not an edit");
+        if (verb == "set" && e.size() > 2) {
+            did = "Set " + e[1];
+            made = sqgui::set_value(text, *at, e[2]);
+        } else if (verb == "unset") {
+            did = "Unset " + e[1];
+            made = sqgui::unset_value(text, *at);
+        } else if (verb == "insert" && e.size() > 2) {
+            did = "Added at " + e[1];
+            made = sqgui::insert_value(text, *at, e[2]);
+        } else if (verb == "remove") {
+            did = "Deleted " + sqgui::words_of(text, e[1]);
+            made = sqgui::remove_value(text, *at);
+        } else if (verb == "move" && e.size() > 2) {
+            if (const auto to = sqgui::parse_path(e[2])) {
+                did = "Moved " + sqgui::words_of(text, e[1]);
+                made = sqgui::move_value(text, *at, *to);
+            }
+        }
+        if (!made) {
+            return std::unexpected(std::move(made.error()));
+        }
+        text = std::move(*made);
+    }
+    return sqgui::Change{std::move(text), {}, std::move(did)};
+}
+
+}  // namespace
+
 void EditorView::request(std::vector<std::string> args, std::string then) {
-    if (book_.size() == 0 || workspace_.empty()) {
+    request_all({std::move(args)}, std::move(then));
+}
+
+void EditorView::request_all(std::vector<std::vector<std::string>> edits, std::string then) {
+    if (book_.size() == 0 || edits.empty()) {
         return;
     }
-    args.insert(args.begin() + 1, book_.name(file_));  // sqgui VERB LAYOUT ...
-    std::string list = "[";
-    for (const std::string& a : args) {
-        list += (list.size() > 1 ? ", " : "") + json_string(a);
+    made(desk_.apply(file_, edits_of(desk_.text(file_), edits), path_), std::move(then));
+}
+
+void EditorView::made(const std::expected<sqgui::Change, std::string>& change, std::string then) {
+    message_bad_ = !change;
+    message_ = change ? change->did : change.error();
+    if (!change) {
+        layout_ = book_.compile(file_);  // the refused text's tables, made the old one's again
+        return;
     }
-    list += "]";
-    const std::string app = (fs::path(workspace_) / "sq_app").string();
-    const std::string request = "{\"app\": " + json_string(app) + ", \"args\": " + list + "}";
+    open(file_);
     reselect_ = std::move(then);
-    message_ = "...";
+    save_layouts();
+}
+
+void EditorView::turned(const std::optional<sqgui::History::Turn>& turn, bool back) {
     message_bad_ = false;
-    static_cast<void>(stage_.telegraph().do_(addresses::edit, std::string_view(request)));
+    if (!turn) {
+        message_ = back ? "nothing to undo" : "nothing to redo";
+        return;
+    }
+    message_ = (back ? "Undone: " : "Again: ") + turn->did;
+    open(file_);
+    reselect_ = turn->select;
+    save_layouts();
+}
+
+void EditorView::save_layouts() {
+    if (desk_.save()) {
+        static_cast<void>(stage_.telegraph().do_(addresses::save));
+    }
+}
+
+void EditorView::saved(std::string_view json) {
+    const auto parsed = sq::data::parse_json(json);
+    if (!parsed.has_value()) {
+        return;
+    }
+    const std::string mark = text_of(parsed->find("mark"));
+    std::uint64_t written = 0;
+    static_cast<void>(std::from_chars(mark.data(), mark.data() + mark.size(), written));
+    std::uint64_t how = 2;
+    if (const sq::data::JsonValue* h = parsed->find("how"); h != nullptr) {
+        if (const std::uint64_t* n = h->unsigned_integer_if()) {
+            how = *n;
+        } else if (const std::int64_t* m = h->signed_integer_if()) {
+            how = static_cast<std::uint64_t>(*m);
+        }
+    }
+    const LayoutDesk::News news =
+        desk_.saved(text_of(parsed->find("path")), static_cast<LayoutSaved::How>(how),
+                    text_of(parsed->find("why")), written);
+    if (news.said.empty()) {
+        return;
+    }
+    message_ = news.said;
+    message_bad_ = news.bad;
+    if (news.reread == file_) {
+        open(file_);
+    }
 }
 
 // ---- the properties sheet -----------------------------------------------------------------------
@@ -2231,28 +2358,6 @@ void EditorView::save_properties() {
         return;
     }
     request_all(std::move(edits), path);
-}
-
-void EditorView::request_all(std::vector<std::vector<std::string>> edits, std::string then) {
-    if (book_.size() == 0 || workspace_.empty() || edits.empty()) {
-        return;
-    }
-    std::string list = "[";
-    for (auto& e : edits) {
-        e.insert(e.begin() + 1, book_.name(file_));
-        std::string one = "[";
-        for (const std::string& a : e) {
-            one += (one.size() > 1 ? ", " : "") + json_string(a);
-        }
-        list += (list.size() > 1 ? ", " : "") + one + "]";
-    }
-    list += "]";
-    const std::string app = (fs::path(workspace_) / "sq_app").string();
-    const std::string request = "{\"app\": " + json_string(app) + ", \"args\": " + list + "}";
-    reselect_ = std::move(then);
-    message_ = "...";
-    message_bad_ = false;
-    static_cast<void>(stage_.telegraph().do_(addresses::edit, std::string_view(request)));
 }
 
 std::optional<EditorView::Grid> EditorView::grid() const {
@@ -3395,7 +3500,11 @@ void EditorView::use(Tool tool) {
         return;
     }
     if (tool == Tool::undo) {
-        request({"undo"}, path_);
+        turned(desk_.undo(file_), true);
+        return;
+    }
+    if (tool == Tool::redo) {
+        turned(desk_.redo(file_), false);
         return;
     }
     const std::size_t node = view_->selected();
@@ -3425,6 +3534,7 @@ void EditorView::use(Tool tool) {
             }
             return;
         case Tool::undo:
+        case Tool::redo:
         case Tool::edit:
         case Tool::add_row:
         case Tool::add_column:

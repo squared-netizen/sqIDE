@@ -130,6 +130,14 @@ void squared_main(sq::App& app) {
         // sqgame's test play: the play window's files, and the prefix
         // where its tool API's socket is (sqide:play).
         sqide::PlayWindow::the().set_places(app_folder / "play", library_prefix);
+        // Android making sqIDE's window again drops the screens shown,
+        // a plugin call Code had out among them: the trace says when.
+        static_cast<void>(app.stage.on_files_moved(
+            [](void*, sq::files::FileSystem&) noexcept {
+                sqide::play_trace(
+                    "sqIDE: Android made sqIDE's window again (screens shown before are gone)");
+            },
+            nullptr));
     }
     if (sqterm::preferences() == nullptr) {
         // No preferences, so no Settings to apply one: the default look all the same.
