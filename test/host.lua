@@ -47,3 +47,22 @@ verb("test", {needs = tests, desc = "sqIDE's host tests", call = function()
   end
   return 0
 end})
+
+-- Faults found and not fixed yet, each with the checks that fail until it
+-- is: not in `test`, which holds what works. A fix moves its file up to
+-- test/ in the same change.
+--
+--   sqmake -f test/host.lua known
+local known = {}
+for _, src in ipairs(glob("test/known/*_test.cpp")) do
+  known[#known + 1] = exe{name = "test/known/" .. src:match("([^/]+)%.cpp$"), srcs = {src},
+                          deps = {app, squared.walk}, flags = flags, default = false}
+end
+
+action{name = "known", needs = known, desc = "the faults not fixed yet: fails until they are", call = function()
+  local failed = 0
+  for _, t in ipairs(known) do
+    if exec({t}) ~= 0 then failed = 1 end
+  end
+  return failed
+end}
