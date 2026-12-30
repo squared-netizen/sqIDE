@@ -113,6 +113,7 @@ private:
     }
     static void command(void* context, std::string_view line) noexcept {
         auto& self = *static_cast<Phone*>(context);
+        self.console_.print("safe area (px): left 0");  // the game's own log, between
         self.console_.run(line);
     }
 
@@ -408,8 +409,33 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
             }
             CHECK(next.status() == "sqgame: running, 3 March 2184, 08:00");
         }
-        ::kill(game_process, SIGKILL);
-        ::waitpid(game_process, nullptr, 0);
+        // Frozen by Android, as a game nobody sees is: its link takes no one
+        // (here, a port no one answers), and it runs all the same.
+        {
+            const fs::path frozen = fresh("home-run-frozen");
+            std::ifstream in(local / "play" / "start.json");
+            std::string text{std::istreambuf_iterator<char>(in), {}};
+            const std::size_t at = text.find("\"port\": ");
+            CHECK(at != std::string::npos);
+            text.replace(at, text.find_first_of(",\n}", at) - at,
+                         std::format("\"port\": {}", sqide::free_port()));
+            write(frozen / "start.json", text);
+            sqide::PlayWindow next;
+            next.set_places(frozen, bin.parent_path());
+            std::vector<sqide::PlayAnswer> answers;
+            for (int i = 0; i < 300; ++i) {
+                static_cast<void>(next.follow({}, answers));
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            CHECK(next.status() == "sqgame: running");
+            ::kill(game_process, SIGKILL);
+            ::waitpid(game_process, nullptr, 0);
+            for (int i = 0; i < 300 && next.busy(); ++i) {
+                static_cast<void>(next.follow({}, answers));
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            CHECK(next.status() == "sqgame: stopped");
+        }
         // No game running: nothing to take up.
         {
             sqide::PlayWindow next;

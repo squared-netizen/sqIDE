@@ -168,6 +168,7 @@ private:
     std::string commands_json_;
     std::vector<std::string> game_commands_;
     bool took_over_ = false;
+    bool taken_up_ = false;  ///< the game was running before this sqIDE (take_up)
 };
 
 /// The process name of sqIDE's play window: its own (/proc/self/cmdline)

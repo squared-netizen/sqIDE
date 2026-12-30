@@ -373,7 +373,13 @@ local function leave_and_return(where)
     shell("settings put system font_scale 1.0")
   end, true)
   scenario(where .. ", the process killed while away", function()
+    -- Once Android has what to bring back: a slow emulator stops the
+    -- activity a second after it is left, and one killed before that is a
+    -- new launch, at Workspaces.
+    local function saved() return select(2, run("adb logcat -d -s sqterm:I"):gsub("for Android to keep with the activity", "")) end
+    local kept = saved()
     home()
+    check(wait(15, function() return saved() > kept end), "sqIDE left kept no state")
     in_app("kill -9 " .. (pid() or ""))
     wait(5, function() return not pid() end)
   end, false)
@@ -474,6 +480,13 @@ if game then
   check(play_pid(), "the game ended while sqIDE was left and returned to")
   in_app("kill -9 " .. (play_pid() or ""))
   sleep(1)
+  -- Home says how a game ended once, and not again on the next Home: said
+  -- here, and the ways of leaving start from a Home without it.
+  check(shows("sqgame: stopped", 10, true), "Home does not say that the game stopped")
+  shell("settings put system font_scale 1.15")
+  sleep(3)
+  shell("settings put system font_scale 1.0")
+  sleep(3)
   leave_and_return("the game crashed")
 else
   print("no --game: the runs with a game open were left out")

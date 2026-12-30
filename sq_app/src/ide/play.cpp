@@ -26,6 +26,8 @@ using Clock = std::chrono::steady_clock;
 /// The most of the time since the last look that counts as looking: the play
 /// window covers sqIDE, which draws no frame and tries no link meanwhile.
 constexpr auto look_most = std::chrono::milliseconds{500};
+/// How often a game taken up, its link not yet answered, is looked for.
+constexpr auto take_up_look = std::chrono::seconds{2};
 /// How long a game has after SIGTERM before SIGKILL.
 constexpr auto end_limit = std::chrono::seconds{2};
 
@@ -246,6 +248,7 @@ void PlayWindow::take_up() {
     port_ = static_cast<std::uint16_t>(port);
     secret_ = std::move(secret);
     state_ = PlayState::starting;
+    taken_up_ = true;
     looked_ = Clock::now();
     waited_ = {};
     next_try_ = looked_;
@@ -338,6 +341,7 @@ void PlayWindow::launch() {
     waited_ = {};
     next_try_ = looked_ + std::chrono::milliseconds{500};
     took_over_ = false;
+    taken_up_ = false;
     date_.clear();
     commands_json_.clear();
     game_commands_.clear();
@@ -405,7 +409,7 @@ std::string PlayWindow::status_now() const {
         case PlayState::building:
             return "sqgame: building";
         case PlayState::starting:
-            return "sqgame: starting";
+            return taken_up_ ? "sqgame: running" : "sqgame: starting";
         case PlayState::running:
             return date_.empty() ? "sqgame: running" : "sqgame: running, " + date_;
         case PlayState::stopped: {
@@ -474,7 +478,13 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
         std::error_code ec;
         waited_ += std::min<Clock::duration>(now - looked_, look_most);
         looked_ = now;
-        if (waited_ > start_limit_ || std::filesystem::exists(play_ / "host.txt", ec)) {
+        // A game taken up may be frozen, as Android does to what nobody sees:
+        // it answers its link once it is shown again, and runs until then.
+        if (taken_up_ && waited_ > take_up_look && !processes_named(play_process_name()).empty()) {
+            waited_ = {};
+        }
+        if (waited_ > (taken_up_ ? take_up_look : start_limit_) ||
+            std::filesystem::exists(play_ / "host.txt", ec)) {
             play_trace(std::filesystem::exists(play_ / "host.txt", ec)
                            ? "PlayWindow: the window's host refused (host.txt says why)"
                            : "PlayWindow: no game link came in time; stopped");
@@ -499,8 +509,13 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
             case Kind::line:
                 if (!pending_.empty()) {
                     Pending& p = pending_.front();
-                    if (p.text.empty() && e.text == "> " + p.sent) {
-                        break;  // the Console's echo of the line, not its answer
+                    if (e.text == "> " + p.sent) {
+                        // The Console's echo of the line: its answer follows, and
+                        // what came before it was the game's own log ("sqgame:
+                        // running, safe area (px): ...").
+                        p.text.clear();
+                        p.error = false;
+                        break;
                     }
                     if (!p.text.empty()) {
                         p.text += '\n';
