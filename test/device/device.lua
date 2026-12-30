@@ -259,22 +259,58 @@ end
 -- phone has a translator. Known by its stack alone, a process of ours held
 -- in the translator's own mutex: then this run says nothing about sqIDE,
 -- and ends with 75, for CI to start it over (.github/workflows/device.yml).
+-- Where it waits, by AOSP's own dump: the names are the library's.
+local function held_by_dump(process)
+  local stack = shell("su 0 debuggerd -b " .. process)
+  if not stack:find("sysTid=") then return nil end -- the dump can time out
+  return stack:find("MutexLock") and stack:find("ndk_translation::TranslationCache") and true or false
+end
+
+-- The same read from the process itself, when no dump comes: it waits in a
+-- futex, and its stack returns to where AddAndLockForTranslation took the
+-- translator's lock (that address in libndk_translation.so, as dumps of it
+-- gave it; another build of the library has another, and is said).
+local waits_at = {[0x18a78c] = true}
+local function held_by_stack(process)
+  local call = shell("su 0 cat /proc/" .. process .. "/syscall")
+  local number, sp = call:match("^(%d+) .* 0x(%x+) 0x%x+%s*$")
+  local futex = "202" -- x86_64's
+  if number ~= futex then return false end
+  local code = {}
+  for from, to, offset in shell("su 0 cat /proc/" .. process .. "/maps")
+      :gmatch("(%x+)%-(%x+) r%-xp (%x+) [^\n]*libndk_translation%.so") do
+    code[#code + 1] = {tonumber(from, 16), tonumber(to, 16), tonumber(offset, 16)}
+  end
+  local words = shell(("su 0 dd if=/proc/%s/mem bs=8 skip=%d count=256 2>/dev/null | od -An -v -tx8")
+    :format(process, tonumber(sp, 16) // 8))
+  local seen = {}
+  for word in words:gmatch("%x%x%x%x%x%x%x%x%x%x+") do
+    local address = tonumber(word, 16)
+    for _, c in ipairs(code) do
+      if address >= c[1] and address < c[2] then
+        local at = address - c[1] + c[3]
+        if waits_at[at] then return true end
+        seen[#seen + 1] = ("%x"):format(at)
+      end
+    end
+  end
+  print(("  process %s waits in a futex; in the translator: %s"):format(process, table.concat(seen, " ")))
+  return false
+end
+
 function translator_held()
   -- The programs sqIDE started that have not begun: still under its name,
   -- its children, or no one's once it was ended.
-  local ours, parents = {}, {}
+  local ours, all = {}, {}
   for id, parent in shell("ps -A -o PID,PPID,ARGS"):gmatch("(%d+)%s+(%d+)%s+" .. package:gsub("%.", "%%.") .. "%s*\n") do
-    ours[id], parents[#parents + 1] = true, {id, parent}
+    ours[id], all[#all + 1] = true, {id, parent}
   end
-  for _, one in ipairs(parents) do
-    local held, parent = one[1], one[2]
+  for _, one in ipairs(all) do
+    local process, parent = one[1], one[2]
     if ours[parent] or parent == "1" then
-      for _ = 1, 3 do -- a dump can time out on a busy emulator
-        local stack = shell("su 0 debuggerd -b " .. held)
-        if stack:find("MutexLock") and stack:find("ndk_translation::TranslationCache") then return held end
-        if stack:find("sysTid=") then break end
-        sleep(2)
-      end
+      local held = held_by_dump(process)
+      if held == nil then held = held_by_stack(process) end
+      if held then return process end
     end
   end
 end
