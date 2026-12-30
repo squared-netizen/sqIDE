@@ -4018,14 +4018,33 @@ void NativeCode::follow_play_answer(const PluginRun& run) {
                     port = static_cast<std::uint16_t>(*d);
                 }
             }
-            const std::string why =
-                play.start(run.answer.start, port,
-                           [this, title = run.title](std::vector<std::string> argv, std::string named) {
-                               run_argv_on_home(stage_, std::move(argv),
-                                                named.empty() ? title + ": the build" : named);
-                           });
+            // The Runner's last run id: the build is the next.
+            std::uint64_t runs_before = 0;
+            if (const auto shot = stage_.telegraph().snapshot(addresses::output)) {
+                const auto parsed = sq::data::parse_json(std::string_view(
+                    reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()));
+                const sq::data::JsonValue* id = parsed.has_value() ? parsed->find("id") : nullptr;
+                if (const auto* n = id != nullptr ? id->unsigned_integer_if() : nullptr) {
+                    runs_before = *n;
+                } else if (const auto* i = id != nullptr ? id->signed_integer_if() : nullptr;
+                           i != nullptr && *i > 0) {
+                    runs_before = static_cast<std::uint64_t>(*i);
+                }
+            }
+            const std::string why = play.start(
+                run.answer.start, port,
+                [this, title = run.title](std::vector<std::string> argv, std::string named) {
+                    run_argv_on_home(stage_, std::move(argv),
+                                     named.empty() ? title + ": the build" : named);
+                },
+                runs_before);
             if (!why.empty()) {
                 say_failed(run, run.title + ": " + why);
+            } else if (run.from_home && play.state() == PlayState::starting) {
+                // No build to wait for (the library is up to date, as after
+                // Build debug): Home, where its button was, follows the
+                // window and says what came of it, as after a build.
+                go_home(stage_);
             }
             play_checked_ = false;
             request_frame_in(0.1);
@@ -5222,10 +5241,20 @@ std::optional<std::vector<std::string>> NativeCode::Line::matches() {
     return out;
 }
 
+/// An Ex line's command: its first word, without blanks or ':' before it
+/// (below, by ask_code).
+std::string_view command_name(std::string_view line) noexcept;
+
 void NativeCode::Line::run(std::string_view line) {
     if (OpenFiles* files = current(); files != nullptr && files->vim != nullptr) {
-        files->vim->run(line);  // as typed after ':'; its messages show over the tabs
-        return;
+        // sqIDE's and the plugins' own commands run here, not in nvim: nvim
+        // started just now has not been given them yet ("E492: Not an editor
+        // command", Jesse, Dec 29 and 30, :SqgameRun and :SqgameLog).
+        const std::string_view name = command_name(line);
+        if (std::ranges::find(code_.commands_, name, &Command::name) == code_.commands_.end()) {
+            files->vim->run(line);  // as typed after ':'; its messages show over the tabs
+            return;
+        }
     }
     std::string_view name = line;
     while (!name.empty() && (name.front() == ' ' || name.front() == ':')) {
@@ -5980,10 +6009,26 @@ void NativeCode::act(double delta_seconds) {
                         go_home(stage_);
                         break;
                     }
+                    // Run here, not through nvim: with Vim keys on, nvim
+                    // just started has not been given the plugins' commands
+                    // yet ("E492: Not an editor command: SqgameRun", Jesse,
+                    // Dec 29), and its answer could not come back to Home.
+                    std::string_view rest = std::string_view(asked.line);
+                    rest.remove_prefix(std::min(rest.find(name) + name.size(), rest.size()));
+                    while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) {
+                        rest.remove_prefix(1);
+                    }
+                    drawers_.close();
+                    running_from_home_ = true;
+                    const bool ran = run_command(name, rest);
+                    running_from_home_ = false;
+                    if (!ran) {
+                        say_on_home(":" + std::string(name) + " takes no arguments here.");
+                        go_home(stage_);
+                    }
+                    break;
                 }
-                running_from_home_ = asked.from_home;
                 use_command(asked.line);
-                running_from_home_ = false;
                 break;
             case CodeAsk::hold: {
                 const sq::gui::Rectangle here = sq::gui::root_bounds(*this);

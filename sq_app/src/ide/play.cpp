@@ -197,7 +197,8 @@ void PlayWindow::set_places(std::filesystem::path play_folder, std::filesystem::
 
 std::string PlayWindow::start(
     const JsonValue& start, std::uint16_t port,
-    const std::function<void(std::vector<std::string>, std::string)>& run_build) {
+    const std::function<void(std::vector<std::string>, std::string)>& run_build,
+    std::uint64_t runs_before) {
     if (play_.empty()) {
         return "sqIDE has no files folder for the play window";
     }
@@ -209,6 +210,7 @@ std::string PlayWindow::start(
     }
     link_.close();
     pending_.clear();
+    ++runs_;
     start_ = start;
     port_ = port != 0 ? port : free_port();
     if (port_ == 0) {
@@ -231,6 +233,8 @@ std::string PlayWindow::start(
             }
         }
         if (!argv.empty()) {
+            runs_before_ = runs_before;
+            build_after_ = 0;
             state_ = PlayState::building;
             since_ = Clock::now();
             run_build(std::move(argv), json_text(build->find("title")));
@@ -362,7 +366,10 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
         if (const auto parsed = sq::data::parse_json(runner); parsed.has_value()) {
             const std::uint64_t id = whole_of(parsed->find("id"));
             const std::string ran = json_text(parsed->find("state"));
-            if (build_after_ == 0 && ran == "running") {
+            // The first run after Run was asked, seen running or already
+            // ended (a build with nothing to do ends before a frame sees it
+            // run, and Run once waited for it for good).
+            if (build_after_ == 0 && (ran == "running" || id > runs_before_)) {
                 build_after_ = id;
             }
             if (build_after_ != 0 && id == build_after_ && (ran == "done" || ran == "failed" || ran == "stopped")) {
