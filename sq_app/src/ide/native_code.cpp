@@ -1314,6 +1314,10 @@ void NativeCode::follow_server(double delta_seconds) {
     if (server_checked_ >= server_check_every) {
         server_checked_ = 0.0;
         if (!lsp->running()) {
+            // How it ended and what it said last, read before it goes: the
+            // note once said only that it had stopped (Jesse, Dec 29, in
+            // player), which nobody could act on.
+            const std::string why = lsp->stopped_why();
             const bool again = files->lsp_restarts < most_server_restarts;
             files->lsp_restarts += again ? 1 : 0;
             forget_server();
@@ -1322,7 +1326,8 @@ void NativeCode::follow_server(double delta_seconds) {
                 show_note("Language server stopped",
                           "clangd stopped " + std::to_string(most_server_restarts + 1) +
                               " times, so it is left stopped. :SqRestartServer starts it "
-                              "again.");
+                              "again." +
+                              (why.empty() ? std::string() : "\n\nThe last time, " + why));
             }
             return;
         }

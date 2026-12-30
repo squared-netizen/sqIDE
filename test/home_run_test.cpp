@@ -11,11 +11,13 @@
 // The app is sqIDE's own (squared_main), opened headless (sq.walk).
 
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 import sq.console;
@@ -111,6 +113,7 @@ private:
     }
     static void command(void* context, std::string_view line) noexcept {
         auto& self = *static_cast<Phone*>(context);
+        self.console_.print("safe area (px): left 0");  // the game's own log, between
         self.console_.run(line);
     }
 
@@ -382,6 +385,63 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
         }
         CHECK(app.stage.showing<sqide::HomeScreen>());
         CHECK(shows(app.stage, "sqgame: running, 3 March 2184, 08:00"));
+        // sqIDE's process ended for its memory while the game is played: the
+        // next sqIDE (here, another PlayWindow) takes the game's link up from
+        // the start file, where Home once said nothing of a running game. The
+        // game's process here is a sleep by the play window's name.
+        const std::string name = sqide::play_process_name();
+        const pid_t game_process = ::fork();
+        if (game_process == 0) {
+            ::execl("/bin/sleep", name.c_str(), "60", nullptr);
+            ::_exit(127);
+        }
+        for (int i = 0; i < 200 && sqide::processes_named(name).empty(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        {
+            sqide::PlayWindow next;
+            next.set_places(local / "play", bin.parent_path());
+            CHECK(next.state() == sqide::PlayState::starting);
+            std::vector<sqide::PlayAnswer> answers;
+            for (int i = 0; i < 300 && next.status() != "sqgame: running, 3 March 2184, 08:00"; ++i) {
+                static_cast<void>(next.follow({}, answers));
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            CHECK(next.status() == "sqgame: running, 3 March 2184, 08:00");
+        }
+        // Frozen by Android, as a game nobody sees is: its link takes no one
+        // (here, a port no one answers), and it runs all the same.
+        {
+            const fs::path frozen = fresh("home-run-frozen");
+            std::ifstream in(local / "play" / "start.json");
+            std::string text{std::istreambuf_iterator<char>(in), {}};
+            const std::size_t at = text.find("\"port\": ");
+            CHECK(at != std::string::npos);
+            text.replace(at, text.find_first_of(",\n}", at) - at,
+                         std::format("\"port\": {}", sqide::free_port()));
+            write(frozen / "start.json", text);
+            sqide::PlayWindow next;
+            next.set_places(frozen, bin.parent_path());
+            std::vector<sqide::PlayAnswer> answers;
+            for (int i = 0; i < 300; ++i) {
+                static_cast<void>(next.follow({}, answers));
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            CHECK(next.status() == "sqgame: running");
+            ::kill(game_process, SIGKILL);
+            ::waitpid(game_process, nullptr, 0);
+            for (int i = 0; i < 300 && next.busy(); ++i) {
+                static_cast<void>(next.follow({}, answers));
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            CHECK(next.status() == "sqgame: stopped");
+        }
+        // No game running: nothing to take up.
+        {
+            sqide::PlayWindow next;
+            next.set_places(local / "play", bin.parent_path());
+            CHECK(next.state() == sqide::PlayState::idle);
+        }
         static_cast<void>(play.stop());
     }
     for (int i = 0; i < 100 && play.busy(); ++i) {

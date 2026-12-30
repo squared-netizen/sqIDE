@@ -47,6 +47,8 @@ void LayoutSaves::put(LayoutSave save) {
     for (LayoutSave& waiting : waiting_) {
         if (waiting.path == save.path) {
             waiting.text = std::move(save.text);  // its base stays: what the file holds now
+            waiting.undo = std::move(save.undo);
+            waiting.undo_path = std::move(save.undo_path);
             return;
         }
     }
@@ -63,7 +65,9 @@ std::optional<LayoutSave> LayoutSaves::take() {
     return first;
 }
 
-LayoutSaved write_layout(const LayoutSave& save, std::optional<std::uint64_t> last) {
+namespace {
+
+LayoutSaved write_text(const LayoutSave& save, std::optional<std::uint64_t> last) {
     using How = LayoutSaved::How;
     std::error_code error;
     // A link's own file, so the link stays.
@@ -105,6 +109,20 @@ LayoutSaved write_layout(const LayoutSave& save, std::optional<std::uint64_t> la
     return {How::written, {}};
 }
 
+}  // namespace
+
+LayoutSaved write_layout(const LayoutSave& save, std::optional<std::uint64_t> last) {
+    LayoutSaved how = write_text(save, last);
+    if (how.how == LayoutSaved::How::written && !save.undo_path.empty()) {
+        // Its steps beside it. One cut short is no text's, and is not read.
+        std::error_code error;
+        fs::create_directories(fs::path(save.undo_path).parent_path(), error);
+        std::ofstream out(save.undo_path, std::ios::binary | std::ios::trunc);
+        out.write(save.undo.data(), static_cast<std::streamsize>(save.undo.size()));
+    }
+    return how;
+}
+
 // ---- the desk -----------------------------------------------------------------------------------
 
 LayoutDesk& LayoutDesk::on(const std::string& workspace) {
@@ -129,6 +147,10 @@ LayoutDesk::Document* LayoutDesk::named(std::string_view name) noexcept {
     return nullptr;
 }
 
+std::string LayoutDesk::undo_path_of(std::string_view name) const {
+    return (fs::path(workspace_) / "build" / ".undo" / (std::string(name) + ".undo")).string();
+}
+
 LayoutDesk::Document& LayoutDesk::document(std::size_t i) {
     if (Document* found = named(book_.name(i))) {
         return *found;
@@ -137,6 +159,11 @@ LayoutDesk::Document& LayoutDesk::document(std::size_t i) {
     made->name = book_.name(i);
     made->text = file_text(path_of(i)).value_or("");
     made->disk = text_mark(made->text);
+    if (keep_undo_) {
+        if (const auto kept = file_text(undo_path_of(made->name))) {
+            static_cast<void>(made->history.restored(*kept, made->text));
+        }
+    }
     documents_.push_back(std::move(made));
     return *documents_.back();
 }
@@ -247,7 +274,12 @@ bool LayoutDesk::save() {
         }
         d->waiting = false;
         d->sent.push_back(text_mark(d->text));
-        layout_saves().put({path_of(*i), d->disk, d->text});
+        LayoutSave one{path_of(*i), d->disk, d->text};
+        if (keep_undo_) {
+            one.undo = d->history.saved(d->text);
+            one.undo_path = undo_path_of(d->name);
+        }
+        layout_saves().put(std::move(one));
         any = true;
     }
     return any;
@@ -276,8 +308,9 @@ LayoutDesk::News LayoutDesk::saved(std::string_view path, LayoutSaved::How how,
             }
             take_outside(*d, std::move(*now));
             static_cast<void>(book_.replace(*i, d->text));
-            return {name + ".json was changed elsewhere: shown as it is now. Undo brings yours back",
-                    true, i};
+            return {
+                name + ".json was changed elsewhere: shown as it is now. Undo brings yours back",
+                true, i};
         }
         case LayoutSaved::How::failed:
             d->sent.clear();

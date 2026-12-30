@@ -44,7 +44,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [34, 35]
+        # Not 34: its image's translator held sqIDE's programs at every start
+        # (device.lua's translator_held), where 35's never did in a whole run.
+        api: [35, 36]
     steps:
       - uses: actions/checkout@v6
       # The game the play window runs, and the squared it is built against,

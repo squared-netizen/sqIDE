@@ -26,6 +26,8 @@ using Clock = std::chrono::steady_clock;
 /// The most of the time since the last look that counts as looking: the play
 /// window covers sqIDE, which draws no frame and tries no link meanwhile.
 constexpr auto look_most = std::chrono::milliseconds{500};
+/// How often a game taken up, its link not yet answered, is looked for.
+constexpr auto take_up_look = std::chrono::seconds{2};
 /// How long a game has after SIGTERM before SIGKILL.
 constexpr auto end_limit = std::chrono::seconds{2};
 
@@ -222,8 +224,35 @@ PlayWindow::~PlayWindow() {
 void PlayWindow::set_places(std::filesystem::path play_folder, std::filesystem::path prefix) {
     play_ = std::move(play_folder);
     prefix_ = std::move(prefix);
-    const std::scoped_lock hold(trace_lock);
-    trace_folder = play_;
+    {
+        const std::scoped_lock hold(trace_lock);
+        trace_folder = play_;
+    }
+    take_up();
+}
+
+void PlayWindow::take_up() {
+    std::error_code ec;
+    const std::filesystem::path written = play_ / "start.json";
+    if (state_ != PlayState::idle || !std::filesystem::exists(written, ec) ||
+        processes_named(play_process_name()).empty()) {
+        return;
+    }
+    const auto file = sq::data::parse_json(read_all(written));
+    const JsonValue* bridge = file.has_value() ? file->find("bridge") : nullptr;
+    const std::uint64_t port = bridge != nullptr ? whole_of(bridge->find("port")) : 0;
+    std::string secret = bridge != nullptr ? json_text(bridge->find("secret")) : std::string();
+    if (port == 0 || port > 65535 || secret.size() != 32) {
+        return;
+    }
+    port_ = static_cast<std::uint16_t>(port);
+    secret_ = std::move(secret);
+    state_ = PlayState::starting;
+    taken_up_ = true;
+    looked_ = Clock::now();
+    waited_ = {};
+    next_try_ = looked_;
+    play_trace("PlayWindow: a game was running before sqIDE started: its link taken up again");
 }
 
 std::string PlayWindow::start(
@@ -312,6 +341,7 @@ void PlayWindow::launch() {
     waited_ = {};
     next_try_ = looked_ + std::chrono::milliseconds{500};
     took_over_ = false;
+    taken_up_ = false;
     date_.clear();
     commands_json_.clear();
     game_commands_.clear();
@@ -379,7 +409,7 @@ std::string PlayWindow::status_now() const {
         case PlayState::building:
             return "sqgame: building";
         case PlayState::starting:
-            return "sqgame: starting";
+            return taken_up_ ? "sqgame: running" : "sqgame: starting";
         case PlayState::running:
             return date_.empty() ? "sqgame: running" : "sqgame: running, " + date_;
         case PlayState::stopped: {
@@ -448,7 +478,13 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
         std::error_code ec;
         waited_ += std::min<Clock::duration>(now - looked_, look_most);
         looked_ = now;
-        if (waited_ > start_limit_ || std::filesystem::exists(play_ / "host.txt", ec)) {
+        // A game taken up may be frozen, as Android does to what nobody sees:
+        // it answers its link once it is shown again, and runs until then.
+        if (taken_up_ && waited_ > take_up_look && !processes_named(play_process_name()).empty()) {
+            waited_ = {};
+        }
+        if (waited_ > (taken_up_ ? take_up_look : start_limit_) ||
+            std::filesystem::exists(play_ / "host.txt", ec)) {
             play_trace(std::filesystem::exists(play_ / "host.txt", ec)
                            ? "PlayWindow: the window's host refused (host.txt says why)"
                            : "PlayWindow: no game link came in time; stopped");
@@ -473,8 +509,13 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
             case Kind::line:
                 if (!pending_.empty()) {
                     Pending& p = pending_.front();
-                    if (p.text.empty() && e.text == "> " + p.sent) {
-                        break;  // the Console's echo of the line, not its answer
+                    if (e.text == "> " + p.sent) {
+                        // The Console's echo of the line: its answer follows, and
+                        // what came before it was the game's own log ("sqgame:
+                        // running, safe area (px): ...").
+                        p.text.clear();
+                        p.error = false;
+                        break;
                     }
                     if (!p.text.empty()) {
                         p.text += '\n';
