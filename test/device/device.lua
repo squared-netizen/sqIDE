@@ -176,9 +176,16 @@ local function go(text, seconds)
   for _ = 1, 6 do
     local word = shows(text, seconds or 4)
     if word then
-      sleep(0.5) -- laid out and still
-      tap(find(read(), text) or word)
-      sleep(1)
+      -- Laid out and still: a start moves the window once, as the bars go.
+      -- A tap that changes nothing is tapped again, and said, as a person would.
+      for try = 1, 3 do
+        sleep(try)
+        local shown = said(read())
+        tap(find(read(), text) or word)
+        if wait(3, function() return said(read()) ~= shown end) then break end
+        print("  nothing changed")
+      end
+      sleep(0.5)
       print("  then: " .. said(read()))
       return true
     end
@@ -213,7 +220,10 @@ local function check(ok, why)
     local hex = ("%04X"):format(math.tointeger(tonumber(run("cat build/dev/bridge.conf"):match("port=(%d+)"))))
     local rows = shell("cat /proc/net/tcp | grep ':" .. hex .. " '")
     print(rows)
-    print(shell("ps -A -o PID,PPID,USER,STAT,WCHAN,ARGS | grep u0_a"))
+    print(shell("ps -A -o PID,PPID,USER,STAT,WCHAN,ARGS | grep squared"))
+    for child in shell("ps -A -o PID,PPID,ARGS | grep squared"):gmatch("(%d+)%s+" .. (pid() or "x") .. "%s") do
+      print(shell("su 0 debuggerd -b " .. child .. " | head -40"))
+    end
     for inode in rows:gmatch("%s+0%s+(%d%d%d+)%s") do
       print(in_app("ls -l /proc/[0-9]*/fd 2>/dev/null | grep -B999 '" .. inode .. "' | grep '^/proc\\|" .. inode .. "' | tail -2"))
     end
@@ -358,6 +368,10 @@ if game then
   check(go("Play window"), "Home has no Play window")
   local running = check(wait(30, function() return play_pid() and front():find("PlayActivity", 1, true) end),
     "the play window did not open: " .. front())
+  if not running then
+    print(run("adb logcat -d | grep -i 'START u0\\|PlayActivity\\|sqide:play\\|sqgame\\|sqplay' | tail -n 40"))
+    print(in_app("ls -l files/play; head -c 2000 files/play/start.json; cat files/play/*.txt; echo '{\\"sq\\":1,\\"command\\":\\"run\\"}' | HOME=$PWD/files/home files/usr/bin/sqgame"))
+  end
   sleep(5)
   print("  the game: " .. bridge(game_conf, "screens"))
   local seen = picture("game")
