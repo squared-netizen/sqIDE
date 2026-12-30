@@ -264,7 +264,7 @@ sq::SettingSection editor_settings() noexcept {
             .entries = editor_entries,
             .plugin = {},
             .id = "gui_editor",
-            .icon = {}};
+            .icon = "md-view_dashboard_edit_outline"};
 }
 
 }  // namespace sqide

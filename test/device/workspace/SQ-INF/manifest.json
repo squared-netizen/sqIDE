@@ -1,0 +1,8 @@
+{
+  "format": "squared-cartridge",
+  "format_version": 3,
+  "kind": "workspace",
+  "id": "local.device.test",
+  "version": "0.1.0",
+  "title": "device-test"
+}

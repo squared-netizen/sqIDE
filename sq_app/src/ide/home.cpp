@@ -200,6 +200,7 @@ const Problem* OutputLines::problem(std::size_t index) const noexcept {
 // ---- Home ---------------------------------------------------------------------------------------
 
 HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
+    bring_back_workspace(stage);
     // What it is; what it can do; what the last run said, then its output.
     auto body = std::make_unique<sq::gui::Table>();
     auto title = std::make_unique<sq::gui::Label>("Home");
@@ -484,6 +485,11 @@ void HomeView::follow_play() {
 
 void HomeView::read_home(std::string_view json) {
     read_home_json(json);
+    // A Home made while a game runs (sqIDE left and come back to) says so:
+    // PlayWindow::follow says its line only when it changes.
+    if (message_.empty() && PlayWindow::the().busy()) {
+        message_ = PlayWindow::the().status();
+    }
     plugin_buttons();
     show_actions();
     show_state();

@@ -10,9 +10,17 @@
 //
 // The app is sqIDE's own (squared_main), opened headless (sq.walk).
 
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
+import sq.console;
 import sq.data;
 import sq.walk;
 import sqide;
@@ -72,6 +80,106 @@ bool shows(sq::Stage& stage, std::string_view part) {
     return found;
 }
 
+/// The phone's part of Play window: the tool API's socket, which says yes to
+/// opening the window, and the game's Console on the port and secret
+/// start.json gives it, as the player opens it.
+class Phone final {
+public:
+    Phone(fs::path socket, fs::path start) : start_(std::move(start)) {
+        fs::create_directories(socket.parent_path());
+        fs::remove(socket);
+        sockaddr_un at{};
+        at.sun_family = AF_UNIX;
+        ::strncpy(at.sun_path, socket.c_str(), sizeof(at.sun_path) - 1);
+        listener_ = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        CHECK(::bind(listener_, reinterpret_cast<sockaddr*>(&at), sizeof(at)) == 0);
+        CHECK(::listen(listener_, 1) == 0);
+        thread_ = std::jthread([this](const std::stop_token& stop) { run(stop); });
+    }
+    ~Phone() {
+        thread_ = {};
+        ::close(listener_);
+    }
+    Phone(const Phone&) = delete;
+    Phone& operator=(const Phone&) = delete;
+
+private:
+    static void watch(void* context, int fd, bool read, bool write) noexcept {
+        auto& self = *static_cast<Phone*>(context);
+        std::erase_if(self.watched_, [fd](const pollfd& w) { return w.fd == fd; });
+        if (read || write) {
+            self.watched_.push_back({fd, static_cast<short>(POLLIN | (write ? POLLOUT : 0)), 0});
+        }
+    }
+    static void command(void* context, std::string_view line) noexcept {
+        auto& self = *static_cast<Phone*>(context);
+        self.console_.print("safe area (px): left 0");  // the game's own log, between
+        self.console_.run(line);
+    }
+
+    void run(const std::stop_token& stop) {
+        while (!stop.stop_requested()) {
+            pollfd asked{listener_, POLLIN, 0};
+            if (::poll(&asked, 1, 10) > 0) {
+                const int fd = ::accept4(listener_, nullptr, nullptr, SOCK_CLOEXEC);
+                std::array<char, 512> request{};
+                while (::read(fd, request.data(), request.size()) > 0) {
+                }
+                constexpr std::string_view yes = "{\"sq\": 1, \"ok\": true}\n";
+                static_cast<void>(::write(fd, yes.data(), yes.size()));
+                ::close(fd);
+                open_game();
+            }
+            std::vector<pollfd> ready = watched_;
+            if (!ready.empty() && ::poll(ready.data(), ready.size(), 10) > 0) {
+                for (const pollfd& r : ready) {
+                    if (r.revents != 0) {
+                        static_cast<void>(bridge_.ready(r.fd, (r.revents & ~POLLOUT) != 0,
+                                                        (r.revents & POLLOUT) != 0));
+                    }
+                }
+            }
+        }
+        bridge_.close();
+    }
+
+    void open_game() {
+        std::ifstream file(start_);
+        const std::string text{std::istreambuf_iterator<char>(file), {}};
+        const auto start = sq::data::parse_json(text);
+        const sq::data::JsonValue* bridge = start.has_value() ? start->find("bridge") : nullptr;
+        const sq::data::JsonValue* port = bridge != nullptr ? bridge->find("port") : nullptr;
+        const sq::data::JsonValue* secret = bridge != nullptr ? bridge->find("secret") : nullptr;
+        const std::uint64_t* at = port != nullptr ? port->unsigned_integer_if() : nullptr;
+        CHECK(at != nullptr && secret != nullptr && secret->string_if() != nullptr);
+        if (at == nullptr || secret == nullptr || secret->string_if() == nullptr) {
+            return;
+        }
+        static_cast<void>(console_.add(
+            "time", "the game's date",
+            [](sq::console::Console& console, const sq::console::Args&, void*) {
+                console.print("3 March 2184, 08:00");
+            }));
+        console_.set_mirror(
+            [](void* b, sq::console::Level level, std::string_view line) noexcept {
+                static_cast<sq::console::Bridge*>(b)->send(level, line);
+            },
+            &bridge_);
+        secret_ = *secret->string_if();
+        CHECK(bridge_.open({.port = static_cast<std::uint16_t>(*at), .secret = secret_},
+                           {.watch = watch, .command = command, .context = this}) ==
+              sq::console::BridgeStatus::listening);
+    }
+
+    fs::path start_;
+    int listener_ = -1;
+    std::vector<pollfd> watched_;
+    std::string secret_;
+    sq::console::Console console_;
+    sq::console::Bridge bridge_;
+    std::jthread thread_;
+};
+
 }  // namespace
 
 int main() {
@@ -103,7 +211,9 @@ int main() {
     // debug): the window to start, no build. Broken answers as a game that
     // cannot start: its reason. Asked by command, as the request names it.
     const std::string script = R"(#!/bin/sh
+PATH=/usr/bin:/bin
 cat > 'ASKED'
+printf %s "$HOME" > 'ASKED.home'
 if grep -q '"command": *"now"' 'ASKED'; then
   echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start": {"version": 1}}}'
   exit 0
@@ -115,11 +225,15 @@ fi
 echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start": {"build": {"argv": ["/bin/true"], "title": "Building the game"}}}}'
 )";
     std::string text = script;
+    ::setenv("HOME", "/", 1);  // as Android starts an app
     for (std::size_t at = text.find("ASKED"); at != std::string::npos; at = text.find("ASKED")) {
         text.replace(at, 5, asked.string());
     }
     write(bin / "sqide-test-game", text);
     fs::permissions(bin / "sqide-test-game", fs::perms::owner_all);
+    // square, as much as Home asks of it: the player opened, and its name.
+    write(bin / "square", "#!/bin/sh\necho '{\"id\": \"player\", \"title\": \"player\"}'\n");
+    fs::permissions(bin / "square", fs::perms::owner_all);
 
     sq::walk::Headless::Options options;
     options.assets = fs::absolute("sq_android/assets").string();
@@ -130,8 +244,7 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
     window.frame(app);
     sqide::set_workspace_path(player.string());
     sqide::set_workspace_open(true);
-    // Opened as Workspaces opens it: Home's answer from the model (square
-    // need not be here; what it said is answer enough to run a build).
+    // Opened as Workspaces opens it: Home's answer from the model.
     static_cast<void>(
         app.stage.telegraph().do_(sqide::addresses::open, std::string_view(player.string())));
     sqide::go_home(app.stage);
@@ -162,6 +275,13 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
         context != nullptr ? context->find("workspace") : nullptr;
     CHECK(workspace != nullptr && workspace->string_if() != nullptr &&
           fs::path(*workspace->string_if()) == player);
+    // Its home is the Terminal's, not Android's.
+    {
+        std::ifstream in(asked.string() + ".home");
+        std::string home;
+        std::getline(in, home);
+        CHECK(home == (local / "home").string());
+    }
     // Its answer taken: the play window asked to start (its build first,
     // on Home's Run card), and nothing said to have failed.
     sqide::PlayWindow& play = sqide::PlayWindow::the();
@@ -240,6 +360,120 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
         window.frame(app);
     }
     CHECK(shows(app.stage, "sqgame: stopped"));
+
+    // The window opened and its game answering: Home says it runs, with the
+    // game's date (it once said "running, > time": the Console's echo of the
+    // question); and a Home made while it runs (sqIDE left and come back to,
+    // its activity made again) says it too.
+    {
+        const Phone phone(bin.parent_path() / "var" / "run" / "sqterm.sock",
+                          local / "play" / "start.json");
+        sqide::run_from_home(app.stage, ":SqideTestGameNow");
+        for (int i = 0; i < 600 && !shows(app.stage, "running, 3 March 2184"); ++i) {
+            window.frame(app);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(shows(app.stage, "sqgame: running, 3 March 2184, 08:00"));
+        sqide::go_workspaces(app.stage);
+        for (int i = 0; i < 20; ++i) {
+            window.frame(app);
+        }
+        CHECK(!app.stage.showing<sqide::HomeScreen>());
+        sqide::go_home(app.stage);
+        for (int i = 0; i < 20; ++i) {
+            window.frame(app);
+        }
+        CHECK(app.stage.showing<sqide::HomeScreen>());
+        CHECK(shows(app.stage, "sqgame: running, 3 March 2184, 08:00"));
+        // sqIDE's process ended for its memory while the game is played: the
+        // next sqIDE (here, another PlayWindow) takes the game's link up from
+        // the start file, where Home once said nothing of a running game. The
+        // game's process here is a sleep by the play window's name.
+        const std::string name = sqide::play_process_name();
+        const pid_t game_process = ::fork();
+        if (game_process == 0) {
+            ::execl("/bin/sleep", name.c_str(), "60", nullptr);
+            ::_exit(127);
+        }
+        for (int i = 0; i < 200 && sqide::processes_named(name).empty(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        {
+            sqide::PlayWindow next;
+            next.set_places(local / "play", bin.parent_path());
+            CHECK(next.state() == sqide::PlayState::starting);
+            std::vector<sqide::PlayAnswer> answers;
+            for (int i = 0; i < 300 && next.status() != "sqgame: running, 3 March 2184, 08:00"; ++i) {
+                static_cast<void>(next.follow({}, answers));
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            CHECK(next.status() == "sqgame: running, 3 March 2184, 08:00");
+        }
+        // Frozen by Android, as a game nobody sees is: its link takes no one
+        // (here, a port no one answers), and it runs all the same.
+        {
+            const fs::path frozen = fresh("home-run-frozen");
+            std::ifstream in(local / "play" / "start.json");
+            std::string text{std::istreambuf_iterator<char>(in), {}};
+            const std::size_t at = text.find("\"port\": ");
+            CHECK(at != std::string::npos);
+            text.replace(at, text.find_first_of(",\n}", at) - at,
+                         std::format("\"port\": {}", sqide::free_port()));
+            write(frozen / "start.json", text);
+            sqide::PlayWindow next;
+            next.set_places(frozen, bin.parent_path());
+            std::vector<sqide::PlayAnswer> answers;
+            for (int i = 0; i < 300; ++i) {
+                static_cast<void>(next.follow({}, answers));
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            CHECK(next.status() == "sqgame: running");
+            ::kill(game_process, SIGKILL);
+            ::waitpid(game_process, nullptr, 0);
+            for (int i = 0; i < 300 && next.busy(); ++i) {
+                static_cast<void>(next.follow({}, answers));
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            CHECK(next.status() == "sqgame: stopped");
+        }
+        // No game running: nothing to take up.
+        {
+            sqide::PlayWindow next;
+            next.set_places(local / "play", bin.parent_path());
+            CHECK(next.state() == sqide::PlayState::idle);
+        }
+        static_cast<void>(play.stop());
+    }
+    for (int i = 0; i < 100 && play.busy(); ++i) {
+        window.frame(app);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    // Played for longer than a start may take, sqIDE behind it drawing no
+    // frame: back in sqIDE the game is running, not stopped.
+    {
+        const Phone phone(bin.parent_path() / "var" / "run" / "sqterm.sock",
+                          local / "play" / "start.json");
+        play.set_start_limit(std::chrono::milliseconds(1000));
+        sqide::run_from_home(app.stage, ":SqideTestGameNow");
+        for (int i = 0; i < 300 && play.state() != sqide::PlayState::starting; ++i) {
+            window.frame(app);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(play.state() == sqide::PlayState::starting);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        for (int i = 0; i < 90 && !shows(app.stage, "sqgame: running"); ++i) {
+            window.frame(app);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(shows(app.stage, "sqgame: running"));
+        static_cast<void>(play.stop());
+        play.set_start_limit(std::chrono::seconds(10));
+    }
+    for (int i = 0; i < 100 && play.busy(); ++i) {
+        window.frame(app);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
 
     // A line no one has: back to Home, which says why.
     sqide::go_home(app.stage);

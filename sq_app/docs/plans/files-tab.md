@@ -82,20 +82,23 @@ right first lines, and any extension still allowed.
 ## Sprints and tasks
 
 **Sprint A: create mode in squared's FileDialog**
-- [ ] Kinds from the app, a Kind choice, name and folder, preview, create
-- [ ] Tests without a window, as FileDialog's are
-- [ ] dialogs.md
+- [x] Kinds from the app, a Kind choice, name and folder, preview, create
+- [x] Tests without a window, as FileDialog's are
+- [x] dialogs.md
 
 **Sprint B: Files' cards in squared (after A)**
-- [ ] The tree of cards, icons, ls line, info and hold menu in sq.dialogs
-- [ ] sqIDE's Files pane and FileDialog both use it
+- [x] The tree of cards, icons and ls line in sq.dialogs (`FilesView`; what
+      the hold menu does went there too, 2026-12-29)
+- [x] sqIDE's Files pane and FileDialog both use it
 
 **Tasks (sqIDE)**
 - [ ] A temporary Files tab: `:SqFiles` adds and shows it; opening a file
-      or a long press closes it
+      or a long press closes it (built as a pane in the code's place, with
+      no tab: `:SqFiles` again, or opening a file, closes it)
 - [ ] Back while Files shows closes it and returns to the last screen
-- [ ] The + after the last tab opens New with sqIDE's kinds (needs
-      Sprint A)
+- [x] The + after the last tab opens New with sqIDE's kinds
+      (`test/new_file_test.cpp`); it goes beside the file shown, and opens
+      in its own tab
 - [ ] Test build for Jesse's phone
 
 ## Answers (Jesse, Dec 23)
@@ -123,3 +126,17 @@ where it was. The hold menu's items are buttons on the chosen card too
 Import…, More…), so none is reached only by a long press; More… and holding
 the workspace's own button open the menu as before. The i card is gone: a
 chosen card shows its path and its type.
+
+## Dec 29: the acts are squared's
+
+What Files does with a file (New file, New folder, Import, Copy path,
+Rename, Delete) is `sq::FilesView`'s own now, so every squared app has it
+(squared's `docs/plans/file-dialog-create.md`). What changed here:
+
+- **New file** is squared's dialog with sqIDE's kinds, wherever it is asked
+  from: a card, the header, or the + after the last tab.
+- **The workspace's own button** over the tree went: the header names the
+  folder shown and its More… does what that button did.
+- **Holding a card** shows the menu; it was only on More….
+- A layout (`sq/layouts/*.json`) is not one of the kinds: Home's New layout
+  makes those, with the names it needs.

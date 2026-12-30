@@ -4477,15 +4477,19 @@ void NativeCode::ask_recipes() {
         return;
     }
     if (recipe_worker_.joinable()) {
+        recipe_worker_.request_stop();
         recipe_worker_.join();
     }
     auto list = std::make_shared<RecipeList>();
     recipe_list_ = list;
-    recipe_worker_ = std::jthread([list, root = shown_workspace] {
+    // Stopped when Code goes: Android made the window again while sqedit was
+    // asked, and sqIDE waited out its ten seconds ("sqIDE isn't responding").
+    recipe_worker_ = std::jthread([list, root = shown_workspace](const std::stop_token& stop) {
         const auto got = sq::tool::call({.program = "sqedit",
                                          .command = "recipe.list",
                                          .args = sq::data::JsonValue(sq::data::JsonValue::Object{
                                              {"root", sq::data::JsonValue(root)}}),
+                                         .stop = stop,
                                          .most_time = recipes_most_time});
         if (!got.has_value() || !got->ok) {
             list->failed = sqedit_said(got);
@@ -4626,6 +4630,7 @@ void NativeCode::refactor(std::string_view line) {
         auto got = sq::tool::call({.program = "sqedit",
                                    .command = "recipe.plan",
                                    .args = request,
+                                   .stop = stop,
                                    .most_time = refactor_most_time});
         if (!got.has_value() || !got->ok) {
             plan->failed = sqedit_said(got);
@@ -5842,6 +5847,21 @@ void NativeCode::fill_tabs() {
         });
         row->add(std::move(tab)).pad(gap);
     }
+    // New, after the last tab (Jesse, 2026-12-23): beside the file shown,
+    // else at the workspace's top; the file made opens in its own tab.
+    auto add = std::make_unique<sq::gui::Button>("+");
+    add->set_on_click([this] {
+        const OpenFile* file = shown_file();
+        std::string folder = shown_workspace;
+        if (file != nullptr && !file->path.starts_with("nvim://")) {
+            folder = std::filesystem::path(file->path).parent_path().string();
+        }
+        ask_new_file(stage_, folder,
+                     [&stage = stage_, root = shown_workspace](const std::string& path) {
+                         open_code_editor(stage, root, path, 0);
+                     });
+    });
+    row->add(std::move(add)).pad(gap);
     static_cast<void>(tabs_->set_content(std::move(row)));
 }
 

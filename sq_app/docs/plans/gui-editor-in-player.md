@@ -59,6 +59,6 @@ this on his return.
 - [x] Home shows GUI editor for every squared app (built from squared's
       template, sq/build/template.lua), and New makes the first layout,
       making sq/layouts/ when the app has none
-- [ ] player's screens as layout files (sqgame): the title, New game, Load,
+- [x] player's screens as layout files (sqgame): the title, New game, Load,
       Cartridges, Play and the panes; the debug Console stays C++ (it is
       only in a debug build)
