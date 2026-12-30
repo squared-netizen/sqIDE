@@ -25,6 +25,8 @@
 // unpacked into it at the first start, relocated from sqterm's folder as they
 // land (sq_app/src/unpack.cpp).
 
+#include <stdlib.h>  // setenv, getenv
+
 import sqterm;
 
 import sqide;
@@ -64,6 +66,37 @@ namespace {
 using Model = sq::messaging::Composite<sqterm::Shell, sqide::Workspaces, sqide::Runner,
                                        sqide::Editor, sqide::Git>;
 
+/// The app's own programs, for what it starts itself: plugins' programs
+/// (sqgame's, which `sqmake install-tool` puts in files/usr/bin), their
+/// describe and health asks. Android starts an app with a PATH of its own,
+/// without the prefix, so sqIDE said "sqgame's program is not installed"
+/// with the program there (Jesse, Dec 30); the Terminal and the Runner give
+/// their children the prefix themselves. Set once, before any child is
+/// started: kept while the process lives, a new window included.
+void use_prefix(const sqterm::Places& places) {
+    if (places.prefix.empty()) {
+        return;
+    }
+    const std::string bin = places.prefix + "/bin";
+    const char* now = std::getenv("PATH");
+    const std::string path =
+        now == nullptr || *now == '\0' ? bin + ":/system/bin" : std::string(now);
+    bool has = false;
+    for (std::size_t from = 0; from <= path.size();) {
+        const std::size_t end = std::min(path.find(':', from), path.size());
+        has = has || path.compare(from, end - from, bin) == 0;
+        from = end + 1;
+    }
+    if (!has) {
+        const std::string first = bin + ":" + path;
+        ::setenv("PATH", first.c_str(), 1);
+    }
+    ::setenv("PREFIX", places.prefix.c_str(), 0);
+    if (!places.tmp.empty()) {
+        ::setenv("TMPDIR", places.tmp.c_str(), 0);
+    }
+}
+
 }  // namespace
 
 void squared_main(sq::App& app) {
@@ -82,6 +115,7 @@ void squared_main(sq::App& app) {
         places.tmp = files->resolve_platform_path(FileType::Local, "usr/tmp");
         places.prefix = files->resolve_platform_path(FileType::Local, "usr");
         library_prefix = places.prefix;
+        use_prefix(places);
         app_folder = std::filesystem::path(places.home).parent_path();
         sqterm::stage_packages(*files, places);
     }
