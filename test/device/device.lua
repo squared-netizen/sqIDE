@@ -363,6 +363,9 @@ local function crashed()
   return crash:find(package, 1, true) and crash
 end
 
+-- "sqIDE isn't responding", which Android also shows over it.
+local function froze() return run("adb logcat -d -s ActivityManager:E"):match("ANR in " .. package:gsub("%.", "%%.") .. "[^\n]*") end
+
 local before -- the words and the picture a scenario starts from
 
 local function look()
@@ -378,6 +381,7 @@ local function back(name, same)
     return now == before.words
   end)
   check(not crashed(), "sqIDE or its game crashed")
+  check(not froze(), "sqIDE stopped responding: " .. tostring(froze()))
   check(front():find("SquaredActivity", 1, true), "sqIDE is not in front: " .. front())
   if not check(again, "the words are not what they were:\n  were: " .. before.words .. "\n  are:  " .. now) then return end
   if same then check(pid() == before.pid, "another process: " .. tostring(before.pid) .. ", now " .. tostring(pid())) end
