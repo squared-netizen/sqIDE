@@ -69,7 +69,8 @@ public:
     PlayWindow(PlayWindow&&) = delete;
     PlayWindow& operator=(PlayWindow&&) = delete;
 
-    /// The app's own play folder (files/play) and prefix (files/usr).
+    /// The app's own play folder (files/play) and prefix (files/usr). A game
+    /// still running from before sqIDE's process was ended is taken up.
     void set_places(std::filesystem::path play_folder, std::filesystem::path prefix);
 
     /// Run: `start` is the start file's contents as the tool answered them
@@ -133,6 +134,10 @@ private:
     };
 
     void launch();
+    /// The game a Run of an sqIDE before this one started, still running:
+    /// Android ends sqIDE for its memory while the game is played. Its link's
+    /// port and secret are in the start file, and it is followed from there.
+    void take_up();
     void connect_link();
     [[nodiscard]] std::string status_now() const;
 

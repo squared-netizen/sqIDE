@@ -34,6 +34,9 @@ struct LayoutSave {
     std::string path;
     std::uint64_t base = 0;
     std::string text;
+    /// Its steps, and the file they are kept in; none when they are not kept.
+    std::string undo = {};
+    std::string undo_path = {};
 };
 
 /// The files waiting to be written, from the UI's thread to the model's (a
@@ -92,7 +95,12 @@ public:
                                                                   std::string_view run = {});
     [[nodiscard]] std::optional<sqgui::History::Turn> undo(std::size_t i);
     [[nodiscard]] std::optional<sqgui::History::Turn> redo(std::size_t i);
-    void end_run(std::size_t i) { document(i).history.end_run(); }
+    /// The next edit of file `i` (if there is one) is a step of its own.
+    void end_run(std::size_t i) {
+        if (i < book_.size()) {
+            document(i).history.end_run();
+        }
+    }
     [[nodiscard]] const sqgui::History& history(std::size_t i) { return document(i).history; }
 
     /// Edits not written yet, given to the model's part. Whether there were.
@@ -106,6 +114,12 @@ public:
     };
     [[nodiscard]] News saved(std::string_view path, LayoutSaved::How how, std::string_view why,
                              std::uint64_t mark);
+
+    /// Whether undo is kept for sqIDE's next start (a setting): each file's
+    /// steps in the workspace's build/.undo/, beside nvim's socket, written
+    /// with the layout and read when it is opened, if it is the text they
+    /// were for.
+    void keep_undo(bool keep) noexcept { keep_undo_ = keep; }
 
     /// Where the screen was: the file open, what was selected in it.
     std::string open_name;
@@ -130,7 +144,10 @@ private:
     /// `text` shown as file `i` in the book; why not when the build refuses it.
     [[nodiscard]] std::optional<std::string> refused(std::size_t i, std::string_view text);
 
+    [[nodiscard]] std::string undo_path_of(std::string_view name) const;
+
     std::string workspace_;
+    bool keep_undo_ = false;
     sq::gui::LayoutBook book_;
     /// The files opened since sqIDE started: held, so a reference stays.
     std::vector<std::unique_ptr<Document>> documents_;

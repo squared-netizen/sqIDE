@@ -309,15 +309,44 @@ void HomeView::layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) {
     // output. Before any run the cards have the room; after one, the
     // output has what the cards leave, and at least two fifths of it.
     const float w = width();
-    const auto place = [&](sq::gui::Widget& widget, float y, float h) {
-        widget.set_bounds(0.0F, y, w, h);
+    const auto place_at = [&](sq::gui::Widget& widget, float x, float y, float wide, float h) {
+        widget.set_bounds(x, y, wide, h);
         widget.invalidate_layout();
         widget.validate_layout(painter, skin);
     };
+    const auto place = [&](sq::gui::Widget& widget, float y, float h) {
+        place_at(widget, 0.0F, y, w, h);
+    };
+    const bool output = output_shows_ != OutputShows::none;  // its tab open
+    if (w > height() * landscape_ratio) {
+        // Landscape: two columns, each about as wide as the phone upright,
+        // so the cards look as they do in portrait and keep the whole
+        // height; what the last run said and its output beside them. Fixed,
+        // whether a run has output or not: nothing moves when one starts.
+        // Stacked, the output took the most of a short screen (Jesse, Dec 30:
+        // "The output area takes a disproportionate amount of space in
+        // landscape").
+        const float left = std::floor(w * 0.5F);
+        const float right = w - left;
+        const float top = body_->height_for_width(painter, skin, left);
+        const float tail = tail_->height_for_width(painter, skin, right);
+        const float tall = std::max(0.0F, height() - below);
+        place_at(*body_, 0.0F, 0.0F, left, top);
+        place_at(*cards_pane_, 0.0F, top, left, std::max(0.0F, tall - top));
+        place_at(*tail_, left, 0.0F, right, tail);
+        output_pane_->set_visible(output);
+        place_at(*output_pane_, left, tail, right, std::max(0.0F, tall - tail));
+        output_end_ = std::max(0.0F, output_text_->height() - output_pane_->height());
+        if (output_follows_) {
+            output_pane_->set_scroll_y(output_end_);
+        }
+        drawers_.place(width(), height(), painter, skin);
+        sq::gui::Widget::layout(painter, skin);
+        return;
+    }
     const float top = body_->height_for_width(painter, skin, w);
     const float tail = tail_->height_for_width(painter, skin, w);
     const float room = std::max(0.0F, height() - below - top - tail);
-    const bool output = output_shows_ != OutputShows::none;  // its tab open
     const float cards = cards_->height_for_width(painter, skin, w) + margin;
     const float cards_h = output ? std::min(cards, room * 0.6F) : room;
     place(*body_, 0.0F, top);

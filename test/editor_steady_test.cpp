@@ -1,7 +1,8 @@
 // The GUI editor stays still (Jesse, 2026-12-28: "the widgets move
 // afterwards, instead of staying where my eyes and fingers are"): a message
 // that wraps to more lines neither shortens the preview nor moves what it
-// shows, and the same file shown again after an edit keeps the camera.
+// shows, and a frame with nothing new makes nothing. What each touch does is
+// editor_touch_test.cpp's.
 //
 // The app is sqIDE's own (squared_main), opened headless (sq.walk), with the
 // editor pushed over its first screen.
@@ -134,43 +135,6 @@ int main() {
     CHECK(idle() == 0);
     view->select(1);
     CHECK(idle() == 0);
-    bool described = false;  // the selected widget's lines, made once
-    each<sq::gui::Label>(*ui->content(), [&](sq::gui::Label& l) {
-        described = described || l.text().starts_with("button");
-    });
-    CHECK(described);
-
-    // The first edit after a start shows in the next frame, with no program
-    // to wait for (it never showed: the answer was taken for an old one), and
-    // is written a moment later.
-    sq::gui::Button* add = nullptr;
-    each<sq::gui::Button>(*ui->content(), [&](sq::gui::Button& b) {
-        if (b.text() == "Slider") {
-            add = &b;
-        }
-    });
-    CHECK(add != nullptr);
-    if (add != nullptr) {
-        view->select(1);
-        for (const auto action : {sq::gui::PointerAction::down, sq::gui::PointerAction::up}) {
-            sq::gui::PointerEvent touch;
-            touch.action = action;
-            touch.x = add->width() * 0.5F;
-            touch.y = add->height() * 0.5F;
-            static_cast<void>(add->pointer_event(touch));
-        }
-        window.frame(app);
-        CHECK(view->widget_of(2) != nullptr);
-        const auto file = [&] {
-            std::ifstream in(app_dir / "sq" / "layouts" / "landing.json");
-            return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-        };
-        for (int i = 0; i < 100 && !file().contains("slider"); ++i) {
-            window.frame(app);
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        CHECK(file().contains("slider"));
-    }
 
     if (failures != 0) {
         std::fprintf(stderr, "editor_steady_test: %d failed\n", failures);

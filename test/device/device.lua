@@ -467,7 +467,8 @@ if game then
   open()
   sleep(2)
   -- Its link is sqIDE's own (a second client would take it): what sqIDE says of it.
-  check(shows("sqgame: running, ", 30, true), "sqIDE does not say that the game runs, with its date")
+  -- With no date: the game answers as it draws, and it draws nothing behind sqIDE.
+  check(shows("sqgame: running", 30, true), "sqIDE does not say that the game runs")
   tell("sqIDE, the game open")
   leave_and_return("the game open")
   check(play_pid(), "the game ended while sqIDE was left and returned to")

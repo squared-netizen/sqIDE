@@ -9,12 +9,14 @@
 //   :runner      the model's part that runs a build without holding it up
 //   :git         the model's part that runs git for Code: status, diff, commit, log
 //   :palette     the GUI editor's palette: squared's widgets and hand-made ones
-//   :properties  the GUI editor's properties sheet, of squared's widgets
+//   :outline     the GUI editor's outline: rows and cells as tiles
+//   :inspector   the GUI editor's inspector: what is chosen, each thing with its control
+//   :add_panel   the GUI editor's Add: every widget, under where it will go
 //   :scroller    a widget that scrolls another, dragged from anywhere in it
 //   :completion_list  Code's completions to pick from, on a ground the code shows through
 //   :new_layout  the GUI editor's New sheet: a name, a kind and a shape
 //   :layout_desk the layout files the GUI editor has open: text, undo, saving
-//   :editor      the GUI editor: a workspace's layouts, shown, steered by two pads
+//   :editor      the GUI editor: a workspace's layouts, shown and edited by touch
 //   :code_editor Code: the workspace's nvim, embedded, painted as the terminal is
 //   :file_tree   the open workspace's files, in Code's left drawer
 //   :commands    Code's commands: the Commands sheet, the right drawer's pins
@@ -33,7 +35,9 @@ export import :wizard;
 export import :runner;
 export import :git;
 export import :palette;
-export import :properties;
+export import :outline;
+export import :inspector;
+export import :add_panel;
 export import :scroller;
 export import :completion_list;
 export import :new_layout;

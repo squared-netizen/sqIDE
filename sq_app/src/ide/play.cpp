@@ -222,8 +222,34 @@ PlayWindow::~PlayWindow() {
 void PlayWindow::set_places(std::filesystem::path play_folder, std::filesystem::path prefix) {
     play_ = std::move(play_folder);
     prefix_ = std::move(prefix);
-    const std::scoped_lock hold(trace_lock);
-    trace_folder = play_;
+    {
+        const std::scoped_lock hold(trace_lock);
+        trace_folder = play_;
+    }
+    take_up();
+}
+
+void PlayWindow::take_up() {
+    std::error_code ec;
+    const std::filesystem::path written = play_ / "start.json";
+    if (state_ != PlayState::idle || !std::filesystem::exists(written, ec) ||
+        processes_named(play_process_name()).empty()) {
+        return;
+    }
+    const auto file = sq::data::parse_json(read_all(written));
+    const JsonValue* bridge = file.has_value() ? file->find("bridge") : nullptr;
+    const std::uint64_t port = bridge != nullptr ? whole_of(bridge->find("port")) : 0;
+    std::string secret = bridge != nullptr ? json_text(bridge->find("secret")) : std::string();
+    if (port == 0 || port > 65535 || secret.size() != 32) {
+        return;
+    }
+    port_ = static_cast<std::uint16_t>(port);
+    secret_ = std::move(secret);
+    state_ = PlayState::starting;
+    looked_ = Clock::now();
+    waited_ = {};
+    next_try_ = looked_;
+    play_trace("PlayWindow: a game was running before sqIDE started: its link taken up again");
 }
 
 std::string PlayWindow::start(
