@@ -1,0 +1,7 @@
+# sqgui's edit modules, copied by tools/vendor_sqgui.sh.
+# Do not edit: change them in sqgui, then copy them again.
+from: sqgui 00e2723488af46a0eace1d61d37be6e2633a7ce2
+copied: 2026-12-30
+1750f5b3a8277552f15a0cdf51af35bf7b7ce7c908c61a18233ce470dd1d7bad  ./edit.cppm
+c1aa223a1ddb786cd46020ec55828bb936ec1e3fd4b68b36a857e881717e3332  ./history.cppm
+9355b59ef49013eb30a1bbb13332e9bf2e600ffcb629974b0ff54ca5787a6fd8  ./structure.cppm

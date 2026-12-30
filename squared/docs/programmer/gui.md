@@ -59,6 +59,7 @@ as they arrived, and `squared/gui/input.cppm` and `module.cppm` include them.
 | `NinePatchDrawable` | `squared/gui/src/nine_patch_drawable.cppm` | Scalable drawable that preserves corners and stretches edges and center |
 | `BatchPainter` | `squared/gui/batch_painter.cppm` | The `Painter` that draws widgets through a `graphics::SpriteBatch` |
 | `ScaledPainter` | `squared/gui/scaled_painter.cppm` | A `Painter` that draws through another, moved and scaled: text measured unscaled, drawn scaled |
+| `TextReader` | `squared/gui/text_reader.cppm` | A `Painter` that draws nothing and keeps the words that would show, and where: what a test reads the screen with (`Stage::texts()`, the Console's `screens read`) |
 
 `paint_tree( actor, painter, skin, x, y )` paints an actor and what is in it
 as the Ui does: what a widget keeping widgets outside the tree paints them
@@ -325,8 +326,8 @@ turn can take the old rows out this way. Before this, the container kept
 pointers to the freed children and laid them out on the next frame (found by
 sqgame's look pane, December 2026).
 
-`ScrollPane`, `TextField` and `List` answer `actor_cast` (below) by their
-own type.
+`ScrollPane`, `TextField`, `List`, `Stack`, `Button` and other types answer
+`actor_cast` (below) by their own type.
 
 ## Controls
 
@@ -501,6 +502,15 @@ context )` hears a selection a touch or the pointer changed; `select` changes
 it quietly. `node_at`, `bounds_of` are in view units, `design_bounds_of` in
 the layout's; a list's rows are the list's (`list_rows` of them shown), not
 nodes of their own.
+
+For an editor worked by touch (1.75.0): `set_hold_to_grab( true )` makes a
+drag move a node only when it was held still first (`hold_seconds`), so a
+pan never moves one; `set_on_press` hears a node held and let go (where a
+menu opens), `set_on_open` one tapped twice. `fit_width` shows the screen as
+wide as the view, `reveal( node )` pans no more than it must. `set_blueprint`
+outlines every table's cells, and `each_cell` tells their rooms, for drawing
+where a widget will go; both measure when asked and keep nothing
+(`Table::each_cell` is what they ask).
 
 ```cpp
 pad.set_on_move( []( void *view, float dx, float dy ) noexcept {
@@ -847,8 +857,11 @@ for (std::size_t i = 0; i < group.child_count(); ++i) {
 ```
 
 It accepts null, returns null when the actor does not publish the requested
-interface, and has a `const` overload. `Group` and `Widget` both work as the
-target type.
+interface, and has a `const` overload. The target is a type that publishes an
+interface of its own (`PublishesInterface`): `Group`, `Widget`, `Button` (and
+what derives from it), `Stack`, `Table`, `List`, `TextField` and others. One
+that does not, such as `Label`, does not compile. Until 1.72.0 it compiled
+and found every widget.
 
 To make your own `Actor` subclass reachable the same way, publish an
 identifier and override both `actor_interface` overloads, delegating to your
