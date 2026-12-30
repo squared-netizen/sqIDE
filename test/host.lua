@@ -15,12 +15,13 @@ toolchain.cflags = {opt}
 toolchain.ldflags = {"-stdlib=libc++", "-pthread"}
 toolchain.build = mode.debug and "build/host-debug" or "build/host"
 -- As the APK's build.lua: the model's snapshots and zstd's headers.
-local flags = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=12"}
+local flags = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=14"}
 squared_settings = {root = "squared", platform = "host", graphics = "null", debug = mode.debug,
                     flags = flags}
 local squared = include("squared/build/squared.lua")
 
-local srcs = {}
+local srcs = {"third_party/sqgui/edit.cppm", "third_party/sqgui/structure.cppm",
+              "third_party/sqgui/history.cppm"}  -- as sq/build/package_sqgui.lua
 for _, f in ipairs(glob("sq_app/src/*.cpp")) do
   if f ~= "sq_app/src/unpack_cartridge.cpp" then srcs[#srcs + 1] = f end
 end
