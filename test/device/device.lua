@@ -265,7 +265,9 @@ end
 local function held_by_dump(process)
   local stack = shell("su 0 debuggerd -b " .. process)
   if not stack:find("sysTid=") then return nil end -- the dump can time out
-  return stack:find("MutexLock") and stack:find("ndk_translation::TranslationCache") and true or false
+  if stack:find("MutexLock") and stack:find("ndk_translation::") then return true end
+  print(("  process %s, a program not begun, by its dump:\n%s"):format(process, stack:sub(1, 6000)))
+  return false
 end
 
 -- The same read from the process itself, when no dump comes: it waits in a
@@ -304,14 +306,20 @@ local function held_by_stack(process)
   local call = shell("su 0 cat /proc/" .. process .. "/syscall")
   local number, sp = call:match("^(%d+) .* 0x(%x+) 0x%x+%s*$")
   local futex = "202" -- x86_64's
-  if number ~= futex then return false end
+  if number ~= futex then
+    print(("  process %s, a program not begun, is in no futex: %s"):format(process, call))
+    return false
+  end
   local code, library = {}, nil
   for from, to, offset, path in shell("su 0 cat /proc/" .. process .. "/maps")
       :gmatch("(%x+)%-(%x+) r%-xp (%x+) %S+ %d+%s+([^\n]*libndk_translation%.so)") do
     code[#code + 1] = {tonumber(from, 16), tonumber(to, 16), tonumber(offset, 16)}
     library = path
   end
-  if not library then return false end
+  if not library then
+    print(("  process %s waits in a futex, and maps no translator"):format(process))
+    return false
+  end
   local words = shell(("su 0 dd if=/proc/%s/mem bs=8 skip=%d count=256 2>/dev/null | od -An -v -tx8")
     :format(process, tonumber(sp, 16) // 8))
   local seen = {}

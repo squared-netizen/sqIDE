@@ -52,7 +52,7 @@ jobs:
       # The game the play window runs, and the squared it is built against,
       # beside each other as Jesse's clones are.
       - uses: actions/checkout@v6
-        with: {repository: squared-netizen/sqgame, path: near/sqgame, ref: claude/project-thread-bokgjj}  # for one run: sqgame PR 291
+        with: {repository: squared-netizen/sqgame, path: near/sqgame}
       - uses: actions/checkout@v6
         with: {repository: squared-netizen/squared, path: near/squared}
       # Whose packages release the app's packages come from: at its main's
