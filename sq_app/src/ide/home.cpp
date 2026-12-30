@@ -464,14 +464,10 @@ void HomeView::follow_play() {
         }
         return;
     }
-    std::string runner;
-    if (play.state() == PlayState::building) {
-        if (const auto shot = stage_.telegraph().snapshot(addresses::output)) {
-            runner.assign(reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size());
-        }
-    }
+    // The Runner's last run as read_output read it, when its snapshot
+    // changed: nothing copied or parsed here, each frame.
     std::vector<PlayAnswer> answers;
-    std::string said = play.follow(runner, answers);
+    std::string said = play.follow(runner_, answers);
     for (const PlayAnswer& answer : answers) {
         said = answer.title + ": " + answer.text;  // the last says most
     }
@@ -919,6 +915,16 @@ void HomeView::read_output(std::string_view json) {
             run_status_ = static_cast<int>(*n);
         } else if (const std::uint64_t* u = s->unsigned_integer_if()) {
             run_status_ = static_cast<int>(*u);
+        }
+    }
+    // For the play window's build (follow_play), from this one reading.
+    runner_.state.assign(run_state_);
+    runner_.status = run_status_;
+    if (const sq::data::JsonValue* id = o.find("id"); id != nullptr) {
+        if (const std::uint64_t* u = id->unsigned_integer_if()) {
+            runner_.id = *u;
+        } else if (const std::int64_t* n = id->signed_integer_if(); n != nullptr && *n > 0) {
+            runner_.id = static_cast<std::uint64_t>(*n);
         }
     }
     // A run Home started, ended: what it installed, and the Console after a
