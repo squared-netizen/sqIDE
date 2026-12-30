@@ -103,6 +103,19 @@ private:
 /// thread only.
 class HomeView final : public sq::gui::Widget {
 public:
+    /// Wider than this many times its height: the cards and the output
+    /// side by side (landscape), not stacked.
+    static constexpr float landscape_ratio = 1.2F;
+    /// Where the cards and the output are (tests: the layout both ways up).
+    [[nodiscard]] sq::gui::Rectangle cards_area() const noexcept { return bounds_of(cards_pane_); }
+    [[nodiscard]] sq::gui::Rectangle output_area() const noexcept {
+        return bounds_of(output_pane_);
+    }
+    [[nodiscard]] static sq::gui::Rectangle bounds_of(const sq::gui::Actor* a) noexcept {
+        return a == nullptr ? sq::gui::Rectangle{}
+                            : sq::gui::Rectangle{a->x(), a->y(), a->width(), a->height()};
+    }
+
     explicit HomeView(sq::Stage& stage) noexcept;
 
     [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
