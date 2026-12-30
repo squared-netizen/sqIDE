@@ -5835,6 +5835,21 @@ void NativeCode::fill_tabs() {
         });
         row->add(std::move(tab)).pad(gap);
     }
+    // New, after the last tab (Jesse, 2026-12-23): beside the file shown,
+    // else at the workspace's top; the file made opens in its own tab.
+    auto add = std::make_unique<sq::gui::Button>("+");
+    add->set_on_click([this] {
+        const OpenFile* file = shown_file();
+        std::string folder = shown_workspace;
+        if (file != nullptr && !file->path.starts_with("nvim://")) {
+            folder = std::filesystem::path(file->path).parent_path().string();
+        }
+        ask_new_file(stage_, folder,
+                     [&stage = stage_, root = shown_workspace](const std::string& path) {
+                         open_code_editor(stage, root, path, 0);
+                     });
+    });
+    row->add(std::move(add)).pad(gap);
     static_cast<void>(tabs_->set_content(std::move(row)));
 }
 
