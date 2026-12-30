@@ -181,6 +181,34 @@ std::uint16_t free_port() {
     return port;
 }
 
+namespace {
+std::mutex trace_lock;
+std::filesystem::path trace_folder;  // set_places's, under trace_lock
+std::size_t trace_lines = 0;
+}  // namespace
+
+void play_trace(std::string_view line, bool begin) noexcept {
+    try {
+        const std::scoped_lock hold(trace_lock);
+        if (trace_folder.empty()) {
+            return;
+        }
+        if (!begin && trace_lines >= 200) {
+            return;
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(trace_folder, ec);
+        std::ofstream out(trace_folder / "trace.txt",
+                          std::ios::binary | (begin ? std::ios::trunc : std::ios::app));
+        const auto now =
+            std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
+        out << std::format("{:%T} ", now) << line << '\n';
+        trace_lines = begin ? 1 : trace_lines + 1;
+    } catch (...) {
+        // A trace that could not be written: the Run goes on all the same.
+    }
+}
+
 PlayWindow& PlayWindow::the() {
     static PlayWindow window;
     return window;
@@ -193,12 +221,15 @@ PlayWindow::~PlayWindow() {
 void PlayWindow::set_places(std::filesystem::path play_folder, std::filesystem::path prefix) {
     play_ = std::move(play_folder);
     prefix_ = std::move(prefix);
+    const std::scoped_lock hold(trace_lock);
+    trace_folder = play_;
 }
 
 std::string PlayWindow::start(
     const JsonValue& start, std::uint16_t port,
     const std::function<void(std::vector<std::string>, std::string)>& run_build,
     std::uint64_t runs_before) {
+    play_trace(std::format("PlayWindow: start (runs before {})", runs_before));
     if (play_.empty()) {
         return "sqIDE has no files folder for the play window";
     }
@@ -237,6 +268,11 @@ std::string PlayWindow::start(
             build_after_ = 0;
             state_ = PlayState::building;
             since_ = Clock::now();
+            std::string words;
+            for (const std::string& w : argv) {
+                words += (words.empty() ? "" : " ") + w;
+            }
+            play_trace("PlayWindow: build first, on Home's Run card: " + words);
             run_build(std::move(argv), json_text(build->find("title")));
             return {};
         }
@@ -267,6 +303,9 @@ void PlayWindow::launch() {
         const auto written = sq::data::write_json(JsonValue(std::move(file)), options);
         std::ofstream out(play_ / "start.json", std::ios::binary | std::ios::trunc);
         out << (written.has_value() ? *written : std::string());
+        out.flush();
+        play_trace(std::format("PlayWindow: {} {}", (play_ / "start.json").string(),
+                               out ? "written" : "NOT written"));
     }
     state_ = PlayState::starting;
     since_ = Clock::now();
@@ -284,8 +323,11 @@ void PlayWindow::launch() {
     }
     ender_ = std::jthread([ending, prefix = prefix_, name = play_process_name()] {
         end_processes(name);
+        play_trace("PlayWindow: asking Android for the play window (dev.squared.PlayActivity)");
         ending->why = ask_tool_api(
             prefix, R"({"sq": 1, "command": "activity", "args": {"class": "dev.squared.PlayActivity"}})");
+        play_trace("PlayWindow: the ask for the window: " +
+                   (ending->why.empty() ? std::string("taken") : ending->why));
         ending->done = true;
     });
 }
@@ -371,9 +413,13 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
             // run, and Run once waited for it for good).
             if (build_after_ == 0 && (ran == "running" || id > runs_before_)) {
                 build_after_ = id;
+                play_trace(
+                    std::format("PlayWindow: following the build, Runner run {} ({})", id, ran));
             }
             if (build_after_ != 0 && id == build_after_ && (ran == "done" || ran == "failed" || ran == "stopped")) {
                 build_after_ = 0;
+                play_trace(std::format("PlayWindow: the build ended: {}, status {}", ran,
+                                       whole_of(parsed->find("status"))));
                 if (ran == "done" && whole_of(parsed->find("status")) == 0) {
                     launch();
                 } else {
@@ -400,6 +446,9 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
         }
         std::error_code ec;
         if (now - since_ > start_limit || std::filesystem::exists(play_ / "host.txt", ec)) {
+            play_trace(std::filesystem::exists(play_ / "host.txt", ec)
+                           ? "PlayWindow: the window's host refused (host.txt says why)"
+                           : "PlayWindow: no game link came in time; stopped");
             link_.close();
             state_ = PlayState::stopped;
         }
@@ -411,6 +460,7 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
         switch (e.kind) {
             case Kind::connected:
                 state_ = PlayState::running;
+                play_trace("PlayWindow: the game's link connected: running");
                 // What the game offers, checked against the plugin.
                 if (link_.send("commands")) {
                     pending_.push_back({.title = "commands", .internal = true, .text = {}, .error = false});
