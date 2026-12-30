@@ -4,6 +4,7 @@
   "kind": "workspace",
   "id": "local.sqide",
   "version": "0.1.0",
+  "stage": "prototype",
   "title": "sqIDE",
   "consumers": {
     "square": {

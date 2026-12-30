@@ -441,6 +441,12 @@ must(("adb forward tcp:%s tcp:%s"):format(port, port))
 if not (shell("getprop ro.boot.qemu") .. shell("getprop ro.kernel.qemu")):find("1") then
   error("this is not an emulator: the test clears sqIDE's data, so it never runs on a phone in use", 0)
 end
+-- No dialog over the app: a slow emulator's own system said "Process system
+-- isn't responding" there, and every tap went to it (CI, Dec 30). sqIDE's own
+-- is still a failure: froze() reads it in Android's log. The setting is read
+-- when the configuration changes, as the size of text does here.
+shell("settings put global hide_error_dialogs 1")
+shell("settings put system font_scale 1.15")
 shell("settings put system font_scale 1.0")
 shell("settings put system accelerometer_rotation 0")
 shell("settings put secure immersive_mode_confirmations confirmed") -- "Viewing full screen", over the app
