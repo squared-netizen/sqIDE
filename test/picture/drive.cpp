@@ -11,6 +11,8 @@
 //   key NAME                 enter, escape, tab, backspace, up, down, left, right, f5
 //   back                     Android's Back
 //   shot FILE.ppm            the screen as it is
+//   slowest                  the longest frame since the last `slowest`, this
+//                            thread's own time: what the app did, what it drew
 //   words                    every text on screen, with where it is
 //   editor DIR               the GUI editor on that workspace
 //   code DIR FILE / home     (as the tests do)
@@ -19,6 +21,7 @@
 
 #include <GLES3/gl3.h>
 #include <stdio.h>
+#include <time.h>
 
 import sq.app;
 import sq.assets;
@@ -65,6 +68,13 @@ struct Clipboard final : sq::app::ClipboardService {
     std::string kept;
 };
 
+/// This thread's own time, in milliseconds.
+[[nodiscard]] double own_ms() {
+    timespec t{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return static_cast<double>(t.tv_sec) * 1e3 + static_cast<double>(t.tv_nsec) / 1e6;
+}
+
 struct Drive final {
     sq::graphics::Context graphics;
     sq::files::PosixFileSystem files;
@@ -75,9 +85,20 @@ struct Drive final {
     explicit Drive(sq::files::PosixFileSystemRoots roots) : files(std::move(roots)) {}
 
     void frame(int ms = 16) {
+        const double began = own_ms();
         app.update(std::chrono::milliseconds(ms));
+        const double drew = own_ms();
         app.render(graphics);
+        const double done = own_ms();
+        if (done - began + event_ms > worst_update + worst_render) {
+            worst_update = drew - began + event_ms;
+            worst_render = done - drew;
+        }
+        event_ms = 0.0;
     }
+    double worst_update = 0.0;
+    double worst_render = 0.0;
+    double event_ms = 0.0;  ///< the event's own, in the frame that follows it
     void frames(int n) {
         for (int i = 0; i < n; ++i) {
             frame();
@@ -89,7 +110,9 @@ struct Drive final {
         e.x = x;
         e.y = y;
         e.pointer_id = id;
+        const double began = own_ms();
         app.handle_event(e);
+        event_ms += own_ms() - began;
         frame();
     }
     void shot(const std::string& file) {
@@ -229,6 +252,10 @@ int main(int argc, char** argv) {
             e.type = Type::BackRequested;
             drive.app.handle_event(e);
             drive.frames(3);
+        } else if (what == "slowest") {
+            std::printf("slowest: did %.2f ms, drew %.2f ms\n", drive.worst_update,
+                        drive.worst_render);
+            drive.worst_update = drive.worst_render = 0.0;
         } else if (what == "shot") {
             std::string file;
             in >> file;

@@ -105,6 +105,7 @@ sq::gui::DrawablePtr icon_for(void* stage, std::string_view name) {
 void surface(void* stage, sq::graphics::Context& graphics) noexcept {
     sqterm::Glyphs::restore(&sqterm::glyphs(), graphics);
     static_cast<void>(app_icons(*static_cast<sq::Stage*>(stage)).restore(graphics));
+    OwnWidgets::shared().restore(graphics);
 }
 
 bool has_layouts(const std::string& workspace) {
