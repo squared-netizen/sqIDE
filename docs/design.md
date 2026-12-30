@@ -433,7 +433,8 @@ files need a way in are added to sqterm first, doing nothing there.
 | Terminal: font size     | preferences, `terminal.font`     | live                |
 | Code: font size         | preferences, `code.font`         | live                |
 | Code: key row           | preferences, `code.key_row`      | live                |
-| GUI editor: pad size, pointer speed, edge speed | preferences, `editor.*` | live |
+| GUI editor: undo after a restart | preferences, `editor.keep_undo` | live |
+| GUI editor: pads, their size, pointer speed, dead zone | preferences, `editor.*` | live |
 | Keyboard on start       | `~/.config/sqide/settings.json`  | next start          |
 | Start in                | `~/.config/sqide/settings.json`  | next start          |
 
@@ -445,142 +446,123 @@ squared's Look section; sqterm gives none and has no Look section. A pinch on th
 does, and a change in Settings is read again at the next frame. The theme
 waits for Sprint 7's look pack.
 
-The colour picker is the swatch row of the GUI editor's palette, with a field
+The colour picker is a swatch row with a field
 for a hex value; Reset puts back cyberpunk dream.
 
 ## The GUI editor
 
-As Pixel Studio is laid out (2026-11-30; squared's widgets since 2026-12-07,
-the pads' strip 2026-12-08): the palette on top, the canvas in the middle,
-a strip of its own under it for two pads (a joystick for the camera, a
-track pad for a pointer, so a finger never covers what it picks), the tools
-at the foot. Nothing lies over the preview.
+Laid out as sprite studio is, on its side (Jesse, 2026-12: "just landscape.
+like sprite studio."). Why it is as it is: sqgui's docs/plans/gui-editor.md,
+its research, and the log of what was chosen (gui-editor-decisions.md).
+Rebuilt 2026-12-30; the one before is in this file's history.
 
 ```
-┌─────────────────────────────────┐
-│ GUI editor · settings.json      │  the file, the selected path
-│ rows[1][0]                      │
-│ [Label][Button][Check][Field]…  │  the palette, scrolled along (a Scroller:
-├─────────────────────────────────┤  dragged from a button too; one dragged
-│        live preview, scaled     │  down is put in where it is dropped)
-│              ┼                  │  the selected widget outlined; the pointer
-├─────────────────────────────────┤
-│ (camera)[L][Z]        [pointer] │  the pads' strip: Lock and Zoom beside the
-├─────────────────────────────────┤  camera pad, toggles the skin draws
-│ button "Start" · tap push game  │  what the selected widget is; the message
-│ [Edit][Delete][Grow][Fill]…     │  the tools: buttons in a Flow that wraps
-└─────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
+│ [landing v] Screen > Row 5 > Roll    [undo][redo][cells][fit][play][:]│
+├──────────────┬─────────────────────────────────┬─────────────────────┤
+│ 1 Dice  Sett +│                                │ button "Roll"       │
+│ 2 How.. coun +│   the preview, at the size the │ Words  [Roll      ] │
+│ 3 Sides side +│   app draws it, across         │ Tap    [do dice..v] │
+│ 4 result     +│                                │ Width  [Hug|Fill|Grow]
+│ 5 ROLL       +│                                │ ...                 │
+│ 6 Clear Quit +│                                │                     │
+│     + Row     │                                │                     │
+├──────────────┴─────────────────────────────────┤ what the last edit  │
+│ [+ Add][<][>][^][v][copy][wrap][unwrap][col] [x]│ did, or why not     │
+└────────────────────────────────────────────────┴─────────────────────┘
 ```
 
-Landscape: the tools down the left, the palette down the right, the canvas
-between. The pads keep their size in the UI's units at any zoom; the preview
-has the rest, fitted again when its size changes. A pinch on the preview
-moves its camera (not while Lock is on); anywhere else it zooms the UI, as
-on every screen, and two fingers tapped bring the keyboard. A drawer opened
-leaves the editor beside it, the canvas whole. Sizes shows the file at a
-phone's, a small tablet's and a big one's size, side by side, each laid out in
-its own width class (2026-12-08), so a file's `"when"` (a cell's keys per
-class, squared 1.36.0) shows as each would lay it out; the preview itself
-is in its phone's class, upright or turned. Every colour is
-the skin's.
+- **Rows** (`Outline`, outline.cppm): the layout as its rows and cells, not
+  as a tree of brackets. A row's number chooses the row; a tile, its widget;
+  the + after a row adds to it, + Row adds one. Empty cells are gaps that
+  can be chosen and dropped in. A container's rows are under it, a step in;
+  a container is named by the first thing in it (`log...`), a custom node by
+  its name's end (`hud.log`: log).
+- **The preview** (squared's `LayoutView`): laid out in the units the app
+  gets on that phone (its shorter side 720), so what is measured is what is
+  shown; the screen's ground is the look's. Its width by default, the whole
+  screen on the fit toggle; one finger pans it, no further than its edges,
+  two zoom it. **Cells** draws every cell.
+- **The inspector** (inspector.cppm): what the chosen widget has, a line
+  each, in the same place from one widget to the next. No Save: an edit is
+  made as it is typed, one undo step a line. A field's first tap chooses all
+  it has. What names.json or the layouts could answer is offered on the
+  line's list, and only what fits the widget (`shows_type`, a `state` or a
+  `do` verb). Nothing chosen: the screen, or the pane's own keys.
+- **The bar**: the screens' menu (the workspace's layouts in the flow's
+  order, New, Rename, Start the app here), the way to what is chosen (a tap
+  goes up), undo, redo, cells, fit, preview, more.
+- **The commands**: Add, move left, right, up, down, duplicate, wrap,
+  unwrap, column, delete. Always there, and dim when they can do nothing.
 
-**Read-only first** (sq_app/src/ide/editor.cpp): Home's **GUI editor**
-button, on a workspace with `sq_app/layouts/`, shows its layouts, read as
-the build reads them (squared's layout_file, as `sqgui.reading` does: a
-file that does not read shows the build's problems, in its words). The
-preview is squared's `gui::LayoutView` (1.4.0), on a phone's screen
-(360×760, or landscape); the pads are its `Joystick` and `TrackPad`. A tap
-on the preview, or on the track pad, selects the widget there (the pointer's,
-for the pad); a double tap on the pad, the one holding it. The selected
-widget's path is the build's (`rows[1][0].nodes[2]`), and below the preview,
-what it is: its type and words, its bind and tap, its cell. The right
-drawer, quiet tabs along its foot (pinned beside the work on a tablet):
-Screens, Tree and Model.
+**Nothing moves after a tap.** Every edge comes from the window's size
+alone. The message has two lines, always, and a longer one scrolls in them;
+an open drawer lies over the work; Add opens over the preview and leaves
+the rows and the inspector where they are. test/editor_touch_test.cpp
+fails if a tap moves any part.
 
-**Screens** (the drawer's first tab, 2026-12-08): the workspace's screens
-and panes, a card each (its kind; the open one said; tapped, opened in the
-canvas), then names.json's C++ screens (from code, so not opened here);
-New, Landing, Rename, Fit, Turn and Read again at its foot, two rows of
-three. **Rename** (2026-12-08) renames the open layout: `sqgui rename OLD
-NEW` changes its taps and the landing with it, then the file is opened by
-its new name. The landing screen (what
-squared_main pushes first, read from its C++ as `sqgui landing` reads it)
-is marked; **Landing** makes the open screen it (`sqgui landing NAME`). The
-cards are in the flow's order (2026-12-08): the landing, then what its
-taps push, replace or open, breadth first, then what no tap reaches (said
-so); each says where its own taps go ("to settings, numbers", "opens quit").
-Under the open screen's card, a button for each pane it opens and the
-widget whose tap opens it (`opens quit · button "Quit"`), which selects
-that widget; a pane no layout opens says "from code". squared's built-in
-screens not yet added follow (Settings): tapped, `sqgui add NAME` puts it
-in squared_main, its import, names.json and build.lua, and it is one of
-the C++ screens from then on. New's shapes include Confirm, a pane's
-question with No and Yes. **A pane's shape** (Edit with nothing selected on
-a pane): place (center, left, right, top, bottom), modal, fit, title and
-close, the file's own keys; false or center is the file without the key.
-**A widget's tooltip** (its Properties' tooltip): one of the layout's
-extras, beside the nodes (squared 1.35.0), saved as the node's "tooltip".
-**A widget's help card** (its Properties' help): the words of a help
-marker beside it in its row; typed, a marker is put in after it (or its
-words set), emptied, taken out. **New** opens a sheet at the top
-(the keyboard has the bottom): a name, Screen or Pane, and a first shape
-(Empty, List, Form, or Sheet, a pane's at the bottom); Make runs `sqgui new`
-(one undo step: Undo takes the file away) and opens the file it made.
+**Upright** the same parts are one under another: rows or properties at the
+top (two tabs, one place), the preview, the commands by the thumb. What is
+typed in is always above where a keyboard comes up.
 
-**Editing, first round** (2026-12-01): the palette (Label, Button, Check,
-Field, Slider, Line, Table) puts a widget in after the selected one, or at
-the end of the last row; or dragged down into the preview, after the one
-it is dropped on (the end of the last row, dropped on nothing); the tools are Delete, < and > (along its list), Up
-and Down (to the row above, at its end, or below, at its start), Grow, Fill
-and Undo. Each is one sqgui command (`insert`, `move`, `remove`, `set`,
-`unset`, `undo`), run by the model's Editor part (`ed.edit`, its answer
-`ed.edited`): checked as the build checks, the file's other bytes kept,
-undo kept by sqgui. An edit the build would stop for is not saved, and the
-bar under the preview says why in the build's words; one that is saved
-reads the file again and selects what it moved or put in.
+**Adding.** Add, a row's + and + Row open one panel (add_panel.cppm): where
+it goes, said in words and changed by a tap (before, after, above, below,
+inside), and every widget: squared's, then the workspace's own
+(sq/palette.json). One tap puts it in and closes the panel.
 
-**Properties** (the Edit tool): a sheet at the top (the keyboard takes the
-bottom) with the fields the widget's type has (text, bind, style; a
-button's tap; an image's drawable, a custom node's name), typed into with
-the keyboard. Under the field being typed, what it might be: names.json's
-addresses for a bind; back, quit, push or open each layout, and do each
-address that takes do, for a tap. Save sends what changed as sqgui `set`
-(a string, always) or `unset` (emptied), in turn, stopping at the first the
-build would stop for.
+**Moving.** Held, then dragged, in the rows or in the preview: a line shows
+where it will be, and it goes nowhere else. Let go off the layout, it stays,
+and the message says so. Held and let go: its menu. A finger that moves at
+once pans or scrolls. The arrows of the commands do the same a step at a
+time, across rows too.
 
-**Tree** (the right drawer's tab): every node of the file, a button each,
-indented by depth, with its words and bind, the selected one marked; a
-list's row's nodes say so (they have no widget of their own); dragged to
-scroll, tapped to select what is hard to touch in the preview.
+**Sizing.** Two handles outside the chosen cell, its width and its height:
+dragged, they step through Hug, Fill, Grow, then 2 columns, 3; the step is
+said by the finger. The inspector has the same as buttons.
 
-**Model** (the right drawer's tab, and the Model tool): names.json's
-addresses, each with its type and verbs and how many widgets here bind it;
-tapped, a card at the bottom with Widget (the next one using it, selected),
-Code (the C++ that names it, in Code), Types (what clangd says of it) and
-Close.
+**An edit** is made in memory (sqgui's own edit and structure modules, built
+in: third_party/sqgui), checked as the build checks it, and shown in the
+next frame; 0.2 ms for a layout of 120 widgets on the build machine. One the
+build would refuse changes nothing, and the message says why in the build's
+words. The file is written by the model a moment later (`ed.save`), and what
+someone else wrote to it meanwhile is kept and read again (layout_desk.cppm).
+**Undo** is a file's own, in memory, kept while sqIDE runs: leaving the
+editor and coming back keeps it, and what was chosen. The setting "Undo
+after a restart" (off) keeps it for the next start as well, in the
+workspace's build/.undo/, for a file that still is what it was.
 
-Both pads at once: a finger on either keeps the next from making a pinch
-(squared 1.5.0's Widget::keeps_fingers), so the camera moves while the
-pointer does; two fingers on the preview still zoom.
+**Keys**: arrows choose; Alt and an arrow moves; Ctrl+Z, Ctrl+Shift+Z or
+Ctrl+Y; Ctrl+D duplicates; Delete; Enter edits the words; Insert adds;
+Ctrl+P or F5 previews. **Back** closes what is open, leaves Preview or
+Sizes, then goes up from the widget to its row, to the screen, and only
+then leaves.
 
-- **Drag from the palette** into the preview: the gaps between cells and
-  rows light up as targets; the drop is `insert`. **Drag a widget**: `move`.
-  **Delete**: `remove`. **Handles** set `fill_x`, a weight, a span (layouts
-  are rows of cells: a handle snaps to those few values), each a `set` or
-  `unset`.
-- **Properties** (a pane): the selected widget's fields; `bind` and `tap`
-  offer names.json's addresses, and **Go to model**.
-- **Tree**: `sqgui show`'s outline, to select what is hard to touch.
-- **Every edit is checked** as the build checks it; one that gives the
-  layout a problem is not saved, and the bar says why in the build's words.
+**Preview** shows the screen as the app does. **Three sizes** (More) shows
+it as a phone, a small tablet and a big one, each with the size classes it
+has there, so a file's `"when"` shows.
 
+**The right drawer** has Screens and Model (nothing in it is needed to
+edit). Screens: a card for each layout, what its taps open, names.json's
+C++ screens, and squared's own to add (`sqgui add`); a button's Tap offers
+`push settings` before the app has it, and choosing it adds it. Model:
+names.json's addresses, how many widgets use each, and for one its next
+widget, its code and its types.
 
-**Accessibility** (Sprint 6, squared 1.46.0's `gui::audit`): the editor
-audits the layout it shows, at its size and classes: a widget under a
-touch's size, and on a phone a screen's back, close or quit in the top
-third, out of a thumb's reach. The title says how many (`2 to check`); a
-selected widget's finding is the first of its lines. `sqgui check` runs
-the same audit at a phone's, a phone on its side's and a tablet's size.
+**The pads** (Settings, off): the camera's joystick and the pointer's track
+pad, in a strip under the preview, for a hand that would cover what it
+picks.
+
+**The audit** (squared's `gui::audit`) runs once after each edit, at the
+size shown: a widget it has something to say about has a mark on its tile,
+and the words are last in its properties.
+
+**Its files** (sq_app/src/ide): editor.cpp (the screen, the choice, the
+commands), editor_canvas.cpp (the preview's fingers, handles, overlay),
+editor_pages.cpp (the drawer, the sheets, sqgui's answers), editor_pads.cpp,
+editor_model.cpp (the model's part), outline, inspector, add_panel,
+layout_desk, palette. Tests: editor_touch_test (built by touch),
+editor_steady_test, layout_desk_test, idle_test.
+
 ## Order
 
 1. sqterm: the drawer's list, `term.type`, `term.theme`, Shell's `takes`
@@ -609,5 +591,5 @@ the same audit at a phone's, a phone on its side's and a tablet's size.
 ## Open questions
 
 - Several shell sessions (tabs) before or after the GUI editor?
-- The GUI editor in landscape on a phone: worth it, or portrait only at
+- (Answered 2026-12-29: landscape first.) The GUI editor in landscape on a phone: worth it, or portrait only at
   first?

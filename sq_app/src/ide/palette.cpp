@@ -31,11 +31,14 @@ namespace fs = std::filesystem;
         entry("check_box", "Check", "md-checkbox_marked", R"({"type": "check_box", "text": "Check"})"),
         entry("text_field", "Field", "md-form_textbox", R"({"type": "text_field"})"),
         entry("slider", "Slider", "md-tune_variant", R"({"type": "slider"})"),
+        entry("progress_bar", "Progress", "md-dots_horizontal", R"({"type": "progress_bar"})"),
         entry("choice", "Choice", "md-form_dropdown", R"({"type": "choice", "items": ["One", "Two"]})"),
-        entry("number_field", "Number", "md-plus_minus_variant", R"({"type": "number_field", "min": 0, "max": 100})"),
+        entry("number_field", "Number", "md-plus_minus_variant", R"({"type": "number_field", "min": 0, "max": 100, "step": 1})"),
         entry("help", "Help", "md-help_circle_outline", R"({"type": "help", "text": "What this does."})"),
         entry("separator", "Line", "md-minus", R"({"type": "separator"})"),
         entry("table", "Table", "md-table", R"({"type": "table", "rows": [[{"type": "label", "text": "Cell"}]]})"),
+        entry("flow", "Flow", "md-wrap", R"({"type": "flow", "nodes": [{"type": "label", "text": "One"}, {"type": "label", "text": "Two"}]})"),
+        entry("scroll", "Scroll", "md-unfold_more_horizontal", R"({"type": "scroll", "node": {"type": "table", "rows": [[{"type": "space"}]]}})"),
         entry("space", "Space", "md-select", R"({"type": "space"})"),
     };
 }
