@@ -5241,10 +5241,20 @@ std::optional<std::vector<std::string>> NativeCode::Line::matches() {
     return out;
 }
 
+/// An Ex line's command: its first word, without blanks or ':' before it
+/// (below, by ask_code).
+std::string_view command_name(std::string_view line) noexcept;
+
 void NativeCode::Line::run(std::string_view line) {
     if (OpenFiles* files = current(); files != nullptr && files->vim != nullptr) {
-        files->vim->run(line);  // as typed after ':'; its messages show over the tabs
-        return;
+        // sqIDE's and the plugins' own commands run here, not in nvim: nvim
+        // started just now has not been given them yet ("E492: Not an editor
+        // command", Jesse, Dec 29 and 30, :SqgameRun and :SqgameLog).
+        const std::string_view name = command_name(line);
+        if (std::ranges::find(code_.commands_, name, &Command::name) == code_.commands_.end()) {
+            files->vim->run(line);  // as typed after ':'; its messages show over the tabs
+            return;
+        }
     }
     std::string_view name = line;
     while (!name.empty() && (name.front() == ' ' || name.front() == ':')) {
