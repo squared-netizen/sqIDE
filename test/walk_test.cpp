@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+import sq.settings;
 import sq.walk;
 import sqide;
 
@@ -119,6 +120,14 @@ int main() {
     std::printf("walk: %zu visited, %zu missing\n", report.visited, report.missing);
     CHECK(report.visited > 0);
     CHECK(report.ok());
+    // Each settings card is one a person can read (settings-cards.md).
+    CHECK(sq::Settings::current() != nullptr);
+    if (const sq::Settings* settings = sq::Settings::current(); settings != nullptr) {
+        for (const std::string& p : settings->audit()) {
+            std::fprintf(stderr, "settings: %s\n", p.c_str());
+            ++failures;
+        }
+    }
 
     if (failures != 0) {
         std::fprintf(stderr, "walk_test: %d failed\n", failures);

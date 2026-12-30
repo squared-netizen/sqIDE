@@ -129,11 +129,13 @@ std::pair<int, std::string> Workspaces::run(std::string_view program, std::strin
 void Workspaces::find(sq::messaging::Telegraph& t, std::string_view said) {
     auto [status, out] = square("--json find " + shell_quoted(places_.home));
     if (status != 0 || out.empty()) {
-        out =
-            "{\"error\": " +
-            json_string(status == 127 || out.empty() ? "square is not installed: pkg install square"
-                                                     : out) +
-            "}";
+        // 127 is the shell's "no such command"; anything else is square's own.
+        if (status == 127) {
+            out = "square is not installed: pkg install square";
+        } else if (out.empty()) {
+            out = std::format("square ended with status {} and said nothing", status);
+        }
+        out = "{\"error\": " + json_string(out) + "}";
     }
     // What a change said, in the object: {"said": ..., the rest}.
     if (const std::size_t brace = out.find('{'); !said.empty() && brace != std::string::npos) {

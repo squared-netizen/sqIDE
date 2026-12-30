@@ -24,7 +24,8 @@
 #                                              bundled=yes ones; basic, zsh
 #                                              and pkg (and ncurses, their
 #                                              terminfo); all, every package
-#                                              (about 110 MB)
+#                                              (about 110 MB). More by name
+#                                              after a comma: basic,square
 #
 # The packages: CI (.github/workflows/packages.yml) builds each package once
 # per key (`bash packages/build.sh --keys`: a sha256 of its recipe, what it
@@ -114,13 +115,17 @@ while [ $# -gt 0 ]; do
     --get) MODE=get ;;
     --dry-run) DRY=1 ;;
     --bundle) [ $# -ge 2 ] || fail "--bundle default|basic|all"; BUNDLE=$2; shift ;;
-    -h | --help) head -n 44 "$0" | tail -n +2; exit 0 ;;
+    -h | --help) head -n 45 "$0" | tail -n +2; exit 0 ;;
     -*) fail "unknown option: $1 (see --help)" ;;
     *) [ -f "$RECIPES/$1/recipe.sh" ] || fail "no recipe: packages/$1/recipe.sh"
        names+=("$1") ;;
   esac
   shift
 done
+# The set, then the packages named after it.
+MORE=,${BUNDLE#*,},
+[ "$BUNDLE" != "${BUNDLE#*,}" ] || MORE=,
+BUNDLE=${BUNDLE%%,*}
 case $BUNDLE in default | basic | all) ;; *) fail "--bundle is default, basic or all, not $BUNDLE" ;; esac
 if [ "$MODE" = get ]; then
   [ ${#names[@]} -ge 1 ] || fail "--get NAME..."
@@ -135,9 +140,9 @@ fetch_release() {
   local -a wanted=()
   local bundled
   while read -r name version key bundled; do
-    case $BUNDLE in
-      all) ;;
-      basic) case $name in ncurses | zsh | pkg) ;; *) continue ;; esac ;;
+    case $BUNDLE$MORE in
+      all* | *",$name,"*) ;;
+      basic*) case $name in ncurses | zsh | pkg) ;; *) continue ;; esac ;;
       *) [ "$bundled" != no ] || continue ;;
     esac
     wanted+=("$name $version $key")

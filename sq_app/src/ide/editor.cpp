@@ -2132,6 +2132,10 @@ void EditorScreen::build(sq::gui::LayoutWriter& root) {
 }
 
 std::unique_ptr<sq::gui::Widget> make_editor(sq::Stage& stage) {
+    if (asked_editor_workspace().empty()) {
+        bring_back_workspace(stage);
+        set_editor_workspace(workspace_path());
+    }
     return std::make_unique<EditorView>(stage);
 }
 

@@ -154,19 +154,19 @@ Sprint (hard): Home as cards
 - [x] sqmake: `action{group = ...}` kept and given in the plan (`actions:
       [{name, description, group}]`); help sorted by group; spec and tests
       (sqmake PR 27, 0.14.0)
-- [ ] The Build console variant (the template's: start with the Console
+- [x] The Build console variant (the template's: start with the Console
       open, for a crash log without root). Not on Home until it works, so
       no button says more than it does.
 - [x] sqIDE: Home builds cards from the plan (Open, Build, Run, Test, then
       the build file's groups, Other last), each action's description on
       its card's lines; the ask cards (Add kit, Console, Signing key) on top
-- [ ] Files on the Open card: sqIDE has no Files screen yet
+- [ ] Files on the Open card (`:SqFiles` and the left drawer show them now)
 - [x] squared: Android's actions (logcat, devices, console, uninstall) in
       group "device"; a card with only buttons is never drawn pressed
-- [ ] sqIDE: refresh reads the plan again (drawer Refresh; build.lua's
-      time changed when Home is shown)
-- [ ] sqgame player/build.lua: its actions name their groups
-- [ ] docs/design.md's Home section rewritten
+- [ ] sqIDE: refresh reads the plan again. The drawer's Refresh does;
+      build.lua's time changed when Home is shown does not yet
+- [x] sqgame player/build.lua: its actions name their groups
+- [x] docs/design.md's Home section rewritten
 
 Tasks
-- [ ] Test build for Jesse's phone
+- [x] Test build for Jesse's phone

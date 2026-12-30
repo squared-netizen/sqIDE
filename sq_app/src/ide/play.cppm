@@ -83,7 +83,8 @@ public:
     PlayWindow(PlayWindow&&) = delete;
     PlayWindow& operator=(PlayWindow&&) = delete;
 
-    /// The app's own play folder (files/play) and prefix (files/usr).
+    /// The app's own play folder (files/play) and prefix (files/usr). A game
+    /// still running from before sqIDE's process was ended is taken up.
     void set_places(std::filesystem::path play_folder, std::filesystem::path prefix);
 
     /// Run: `start` is the start file's contents as the tool answered them
@@ -124,6 +125,8 @@ public:
         status_into(out);
         return out;
     }
+    /// For a test: how long a started game may take to link.
+    void set_start_limit(std::chrono::milliseconds limit) noexcept { start_limit_ = limit; }
 
     /// The last game's crash log, its text; empty with why in `why`.
     [[nodiscard]] std::string crash_log(std::string& why) const;
@@ -137,8 +140,9 @@ public:
 private:
     struct Pending {
         std::string title;
+        std::string sent;       ///< the line sent, which the game's Console says back first
         bool internal = false;  ///< sqIDE's own (time, commands): not shown
-        std::string text;
+        std::string text{};
         bool error = false;
     };
     /// The thread that ends the old game and asks for the play window.
@@ -148,6 +152,10 @@ private:
     };
 
     void launch();
+    /// The game a Run of an sqIDE before this one started, still running:
+    /// Android ends sqIDE for its memory while the game is played. Its link's
+    /// port and secret are in the start file, and it is followed from there.
+    void take_up();
     void connect_link();
     /// What the window is doing, into `out`'s own storage: no new string
     /// each frame once it has held as much.
@@ -163,7 +171,12 @@ private:
     std::uint64_t build_after_ = 0;  ///< our build's run id, once seen
     std::uint64_t runs_before_ = 0;  ///< the Runner's run id as Run was asked
     std::uint64_t runs_ = 0;         ///< Runs asked for in this process
-    std::chrono::steady_clock::time_point since_{};
+    /// How long the play window has to start its link before it reads as
+    /// gone, counted while sqIDE looks (`waited_`): a game played for a minute
+    /// before sqIDE is shown again was once "stopped" at the first look.
+    std::chrono::milliseconds start_limit_{10'000};
+    std::chrono::steady_clock::duration waited_{};
+    std::chrono::steady_clock::time_point looked_{};
     std::chrono::steady_clock::time_point next_try_{};
     std::chrono::steady_clock::time_point next_time_{};
     std::shared_ptr<Ending> ending_;
@@ -176,6 +189,7 @@ private:
     std::string commands_json_;
     std::vector<std::string> game_commands_;
     bool took_over_ = false;
+    bool taken_up_ = false;  ///< the game was running before this sqIDE (take_up)
 };
 
 /// The process name of sqIDE's play window: its own (/proc/self/cmdline)

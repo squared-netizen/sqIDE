@@ -93,7 +93,12 @@ inline void set_message(sq::gui::SelectableText& line, std::string_view text) {
 void set_workspace_open(bool open) noexcept;
 /// The open workspace's folder (Home's, once it has read it); empty before.
 [[nodiscard]] const std::string& workspace_path() noexcept;
+/// Kept in the preferences too, until close_workspace, for bring_back_workspace.
 void set_workspace_path(std::string path);
+/// A screen of a workspace made while none is open: Android ended the app
+/// in the background and has brought its screens back. The workspace that
+/// was open is opened again; nothing when one is open, or its folder is gone.
+void bring_back_workspace(sq::Stage& stage);
 /// The app's home folder (where workspaces are), for short_path.
 void set_home_path(std::string path);
 /// A path as a person reads it: under the home folder, "~/sqgame/player"

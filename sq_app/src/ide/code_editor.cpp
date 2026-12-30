@@ -1049,7 +1049,7 @@ void CodeScreen::build(sq::gui::LayoutWriter& root) {
 }
 
 sq::SettingSection code_settings() noexcept {
-    return {.title = "Code", .entries = code_entries, .plugin = {}, .id = "code", .icon = {}};
+    return {.title = "Code", .entries = code_entries, .plugin = {}, .id = "code", .icon = "md-code_tags"};
 }
 
 sq::SettingSection native_editor_settings() noexcept {
@@ -1057,10 +1057,17 @@ sq::SettingSection native_editor_settings() noexcept {
             .entries = native_entries,
             .plugin = {},
             .id = "native_editor",
-            .icon = {}};
+            .icon = "md-pencil_outline"};
 }
 
 std::unique_ptr<sq::gui::Widget> make_code(sq::Stage& stage) {
+    if (!workspace_open()) {
+        // Brought back by Android after it ended the app: the same workspace.
+        bring_back_workspace(stage);
+        if (workspace_open()) {
+            open_code_editor(stage, workspace_path(), {}, 0);
+        }
+    }
     if (!grid_view()) {
         // The grid view's nvims are not shown now: asked to quit, so the
         // native view's nvim has the socket (one with anything unsaved, or a

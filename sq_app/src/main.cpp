@@ -72,7 +72,8 @@ using Model = sq::messaging::Composite<sqterm::Shell, sqide::Workspaces, sqide::
 /// describe and health asks. Android starts an app with a PATH of its own,
 /// without the prefix, so sqIDE said "sqgame's program is not installed"
 /// with the program there (Jesse, Dec 30); the Terminal and the Runner give
-/// their children the prefix themselves. Set once, before any child is
+/// their children the prefix themselves. HOME too, as the Terminal's: a
+/// program that keeps or reads anything there had none. Set once, before any child is
 /// started: kept while the process lives, a new window included.
 void use_prefix(const sqterm::Places& places) {
     if (places.prefix.empty()) {
@@ -93,6 +94,10 @@ void use_prefix(const sqterm::Places& places) {
         ::setenv("PATH", first.c_str(), 1);
     }
     ::setenv("PREFIX", places.prefix.c_str(), 0);
+    if (!places.home.empty()) {
+        // The Terminal's, always: Android gives an app none, or "/".
+        ::setenv("HOME", places.home.c_str(), 1);
+    }
     if (!places.tmp.empty()) {
         ::setenv("TMPDIR", places.tmp.c_str(), 0);
     }

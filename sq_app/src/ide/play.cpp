@@ -24,8 +24,11 @@ namespace {
 using sq::data::JsonValue;
 using Clock = std::chrono::steady_clock;
 
-/// How long the play window has to start its link before it reads as gone.
-constexpr auto start_limit = std::chrono::seconds{10};
+/// The most of the time since the last look that counts as looking: the play
+/// window covers sqIDE, which draws no frame and tries no link meanwhile.
+constexpr auto look_most = std::chrono::milliseconds{500};
+/// How often a game taken up, its link not yet answered, is looked for.
+constexpr auto take_up_look = std::chrono::seconds{2};
 /// How long a game has after SIGTERM before SIGKILL.
 constexpr auto end_limit = std::chrono::seconds{2};
 
@@ -222,8 +225,35 @@ PlayWindow::~PlayWindow() {
 void PlayWindow::set_places(std::filesystem::path play_folder, std::filesystem::path prefix) {
     play_ = std::move(play_folder);
     prefix_ = std::move(prefix);
-    const std::scoped_lock hold(trace_lock);
-    trace_folder = play_;
+    {
+        const std::scoped_lock hold(trace_lock);
+        trace_folder = play_;
+    }
+    take_up();
+}
+
+void PlayWindow::take_up() {
+    std::error_code ec;
+    const std::filesystem::path written = play_ / "start.json";
+    if (state_ != PlayState::idle || !std::filesystem::exists(written, ec) ||
+        processes_named(play_process_name()).empty()) {
+        return;
+    }
+    const auto file = sq::data::parse_json(read_all(written));
+    const JsonValue* bridge = file.has_value() ? file->find("bridge") : nullptr;
+    const std::uint64_t port = bridge != nullptr ? whole_of(bridge->find("port")) : 0;
+    std::string secret = bridge != nullptr ? json_text(bridge->find("secret")) : std::string();
+    if (port == 0 || port > 65535 || secret.size() != 32) {
+        return;
+    }
+    port_ = static_cast<std::uint16_t>(port);
+    secret_ = std::move(secret);
+    state_ = PlayState::starting;
+    taken_up_ = true;
+    looked_ = Clock::now();
+    waited_ = {};
+    next_try_ = looked_;
+    play_trace("PlayWindow: a game was running before sqIDE started: its link taken up again");
 }
 
 std::string PlayWindow::start(
@@ -268,7 +298,6 @@ std::string PlayWindow::start(
             runs_before_ = runs_before;
             build_after_ = 0;
             state_ = PlayState::building;
-            since_ = Clock::now();
             std::string words;
             for (const std::string& w : argv) {
                 words += (words.empty() ? "" : " ") + w;
@@ -309,9 +338,11 @@ void PlayWindow::launch() {
                                out ? "written" : "NOT written"));
     }
     state_ = PlayState::starting;
-    since_ = Clock::now();
-    next_try_ = since_ + std::chrono::milliseconds{500};
+    looked_ = Clock::now();
+    waited_ = {};
+    next_try_ = looked_ + std::chrono::milliseconds{500};
     took_over_ = false;
+    taken_up_ = false;
     date_.clear();
     commands_json_.clear();
     game_commands_.clear();
@@ -362,7 +393,7 @@ bool PlayWindow::send(std::string title, std::string_view line, std::string& why
         why = "The game is not taking commands just now.";
         return false;
     }
-    pending_.push_back({.title = std::move(title), .internal = false, .text = {}, .error = false});
+    pending_.push_back({.title = std::move(title), .sent = std::string(line)});
     return true;
 }
 
@@ -381,7 +412,7 @@ void PlayWindow::status_into(std::string& out) const {
             out.assign("sqgame: building");
             return;
         case PlayState::starting:
-            out.assign("sqgame: starting");
+            out.assign(taken_up_ ? "sqgame: running" : "sqgame: starting");
             return;
         case PlayState::running:
             out.assign("sqgame: running");
@@ -470,7 +501,15 @@ std::string PlayWindow::follow(const RunnerNow& runner, std::vector<PlayAnswer>&
             connect_link();
         }
         std::error_code ec;
-        if (now - since_ > start_limit || std::filesystem::exists(play_ / "host.txt", ec)) {
+        waited_ += std::min<Clock::duration>(now - looked_, look_most);
+        looked_ = now;
+        // A game taken up may be frozen, as Android does to what nobody sees:
+        // it answers its link once it is shown again, and runs until then.
+        if (taken_up_ && waited_ > take_up_look && !processes_named(play_process_name()).empty()) {
+            waited_ = {};
+        }
+        if (waited_ > (taken_up_ ? take_up_look : start_limit_) ||
+            std::filesystem::exists(play_ / "host.txt", ec)) {
             play_trace(std::filesystem::exists(play_ / "host.txt", ec)
                            ? "PlayWindow: the window's host refused (host.txt says why)"
                            : "PlayWindow: no game link came in time; stopped");
@@ -488,13 +527,21 @@ std::string PlayWindow::follow(const RunnerNow& runner, std::vector<PlayAnswer>&
                 play_trace("PlayWindow: the game's link connected: running");
                 // What the game offers, checked against the plugin.
                 if (link_.send("commands")) {
-                    pending_.push_back({.title = "commands", .internal = true, .text = {}, .error = false});
+                    pending_.push_back({.title = "commands", .sent = "commands", .internal = true});
                 }
                 next_time_ = now;
                 break;
             case Kind::line:
                 if (!pending_.empty()) {
                     Pending& p = pending_.front();
+                    if (e.text == "> " + p.sent) {
+                        // The Console's echo of the line: its answer follows, and
+                        // what came before it was the game's own log ("sqgame:
+                        // running, safe area (px): ...").
+                        p.text.clear();
+                        p.error = false;
+                        break;
+                    }
                     if (!p.text.empty()) {
                         p.text += '\n';
                     }
@@ -541,7 +588,7 @@ std::string PlayWindow::follow(const RunnerNow& runner, std::vector<PlayAnswer>&
     // The game's date, once a second while it runs.
     if (state_ == PlayState::running && now >= next_time_ && pending_.size() < 4) {
         if (link_.send("time")) {
-            pending_.push_back({.title = "time", .internal = true, .text = {}, .error = false});
+            pending_.push_back({.title = "time", .sent = "time", .internal = true});
         }
         next_time_ = now + std::chrono::seconds{1};
     }

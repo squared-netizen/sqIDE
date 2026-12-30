@@ -162,6 +162,7 @@ fs::path SettingsEditView::file_in(const fs::path& workspace) {
 }
 
 SettingsEditView::SettingsEditView(sq::Stage& stage) : stage_(stage), drawers_(stage) {
+    bring_back_workspace(stage);
     auto body = std::make_unique<sq::gui::Table>();
     auto title = std::make_unique<sq::gui::Label>("Settings");
     title_ = title.get();
