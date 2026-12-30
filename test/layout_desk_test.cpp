@@ -173,6 +173,35 @@ int main() {
     std::printf("layout_desk_test: an edit of 120 widgets takes %.0f us\n", each);
     CHECK(each < 16000.0);
 
+    // Kept for the next start, when it is asked for: another desk, as another
+    // run of the app has, takes back what this one did; not for another text.
+    const fs::path steps = app / "build" / ".undo" / "other.undo";
+    const std::size_t other = desk.book().index_of("other").value();
+    const std::string first = desk.text(other);
+    CHECK(desk.apply(other, sqgui::duplicate(first, "rows[0][0]"), "").has_value() && desk.save());
+    static_cast<void>(deliver(desk, written));
+    CHECK(!fs::exists(steps));
+    desk.keep_undo(true);
+    CHECK(desk.apply(other, sqgui::duplicate(desk.text(other), "rows[0][0]"), "").has_value() &&
+          desk.save());
+    static_cast<void>(deliver(desk, written));
+    CHECK(fs::exists(steps));
+    {
+        sqide::LayoutDesk later(app.string());
+        later.keep_undo(true);
+        later.read();
+        CHECK(later.text(other) == desk.text(other));
+        CHECK(later.undo(other).has_value() && later.undo(other).has_value());
+        CHECK(later.text(other) == first && !later.undo(other).has_value());
+    }
+    write(app / "sq" / "layouts" / "other.json", R"({"rows": [[{"type": "separator"}]]})");
+    {
+        sqide::LayoutDesk later(app.string());
+        later.keep_undo(true);
+        later.read();
+        CHECK(later.history(other).undoes() == 0);
+    }
+
     if (failures != 0) {
         std::fprintf(stderr, "layout_desk_test: %d failed\n", failures);
         return 1;
