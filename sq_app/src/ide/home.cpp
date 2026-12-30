@@ -4,6 +4,7 @@
 
 module sqide;
 
+import sq.function;
 import sqterm;
 import sq.dialogs;
 
@@ -230,7 +231,7 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     // What the last run said, then its output.
     auto tail = std::make_unique<sq::gui::Table>();
     auto run_card = std::make_unique<sq::gui::Card>();  // its body runs nothing
-    run_card->set_on_action(&HomeView::run_card_tapped, this);
+    run_card->set_on_action(sq::bind_front<&HomeView::run_card_tapped>(this));
     run_card->set_visible(false);
     run_card_ = run_card.get();
     tail->add(std::move(run_card))
@@ -253,14 +254,12 @@ HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     tail_ = &static_cast<sq::gui::Table&>(add_actor(std::move(tail)));
     auto text = std::make_unique<sq::gui::SelectableText>();
     text->set_clipboard(stage.clipboard());
-    text->set_on_tap(&HomeView::output_tapped, this);
-    text->set_on_copy(
-        [](void* context, sq::gui::SelectableText& /*text*/, std::string_view /*copied*/) noexcept {
-            auto* self = static_cast<HomeView*>(context);
-            self->copied_ = true;
-            self->show_state();
-        },
-        this);
+    text->set_on_tap(sq::bind_front<&HomeView::output_tapped>(this));
+    text->set_on_copy([this](sq::gui::SelectableText& /*text*/, std::string_view /*copied*/) {
+        auto* self = this;
+        self->copied_ = true;
+        self->show_state();
+    });
     output_text_ = text.get();
     auto pane = std::make_unique<sq::gui::ScrollPane>();
     pane->set_content(std::move(text));
@@ -689,10 +688,9 @@ std::string_view card_line(std::string_view group) {
 
 }  // namespace
 
-void HomeView::card_action(void* context, std::size_t index) noexcept {
+void HomeView::card_action(Shown* shown, std::size_t index) noexcept {
     // Run at the next act, not inside the card's event: what it runs may
     // make the cards again, this one with them.
-    auto* shown = static_cast<Shown*>(context);
     if (index < shown->actions.size()) {
         shown->home->tapped_ = shown->actions[index];
     }
@@ -741,7 +739,7 @@ void HomeView::show_actions() {
         auto card = std::make_unique<sq::gui::Card>(card_title(group));  // its body runs nothing
         card->set_lines(std::move(lines));
         card->set_actions(std::move(labels));
-        card->set_on_action(&HomeView::card_action, shown.get());
+        card->set_on_action(sq::bind_front<&HomeView::card_action>(shown.get()));
         shown_.push_back(std::move(shown));
         if (!first) {
             cards_->row();
@@ -854,30 +852,28 @@ void HomeView::import_key() {
     sq::FileDialogOptions options;
     options.title = "Import signing key (apkpack.pem)";
     options.folder = sq::FileDialog::shared_folder(stage_);
-    options.chosen = &HomeView::key_chosen;
-    options.context = this;
+    options.chosen = sq::bind_front<&HomeView::key_chosen>(this);
     static_cast<void>(sq::FileDialog::show(stage_, std::move(options)));
 }
 
-void HomeView::key_chosen(void* context, std::string_view path) noexcept {
-    auto* self = static_cast<HomeView*>(context);
+void HomeView::key_chosen(std::string_view path) noexcept {
     if (path.empty()) {
         return;  // cancelled
     }
     try {
         std::error_code error;
-        const std::filesystem::path to(self->key_path_);
+        const std::filesystem::path to(key_path_);
         if (std::filesystem::exists(to, error)) {
-            self->key_said_ = "A key is there already: it is never replaced";
+            key_said_ = "A key is there already: it is never replaced";
         } else {
             std::ifstream in{std::string(path), std::ios::binary};
             const std::string text((std::istreambuf_iterator<char>(in)), {});
             // apkpack's key: the private key and its certificate, as keygen writes them.
             if (!in.good() && !in.eof()) {
-                self->key_said_ = "Could not read " + std::string(path);
+                key_said_ = "Could not read " + std::string(path);
             } else if (text.find("PRIVATE KEY-----") == std::string::npos ||
                        text.find("BEGIN CERTIFICATE-----") == std::string::npos) {
-                self->key_said_ =
+                key_said_ =
                     std::string(path) + " is not apkpack's key (a PRIVATE KEY and its CERTIFICATE)";
             } else {
                 std::filesystem::create_directories(to.parent_path(), error);
@@ -890,21 +886,21 @@ void HomeView::key_chosen(void* context, std::string_view path) noexcept {
                 std::filesystem::permissions(
                     to, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
                     error);
-                self->key_said_ = std::filesystem::exists(to, error)
-                                      ? "Signing key imported: " + self->key_path_
-                                      : "Could not write " + self->key_path_;
+                key_said_ = std::filesystem::exists(to, error)
+                                ? "Signing key imported: " + key_path_
+                                : "Could not write " + key_path_;
             }
         }
     } catch (...) {
-        self->key_said_ = "Could not import the key";
+        key_said_ = "Could not import the key";
     }
-    self->message_ = self->key_said_;
-    self->key_buttons();
-    if (self->message_.starts_with("No signing key")) {
-        self->message_ = self->key_said_;  // why it is still missing
+    message_ = key_said_;
+    key_buttons();
+    if (message_.starts_with("No signing key")) {
+        message_ = key_said_;  // why it is still missing
     }
-    self->show_actions();
-    self->show_state();
+    show_actions();
+    show_state();
 }
 
 void HomeView::read_output(std::string_view json) {
@@ -969,13 +965,11 @@ void HomeView::read_output(std::string_view json) {
     show_state();
 }
 
-void HomeView::output_tapped(void* context, sq::gui::SelectableText& /*text*/,
-                             std::size_t offset) noexcept {
-    auto* self = static_cast<HomeView*>(context);
-    if (const Problem* p = self->output_.problem(self->output_.line_at(offset))) {
+void HomeView::output_tapped(sq::gui::SelectableText& /*text*/, std::size_t offset) noexcept {
+    if (const Problem* p = output_.problem(output_.line_at(offset))) {
         const Problem at = *p;  // open_code may not keep it
         try {
-            self->open_code(at.path, at.line);
+            open_code(at.path, at.line);
         } catch (...) {
         }
     }
@@ -1185,22 +1179,21 @@ void HomeView::show_output() {
     invalidate_layout();
 }
 
-void HomeView::run_card_tapped(void* context, std::size_t index) noexcept {
-    auto* self = static_cast<HomeView*>(context);
-    if (index >= self->run_buttons_.size()) {
+void HomeView::run_card_tapped(std::size_t index) noexcept {
+    if (index >= run_buttons_.size()) {
         return;
     }
     // A count: only those lines, from the top; tapped again, closed. Output:
     // all of it, at its end; tapped again, closed.
-    const OutputShows wanted = self->run_buttons_[index];
-    self->output_shows_ = self->output_shows_ == wanted ? OutputShows::none : wanted;
-    self->output_follows_ = self->output_shows_ == OutputShows::all;
-    if (self->output_shows_ != OutputShows::all) {
-        self->output_pane_->set_scroll_y(0.0F);
+    const OutputShows wanted = run_buttons_[index];
+    output_shows_ = output_shows_ == wanted ? OutputShows::none : wanted;
+    output_follows_ = output_shows_ == OutputShows::all;
+    if (output_shows_ != OutputShows::all) {
+        output_pane_->set_scroll_y(0.0F);
     }
     try {
-        self->show_output();
-        self->show_state();
+        show_output();
+        show_state();
     } catch (...) {
     }
 }

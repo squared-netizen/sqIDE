@@ -11,6 +11,7 @@
 
 export module sqide:scroller;
 
+import sq.function;
 import sqterm;
 import std;
 
@@ -22,8 +23,8 @@ public:
     enum class DragPhase : std::uint8_t { begin, move, drop, cancel };
     /// A finger handed on: the content's widget it went down on, and where it
     /// is (stage coordinates).
-    using DragOut = void (*)(void* context, sq::gui::Widget& pressed, float stage_x, float stage_y,
-                             DragPhase phase) noexcept;
+    using DragOut =
+        sq::Callback<void(sq::gui::Widget& pressed, float stage_x, float stage_y, DragPhase phase)>;
 
     /// How far a finger moves, in logical units, before it scrolls.
     static constexpr float slop = 10.0F;
@@ -41,7 +42,7 @@ public:
 
     /// A finger leaving across toward `direction` (+1: toward larger x or y,
     /// -1: smaller) is handed to `out`; nullptr for none.
-    void set_on_drag_out(DragOut out, void* context, float direction) noexcept;
+    void set_on_drag_out(DragOut out, float direction) noexcept;
 
     /// Across: the content's; along: nothing (it grows to the room it is given).
     [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
@@ -68,8 +69,7 @@ private:
     float start_across_ = 0.0F;
     float last_ = 0.0F;
     sq::gui::Widget* pressed_ = nullptr;
-    DragOut out_ = nullptr;
-    void* out_context_ = nullptr;
+    DragOut out_;
     float out_direction_ = 1.0F;
     std::optional<std::int64_t> own_pointer_;  ///< pointer_event's drag
     float own_last_ = 0.0F;

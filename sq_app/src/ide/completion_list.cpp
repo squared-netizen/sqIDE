@@ -205,8 +205,8 @@ bool CompletionList::pointer_event(const sq::gui::PointerEvent& event) {
             pressed_.reset();
             dragging_ = false;
             request_frame();
-            if (picked && *picked < items_.size() && picked_ != nullptr) {
-                picked_(picked_context_, *picked);  // last: it may change the items
+            if (picked && *picked < items_.size() && picked_) {
+                picked_(*picked);  // last: it may change the items
             }
             return true;
         }

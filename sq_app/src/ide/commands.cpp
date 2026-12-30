@@ -4,6 +4,7 @@
 
 module sqide;
 
+import sq.function;
 import sqterm;
 import sq.code;
 import sq.text;
@@ -178,6 +179,8 @@ struct NvimGroup {
     std::string_view title;
     std::array<std::string_view, 16> names;
 };
+/// Neovim's last group: every command it has.
+constexpr std::string_view nvim_all = "All";
 constexpr std::array<NvimGroup, 9> nvim_groups{{
     {"Files",
      {"edit", "enew", "write", "update", "wall", "saveas", "read", "file", "find", "Explore", "cd",
@@ -364,7 +367,7 @@ private:
 
     sq::gui::Size room_;
     sq::gui::TextField* arguments_ = nullptr;
-    std::function<void(std::string)> run_;
+    sq::Callback<void(std::string)> run_;
     sq::gui::Panel* back_ = nullptr;
     Scroller* scroller_ = nullptr;
     sq::gui::Table* rows_ = nullptr;
@@ -437,7 +440,7 @@ std::string with_last_arguments(const std::string& line) {
 
 void open_command(sq::gui::Widget& owner, sq::Stage& stage, const std::string& line, float root_x,
                   float root_y, std::optional<std::size_t> pin, bool takes_arguments,
-                  std::function<void(std::string)> run) {
+                  sq::Callback<void(std::string)> run) {
     std::vector<QuickrefAction> actions;
     if (pin) {
         actions = pin_actions(*pin);
@@ -576,20 +579,17 @@ constexpr std::uint64_t more_row = in_group_mask;
 }
 
 /// What a command's row says: ':' and the line, and its key in Normal mode.
-[[nodiscard]] std::string row_text(const std::string& line) {
-    std::string out = ":" + line;
-    if (const std::string_view keys = looked_up(command_keys, name_of(line)); !keys.empty()) {
-        out += "   ";
-        out += keys;
-    }
-    return out;
+/// In the frame's scratch: the caller holds a scope while it is used.
+[[nodiscard]] std::string_view row_text(std::string_view line) {
+    const std::string_view keys = looked_up(command_keys, name_of(line));
+    return sq::scratch().format(":{}{}{}", line, keys.empty() ? "" : "   ", keys);
 }
 
 }  // namespace
 
 // ---- the drawer: the pins, then Commands ----------------------------------------
 
-CommandsDrawer::CommandsDrawer(sq::Stage& /*stage*/, CommandUse use, std::function<void()> commands)
+CommandsDrawer::CommandsDrawer(sq::Stage& /*stage*/, CommandUse use, sq::Callback<void()> commands)
     : use_(std::move(use)) {
     auto tree = std::make_unique<sq::gui::Tree>();
     // As tall as the pins are: the drawer gives it all it has above Commands.
@@ -646,6 +646,7 @@ void CommandsDrawer::children(sq::gui::Tree& /*tree*/, std::uint64_t parent,
         return;
     }
     for (std::size_t i = 0; i < pins_.size(); ++i) {
+        const sq::Arena::Scope working = sq::scratch().scope();
         out.add(i + 1, row_text(pins_[i]));
     }
 }
@@ -666,12 +667,8 @@ void CommandsDrawer::held(sq::gui::Tree& tree, std::uint64_t id, float x, float 
 // ---- the pane: the line, the pins and every command by group --------------------
 
 CommandsPane::CommandsPane(sq::Stage& stage, ExLine& ex, std::vector<std::string> own,
-                           CommandUse use, std::function<void()> close)
-    : stage_(stage),
-      ex_(ex),
-      own_(std::move(own)),
-      use_(std::move(use)),
-      close_(std::move(close)) {
+                           CommandUse use, sq::Callback<void()> close)
+    : stage_(stage), ex_(ex), own_(std::move(own)), use_(std::move(use)), close_(std::move(close)) {
     // squared's search bar, as every search line is (words, or sqedit's
     // match PATTERN); its field is also the command line Enter runs.
     auto top = std::make_unique<sq::gui::SearchBar>();
@@ -690,12 +687,19 @@ CommandsPane::CommandsPane(sq::Stage& stage, ExLine& ex, std::vector<std::string
 
 void CommandsPane::set_plugins(
     std::vector<std::pair<std::string, std::vector<std::string>>> groups) {
+    forget_rows();
     plugins_ = std::move(groups);
+}
+
+void CommandsPane::forget_rows() noexcept {
+    groups_.clear();  // a tap on a row still shown finds none
+    lines_.clear();
     dirty_ = true;
 }
 
 void CommandsPane::opened() {
     line_->set_text("");
+    asked_all_ = false;
     dirty_ = true;
     static_cast<void>(stage_.focus(*line_));
 }
@@ -739,28 +743,31 @@ void CommandsPane::input_capture(sq::gui::InputEvent& event) {
 }
 
 void CommandsPane::act(double delta_seconds) {
-    // nvim's commands, asked until they come (nvim may start after the
-    // pane is made, or Vim keys be turned on), a second apart; then one
-    // question at a time about a line with an argument (a fast typist
-    // queues none).
+    // nvim's commands, asked for each time the pane opens (a plugin may have
+    // made more since, and one asked as nvim starts has not its plugins'
+    // yet) and, until some come, a second apart; then one question at a time
+    // about a line with an argument (a fast typist queues none).
     retry_ += delta_seconds;
     if (asked_all_ && nvim_.empty() && !asking_ && retry_ >= 1.0) {
         asked_all_ = false;
     }
-    if (!asked_all_ && !asking_) {
+    if (!asked_all_ && !asking_ && ex_.has_nvim()) {
         retry_ = 0.0;
         asked_all_ = true;
         ex_.ask("");
         asking_ = true;
+        listing_ = true;
         asked_.clear();
     }
     if (asking_) {
         if (std::optional<std::vector<std::string>> got = ex_.matches()) {
             asking_ = false;
-            if (nvim_.empty() && asked_.empty()) {
-                nvim_ = std::move(*got);
-                std::erase_if(nvim_, [](const std::string& n) { return n.starts_with("Sq"); });
-                dirty_ = dirty_ || !nvim_.empty();  // none yet: nothing to show again
+            if (std::exchange(listing_, false)) {
+                std::erase_if(*got, [](const std::string& n) { return n.starts_with("Sq"); });
+                if (!got->empty() && *got != nvim_) {
+                    forget_rows();
+                    nvim_ = std::move(*got);
+                }
             } else {
                 matches_ = std::move(*got);
                 if (matches_.size() > most_matches) {
@@ -790,8 +797,12 @@ void CommandsPane::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
 }
 
-bool CommandsPane::is_open(const std::string& key) const {
-    return std::ranges::find(opened_, key) != opened_.end();
+bool CommandsPane::is_open(std::string_view title, bool in_neovim) const {
+    constexpr std::string_view neovim = "Neovim/";
+    return std::ranges::any_of(opened_, [&](std::string_view key) {
+        return in_neovim ? key.starts_with(neovim) && key.substr(neovim.size()) == title
+                         : key == title;
+    });
 }
 
 void CommandsPane::run(std::string line) {
@@ -814,130 +825,146 @@ std::uint16_t CommandsPane::icon(std::string_view name) {
     return number;
 }
 
-void CommandsPane::add_group(Group group) {
-    if (group.lines.empty() && group.parent == no_parent && group.key != "Neovim") {
+CommandsPane::Group& CommandsPane::add_group(std::string_view title, std::size_t first,
+                                             std::size_t total, std::size_t parent) {
+    const std::size_t count = lines_.size() - first;
+    const bool open = query_.empty() ? is_open(title, parent != no_parent) : count > 0;
+    groups_.push_back(
+        {.title = title,
+         .icon = parent == no_parent ? icon(looked_up(section_icons, title)) : std::uint16_t{0},
+         .first = first,
+         .count = count,
+         .total = total,
+         .parent = parent,
+         .open = open});
+    return groups_.back();
+}
+
+void CommandsPane::add_line(std::string_view name, std::initializer_list<std::string_view> over) {
+    if (query_.empty()) {
+        lines_.push_back(name);
         return;
     }
-    groups_.push_back(std::move(group));
+    // The search (squared's query) over the command's name and its group's.
+    std::array<std::string_view, 3> texts{name};
+    std::ranges::copy(over, texts.begin() + 1);
+    if (query_.matches(std::span(texts).first(1 + over.size()))) {
+        lines_.push_back(name);
+    }
+}
+
+std::string CommandsPane::key_of(const Group& group) const {
+    if (group.pins) {
+        return "Pinned:shut";
+    }
+    return (group.parent != no_parent ? "Neovim/" : "") + std::string(group.title);
 }
 
 void CommandsPane::fill() {
     dirty_ = false;
-    generation_ = preferences_generation();
+    if (generation_ != preferences_generation() || !pins_read_) {
+        pins_read_ = true;
+        generation_ = preferences_generation();
+        pins_ = pinned_lines();
+    }
     shown_ = line_->text();
+    query_ = query_of(shown_);
     groups_.clear();
-    const std::vector<std::string> pins = pinned_lines();
-    const sq::text::Query query = query_of(shown_);
-    const bool searching = !query.empty();
-    // The search (squared's query) over the command's name and its group's.
-    const auto passing = [&](const std::vector<std::string>& names,
-                             std::initializer_list<std::string_view> over) {
-        std::vector<std::string> out;
-        std::vector<std::string_view> texts;
-        for (const std::string& name : names) {
-            texts.assign({name});
-            texts.insert(texts.end(), over.begin(), over.end());
-            if (query.matches(texts)) {
-                out.push_back(name);
-            }
-        }
-        return out;
-    };
-    const auto group = [&](const std::string& key, const std::string& title,
-                           std::string_view icon_name, std::vector<std::string> lines,
-                           std::size_t total, std::size_t parent = no_parent) {
-        Group made{.key = key,
-                   .title = title,
-                   .icon = parent == no_parent ? icon(icon_name) : std::uint16_t{0},
-                   .lines = std::move(lines),
-                   .total = total,
-                   .parent = parent};
-        made.open = searching ? !made.lines.empty() : is_open(key);
-        add_group(std::move(made));
-    };
-    if (has_argument(shown_) && !is_pattern(query)) {
+    lines_.clear();
+    completed_.clear();
+    const bool searching = !query_.empty();
+    if (has_argument(shown_) && !is_pattern(query_)) {
         // What the line completes to: a match tapped runs.
-        std::vector<std::string> lines;
-        lines.reserve(matches_.size());
+        completed_.reserve(matches_.size());
         for (const std::string& match : matches_) {
-            lines.push_back(sq::code::completed_line(shown_, match));
+            completed_.push_back(sq::code::completed_line(shown_, match));
         }
-        const std::size_t count = lines.size();
-        group("Completions", "Completions", looked_up(section_icons, "Completions"),
-              std::move(lines), count);
-        if (!groups_.empty()) {
-            groups_.back().open = true;
+        lines_.assign(completed_.begin(), completed_.end());
+        if (!lines_.empty()) {
+            add_group("Completions", 0, lines_.size()).open = true;
         }
         return;
     }
     // The pins first, open (a row's place among the pins is kept for Unpin).
-    if (!pins.empty()) {
-        std::vector<std::string> shown_pins = passing(pins, {"Pinned"});
-        if (!shown_pins.empty()) {
-            const std::size_t count = pins.size();
-            group("Pinned", "Pinned", looked_up(section_icons, "Pinned"), std::move(shown_pins),
-                  count);
-            groups_.back().pins = true;
-            groups_.back().open = searching || !is_open("Pinned:shut");
-        }
+    for (const std::string& pin : pins_) {
+        add_line(pin, {"Pinned"});
+    }
+    if (!lines_.empty()) {
+        Group& pinned = add_group("Pinned", 0, pins_.size());
+        pinned.pins = true;
+        pinned.open = searching || !is_open("Pinned:shut");
     }
     for (const std::string_view title : own_order) {
-        std::vector<std::string> names;
-        for (const auto& [name, in] : own_groups) {
+        const std::size_t first = lines_.size();
+        std::size_t total = 0;
+        for (std::size_t at = 0; at < own_groups.size(); ++at) {
+            const auto& [name, in] = own_groups[at];
+            // Once, though it is listed twice under a title.
             if (in == title && std::ranges::find(own_, name) != own_.end() &&
-                std::ranges::find(names, name) == names.end()) {
-                names.emplace_back(name);
+                std::ranges::find(own_groups, own_groups[at]) == own_groups.begin() + at) {
+                add_line(name, {title});
+                ++total;
             }
         }
         if (title == "App") {
             for (const std::string& name : own_) {
                 if (std::ranges::find(own_groups, name, [](const auto& p) { return p.first; }) ==
                     own_groups.end()) {
-                    names.push_back(name);  // not placed yet
+                    add_line(name, {title});  // not placed yet
+                    ++total;
                 }
             }
         }
-        const std::string t(title);
-        const std::size_t total = names.size();
-        group(t, t, looked_up(section_icons, title), passing(names, {title}), total);
+        if (lines_.size() > first) {
+            add_group(title, first, total);
+        }
     }
     // The plugins', each under its title.
     for (const auto& [title, names] : plugins_) {
-        group(title, title, "md-puzzle", passing(names, {title}), names.size());
+        const std::size_t first = lines_.size();
+        for (const std::string& name : names) {
+            add_line(name, {title});
+        }
+        if (lines_.size() > first) {
+            add_group(title, first, names.size()).icon = icon("md-puzzle");
+        }
     }
     if (!nvim_.empty()) {
         // Neovim's: a group of groups, its kinds then All.
-        std::vector<std::string> all = passing(nvim_, {"Neovim", "All"});
-        if (!all.empty()) {
-            const std::size_t count = searching ? all.size() : nvim_.size();
-            group("Neovim", "Neovim", looked_up(section_icons, "Neovim"), {}, count);
-            groups_.back().total = count;
-            const std::size_t neovim = groups_.size() - 1;
+        const std::size_t before = lines_.size();
+        for (const std::string& name : nvim_) {
+            add_line(name, {"Neovim", "All"});
+        }
+        const std::size_t found = lines_.size() - before;
+        if (found > 0) {
+            const std::size_t neovim = groups_.size();
+            add_group("Neovim", lines_.size(), searching ? found : nvim_.size());
+            groups_[neovim].open = searching || is_open("Neovim");
             for (const NvimGroup& kind : nvim_groups) {
-                std::vector<std::string> names;
+                const std::size_t first = lines_.size();
+                std::size_t total = 0;
                 for (const std::string_view name : kind.names) {
                     if (!name.empty() && std::ranges::find(nvim_, name) != nvim_.end()) {
-                        names.emplace_back(name);
+                        add_line(name, {"Neovim", kind.title});
+                        ++total;
                     }
                 }
-                const std::string title(kind.title);
-                const std::size_t total = names.size();
-                std::vector<std::string> shown = passing(names, {"Neovim", kind.title});
-                if (!shown.empty()) {
-                    group("Neovim/" + title, title, {}, std::move(shown), total, neovim);
+                if (lines_.size() > first) {
+                    add_group(kind.title, first, total, neovim);
                 }
             }
-            const std::size_t total = nvim_.size();
-            group("Neovim/All", "All", {}, std::move(all), total, neovim);
-            groups_[neovim].open = searching || is_open("Neovim");
+            Group& all = add_group(nvim_all, lines_.size(), nvim_.size(), neovim);
+            all.first = before;
+            all.count = found;
+            all.open = searching || is_open(nvim_all, true);
         }
     }
     // How many commands it found (Neovim's All holds its kinds' again).
     if (searching) {
         std::size_t found = 0;
         for (const Group& made : groups_) {
-            const bool kind = made.parent != no_parent && made.key != "Neovim/All";
-            found += kind ? 0 : made.lines.size();
+            const bool kind = made.parent != no_parent && made.title != nvim_all;
+            found += kind ? 0 : made.count;
         }
         top_->set_found(found);
     }
@@ -945,11 +972,13 @@ void CommandsPane::fill() {
 
 void CommandsPane::children(sq::gui::Tree& /*tree*/, std::uint64_t parent,
                             sq::gui::TreeChildren& out) {
-    const bool searching = !query_of(shown_).empty();
+    const bool searching = !query_.empty();
     const auto group_row = [&](std::size_t g) {
         const Group& made = groups_[g];
-        const std::size_t count = searching ? made.lines.size() : made.total;
-        out.add(group_id(g), made.title + "   " + std::to_string(count),
+        // Neovim's own count is of what its groups hold.
+        const std::size_t count = searching && made.count > 0 ? made.count : made.total;
+        const sq::Arena::Scope working = sq::scratch().scope();
+        out.add(group_id(g), sq::scratch().format("{}   {}", made.title, count),
                 sq::gui::TreeItem{.branch = true, .open = made.open, .icon = made.icon});
     };
     if (parent == root) {
@@ -972,9 +1001,10 @@ void CommandsPane::children(sq::gui::Tree& /*tree*/, std::uint64_t parent,
             group_row(sub);
         }
     }
-    const std::vector<std::string>& lines = groups_[g].lines;
+    const std::span<const std::string_view> lines = lines_of(groups_[g]);
     const std::size_t shown = std::min(lines.size(), most_matches);
     for (std::size_t i = 0; i < shown; ++i) {
+        const sq::Arena::Scope working = sq::scratch().scope();
         out.add(command_id(g, i), row_text(lines[i]));
     }
     if (lines.size() > shown) {
@@ -990,7 +1020,7 @@ void CommandsPane::toggled(sq::gui::Tree& /*tree*/, std::uint64_t id, bool open)
     }
     // Kept open (or, the pins, shut) as the rows are made again.
     groups_[g].open = open;
-    const std::string key = groups_[g].pins ? "Pinned:shut" : groups_[g].key;
+    const std::string key = key_of(groups_[g]);
     const bool keep = groups_[g].pins ? !open : open;
     const auto at = std::ranges::find(opened_, key);
     if (keep && at == opened_.end()) {
@@ -1003,20 +1033,19 @@ void CommandsPane::toggled(sq::gui::Tree& /*tree*/, std::uint64_t id, bool open)
 void CommandsPane::activated(sq::gui::Tree& /*tree*/, std::uint64_t id) {
     const std::size_t g = static_cast<std::size_t>(id >> group_shift) - 1;
     const std::uint64_t at = id & in_group_mask;
-    if (at == 0 || at == more_row || g >= groups_.size() || at > groups_[g].lines.size()) {
+    if (at == 0 || at == more_row || g >= groups_.size() || at > groups_[g].count) {
         return;
     }
-    run(groups_[g].lines[at - 1]);
+    run(std::string(lines_of(groups_[g])[at - 1]));
 }
 
 void CommandsPane::held(sq::gui::Tree& tree, std::uint64_t id, float x, float y) {
     const std::size_t g = static_cast<std::size_t>(id >> group_shift) - 1;
     const std::uint64_t at = id & in_group_mask;
-    if (at == 0 || at == more_row || g >= groups_.size() || at > groups_[g].lines.size() ||
-        !use_.hold) {
+    if (at == 0 || at == more_row || g >= groups_.size() || at > groups_[g].count || !use_.hold) {
         return;
     }
-    const std::string& line = groups_[g].lines[at - 1];
+    const std::string line(lines_of(groups_[g])[at - 1]);
     std::optional<std::size_t> pin;
     if (groups_[g].pins) {
         const std::vector<std::string> pins = pinned_lines();

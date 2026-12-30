@@ -4,6 +4,7 @@
 
 module sqide;
 
+import sq.function;
 import sqterm;
 import sq.nvim;
 
@@ -128,7 +129,7 @@ constexpr float most_message_lines = 6.0F;
 /// it is the owner's.
 class MessageStrip final : public sq::gui::Widget {
 public:
-    MessageStrip(std::unique_ptr<Scroller> lines, std::function<void()> tapped)
+    MessageStrip(std::unique_ptr<Scroller> lines, sq::Callback<void()> tapped)
         : lines_(&static_cast<Scroller&>(add_actor(std::move(lines)))),
           tapped_(std::move(tapped)) {}
 
@@ -168,7 +169,7 @@ public:
 private:
     static constexpr float pad = 8.0F;
     Scroller* lines_;
-    std::function<void()> tapped_;
+    sq::Callback<void()> tapped_;
 };
 
 /// A message's label style, by its kind: the skin's `error` or `warning`

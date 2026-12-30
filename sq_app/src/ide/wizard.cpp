@@ -4,6 +4,7 @@
 
 module sqide;
 
+import sq.function;
 import sqterm;
 
 namespace sqide {
@@ -288,21 +289,20 @@ void NewView::keep_typed() {
     }
 }
 
-void NewView::committed(void* context, sq::gui::TextField& field) noexcept {
-    auto* self = static_cast<NewView*>(context);
+void NewView::committed(sq::gui::TextField& field) noexcept {
     // Enter (the field still focused; not a focus that moved away): in the
     // last field it makes it, in another it goes on to the next.
-    if (self->step_ != Step::form || !field.focused()) {
+    if (step_ != Step::form || !field.focused()) {
         return;
     }
-    const auto at = std::ranges::find(self->boxes_, &field);
-    if (at == self->boxes_.end()) {
+    const auto at = std::ranges::find(boxes_, &field);
+    if (at == boxes_.end()) {
         return;
     }
-    if (std::next(at) == self->boxes_.end()) {
-        self->next_soon_ = true;
+    if (std::next(at) == boxes_.end()) {
+        next_soon_ = true;
     } else {
-        self->focus_soon_ = static_cast<std::size_t>(std::distance(self->boxes_.begin(), at)) + 1;
+        focus_soon_ = static_cast<std::size_t>(std::distance(boxes_.begin(), at)) + 1;
     }
 }
 
@@ -357,7 +357,7 @@ void NewView::rebuild() {
                 line(std::move(hint), sides);
             }
             auto box = std::make_unique<sq::gui::TextField>(f.value);
-            box->set_on_commit(&NewView::committed, this);
+            box->set_on_commit(sq::bind_front<&NewView::committed>(this));
             boxes_.push_back(box.get());
             line(std::move(box), sides);
         }

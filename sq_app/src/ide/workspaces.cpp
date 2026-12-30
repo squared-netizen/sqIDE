@@ -9,6 +9,7 @@ module;
 
 module sqide;
 
+import sq.function;
 import sqterm;
 
 namespace sqide {
@@ -664,7 +665,7 @@ void WorkspacesView::open(const std::string& path) {
 std::unique_ptr<sq::gui::Sheet> WorkspacesView::new_sheet(std::string_view title) {
     auto sheet = std::make_unique<sq::gui::Sheet>();
     sheet->set_title(title);
-    sheet->set_on_run(&WorkspacesView::sheet_ran, this);
+    sheet->set_on_run(sq::bind_front<&WorkspacesView::sheet_ran>(this));
     return sheet;
 }
 
@@ -694,7 +695,7 @@ void WorkspacesView::ask(const Card& card) {
     sq::Stage* stage = &stage_;
     const std::string path = card.path;
     auto more = std::make_unique<sq::gui::Table>();
-    const auto button = [&more, self](std::string label, std::function<void()> then) {
+    const auto button = [&more, self](std::string label, sq::Callback<void()> then) {
         more->add(std::make_unique<sq::gui::Button>(std::move(label),
                                                     [self, then = std::move(then)] {
                                                         self->sheets_.close();
@@ -766,12 +767,11 @@ void WorkspacesView::ask_remove(const Card& card) {
     static_cast<void>(sheets_.open(std::move(sheet), *this));
 }
 
-void WorkspacesView::sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id) {
-    auto& self = *static_cast<WorkspacesView*>(context);
-    sq::Stage& stage = self.stage_;
+void WorkspacesView::sheet_ran(sq::gui::Sheet& sheet, std::uint32_t id) {
+    sq::Stage& stage = stage_;
     switch (static_cast<SheetAction>(id)) {
         case open_action:
-            self.open(self.asked_.path);
+            open(asked_.path);
             break;
         case clone_action: {
             const sq::gui::TextField* field = sheet.field();
@@ -787,7 +787,7 @@ void WorkspacesView::sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32
             break;
         }
         case remove_action: {
-            const std::string path = self.asked_.path;
+            const std::string path = asked_.path;
             if (workspace_open() && workspace_path() == path) {
                 close_workspace(stage);  // not open while it goes
             }

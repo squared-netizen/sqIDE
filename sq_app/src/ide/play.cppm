@@ -25,6 +25,7 @@
 
 export module sqide:play;
 
+import sq.function;
 import std;
 import sq.console;
 import sq.data;
@@ -94,7 +95,7 @@ public:
     /// `id`); the build is the first run after it, however quickly it ends.
     [[nodiscard]] std::string start(
         const sq::data::JsonValue& start, std::uint16_t port,
-        const std::function<void(std::vector<std::string>, std::string)>& run_build,
+        sq::FunctionRef<void(std::vector<std::string>, std::string)> run_build,
         std::uint64_t runs_before = 0);
 
     /// Stop: the game's process ended. What to say.

@@ -17,6 +17,7 @@
 
 export module sqide:ui;
 
+import sq.function;
 import sqterm;
 
 export namespace sqide {
@@ -144,7 +145,7 @@ void go_terminal(sq::Stage& stage, InWorkspace in = InWorkspace::as_left);
 /// One drawer's button: what it says, and what a tap does (UI thread).
 struct Item {
     std::string label;
-    std::function<void()> tap;
+    sq::Callback<void()> tap;
 };
 
 /// The left drawer of sqIDE's own screens: Workspaces, Home, Terminal.
@@ -189,7 +190,7 @@ public:
     /// What the sqIDE card shows once unfolded, after the workspace's folder
     /// (Code's file tree): made each time the drawer's content is, given
     /// the drawer.
-    using LeftExtra = std::function<std::unique_ptr<sq::gui::Widget>(sq::gui::Drawer& drawer)>;
+    using LeftExtra = sq::Callback<std::unique_ptr<sq::gui::Widget>(sq::gui::Drawer& drawer)>;
     void set_left_extra(LeftExtra extra) { left_extra_ = std::move(extra); }
     /// The right drawer, once attached; nullptr before, or with none.
     [[nodiscard]] sq::gui::Drawer* right() noexcept { return right_drawer_; }
@@ -220,7 +221,7 @@ private:
     void ask_kit();
     /// The workspace sheet's actions (Sheet::Ran).
     enum SheetAction : std::uint32_t { home_action = 1, kit_action, close_workspace_action };
-    static void sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id);
+    void sheet_ran(sq::gui::Sheet& sheet, std::uint32_t id);
 
     sq::Stage& stage_;
     LeftExtra left_extra_;
@@ -235,7 +236,7 @@ private:
     sq::gui::Widget* owner_ = nullptr;          ///< the screen's widget (attach)
     bool custom_right_ = false;                 ///< the right drawer holds a screen's own widget
     std::unique_ptr<sq::gui::Widget> retired_;  ///< the left drawer's last content (refresh)
-    static void changed(void* context, sq::gui::Drawer& drawer, bool open) noexcept;
+    void changed(sq::gui::Drawer& drawer, bool open) noexcept;
 };
 
 }  // namespace sqide

@@ -28,7 +28,7 @@ inline constexpr auto code_files_compact =
 template <typename Base>
 class Held final : public Base {
 public:
-    using Action = std::function<void(float root_x, float root_y)>;
+    using Action = sq::Callback<void(float root_x, float root_y)>;
 
     template <typename... Args>
     explicit Held(Action held, Args&&... args)
@@ -97,9 +97,9 @@ private:
 class FileTree final : public sq::gui::Widget {
 public:
     /// A file tapped: its path.
-    using Open = std::function<void(const std::string& path)>;
+    using Open = sq::Callback<void(const std::string& path)>;
     /// A file or folder renamed or deleted: its old path, and its new (empty: deleted).
-    using Moved = std::function<void(const std::string& from, const std::string& to)>;
+    using Moved = sq::Callback<void(const std::string& from, const std::string& to)>;
 
     FileTree(sq::Stage& stage, std::string root, Open open, Moved moved);
     ~FileTree() override;
@@ -118,9 +118,8 @@ private:
     void follow_settings();
     /// squared's file widget for the workspace, the open folders kept.
     void make_view();
-    static void opened(void* context, sq::FilesView& view, std::string_view path) noexcept;
-    static void moved(void* context, sq::FilesView& view, std::string_view from,
-                      std::string_view to) noexcept;
+    void opened(sq::FilesView& view, std::string_view path) noexcept;
+    void moved(sq::FilesView& view, std::string_view from, std::string_view to) noexcept;
 
     sq::Stage& stage_;
     std::string root_;

@@ -379,7 +379,7 @@ bool EditorView::canvas_pointer(const sq::gui::PointerEvent& event) {
             if (event.button != 0) {
                 // A right-click: what is under it chosen, and its menu.
                 const std::size_t node = view_->node_at(event.x, event.y);
-                view_pressed(this, node, event.x, event.y);
+                view_pressed(node, event.x, event.y);
                 return true;
             }
             if (!handle_finger_ && held_.empty()) {
@@ -475,60 +475,56 @@ bool EditorView::canvas_pinch(const sq::gui::PinchEvent& event) {
     return true;
 }
 
-void EditorView::view_selected(void* context, std::size_t node) noexcept {
-    auto& self = *static_cast<EditorView*>(context);
-    self.choose(node < self.paths_.size() ? self.paths_[node] : std::string());
+void EditorView::view_selected(std::size_t node) noexcept {
+    choose(node < paths_.size() ? paths_[node] : std::string());
 }
 
-void EditorView::view_pressed(void* context, std::size_t node, float x, float y) noexcept {
-    auto& self = *static_cast<EditorView*>(context);
-    self.choose(node < self.paths_.size() ? self.paths_[node] : std::string());
-    const Rectangle here = sq::gui::root_bounds(self);
-    const Rectangle preview = self.view_rect();
-    self.open_menu(self.choice_menu(), here.x + preview.x + x, here.y + preview.y + y);
+void EditorView::view_pressed(std::size_t node, float x, float y) noexcept {
+    choose(node < paths_.size() ? paths_[node] : std::string());
+    const Rectangle here = sq::gui::root_bounds(*this);
+    const Rectangle preview = view_rect();
+    open_menu(choice_menu(), here.x + preview.x + x, here.y + preview.y + y);
 }
 
-void EditorView::view_opened(void* context, std::size_t node, float /*x*/, float /*y*/) noexcept {
-    auto& self = *static_cast<EditorView*>(context);
-    if (node < self.paths_.size()) {
-        self.run(Command::edit_words);
+void EditorView::view_opened(std::size_t node, float /*x*/, float /*y*/) noexcept {
+    if (node < paths_.size()) {
+        run(Command::edit_words);
     }
 }
 
-void EditorView::view_grabbed(void* context, LayoutView::GrabPhase phase, std::size_t node, float x,
+void EditorView::view_grabbed(LayoutView::GrabPhase phase, std::size_t node, float x,
                               float y) noexcept {
     using Phase = LayoutView::GrabPhase;
-    auto& self = *static_cast<EditorView*>(context);
-    const Rectangle preview = self.view_rect();
-    self.drag_x_ = preview.x + x;
-    self.drag_y_ = preview.y + y;
+    const Rectangle preview = view_rect();
+    drag_x_ = preview.x + x;
+    drag_y_ = preview.y + y;
     switch (phase) {
         case Phase::begin:
-            if (node < self.paths_.size()) {
-                self.dragged_ = self.paths_[node];
-                self.dragged_words_ = self.words_of(node);
+            if (node < paths_.size()) {
+                dragged_ = paths_[node];
+                dragged_words_ = words_of(node);
             }
             break;
         case Phase::move:
             break;
         case Phase::drop: {
-            const std::string from = std::exchange(self.dragged_, {});
+            const std::string from = std::exchange(dragged_, {});
             if (from.empty()) {
                 break;
             }
-            if (const auto to = self.spot_at(self.drag_x_, self.drag_y_, from)) {
-                static_cast<void>(self.apply(
-                    sqgui::move_to(self.desk_.text(self.file_), from, to->path, to->where)));
+            if (const auto to = spot_at(drag_x_, drag_y_, from)) {
+                static_cast<void>(
+                    apply(sqgui::move_to(desk_.text(file_), from, to->path, to->where)));
             } else {
-                self.say("not moved: let go where a line shows");
+                say("not moved: let go where a line shows");
             }
             break;
         }
         case Phase::cancel:
-            self.dragged_.clear();
+            dragged_.clear();
             break;
     }
-    self.request_frame();
+    request_frame();
 }
 
 // ---- how it is looked at ------------------------------------------------------------------------

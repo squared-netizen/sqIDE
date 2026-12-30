@@ -21,7 +21,7 @@ constexpr float most_height = 520.0F;
 /// Who asked for the new file (one dialog at a time).
 FileTree::Open new_file_open;
 
-void new_file_made(void* /*context*/, std::string_view path) noexcept {
+void new_file_made(std::string_view path) noexcept {
     const FileTree::Open open = std::exchange(new_file_open, {});
     std::error_code error;
     if (open && std::filesystem::is_regular_file(path, error)) {  // not Cancel, nor a folder
@@ -101,9 +101,9 @@ void FileTree::make_view() {
         }
     }
     auto view = std::make_unique<sq::FilesView>(std::move(options));
-    view->set_on_open(&FileTree::opened, this);
-    view->set_on_made(&FileTree::opened, this);  // a new file opens in its tab
-    view->set_on_moved(&FileTree::moved, this);
+    view->set_on_open(sq::bind_front<&FileTree::opened>(this));
+    view->set_on_made(sq::bind_front<&FileTree::opened>(this));  // a new file opens in its tab
+    view->set_on_moved(sq::bind_front<&FileTree::moved>(this));
     view_ = &static_cast<sq::FilesView&>(add_actor(std::move(view)));
     invalidate_layout();
 }
@@ -142,19 +142,16 @@ void FileTree::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
 }
 
-void FileTree::opened(void* context, sq::FilesView& /*view*/, std::string_view path) noexcept {
-    auto& self = *static_cast<FileTree*>(context);
-    if (self.open_) {
-        const Open open = self.open_;  // it may close the drawer, and this with it
+void FileTree::opened(sq::FilesView& /*view*/, std::string_view path) noexcept {
+    if (open_) {
+        const Open open = open_;  // it may close the drawer, and this with it
         open(std::string(path));
     }
 }
 
-void FileTree::moved(void* context, sq::FilesView& /*view*/, std::string_view from,
-                     std::string_view to) noexcept {
-    auto& self = *static_cast<FileTree*>(context);
-    if (self.moved_) {
-        self.moved_(std::string(from), std::string(to));
+void FileTree::moved(sq::FilesView& /*view*/, std::string_view from, std::string_view to) noexcept {
+    if (moved_) {
+        moved_(std::string(from), std::string(to));
     }
 }
 
