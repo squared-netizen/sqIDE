@@ -66,8 +66,12 @@ public:
     /// (an object), maybe with `build` ({"argv": [...], "title"}), which runs
     /// first. `port` 0 picks a free one. What to say; empty when it went.
     /// `build` is handed to `run_build` to start in the Runner.
-    [[nodiscard]] std::string start(const sq::data::JsonValue& start, std::uint16_t port,
-                                    const std::function<void(std::vector<std::string>, std::string)>& run_build);
+    /// `runs_before`: the Runner's run id as Run was asked (its snapshot's
+    /// `id`); the build is the first run after it, however quickly it ends.
+    [[nodiscard]] std::string start(
+        const sq::data::JsonValue& start, std::uint16_t port,
+        const std::function<void(std::vector<std::string>, std::string)>& run_build,
+        std::uint64_t runs_before = 0);
 
     /// Stop: the game's process ended. What to say.
     [[nodiscard]] std::string stop();
@@ -121,7 +125,8 @@ private:
     sq::data::JsonValue start_{};  ///< kept while a build runs first
     std::uint16_t port_ = 0;
     std::string secret_;
-    std::uint64_t build_after_ = 0;  ///< the Runner's id before our build
+    std::uint64_t build_after_ = 0;  ///< our build's run id, once seen
+    std::uint64_t runs_before_ = 0;  ///< the Runner's run id as Run was asked
     std::chrono::steady_clock::time_point since_{};
     std::chrono::steady_clock::time_point next_try_{};
     std::chrono::steady_clock::time_point next_time_{};

@@ -359,10 +359,6 @@ void run_argv_on_home(sq::Stage& stage, std::vector<std::string> argv, std::stri
 
 void HomeView::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
-    if (std::string said = take_home_said(); !said.empty()) {
-        message_ = std::move(said);  // a button's line Code could not run
-        show_state();
-    }
     if (const std::size_t tapped = std::exchange(tapped_, no_tap); tapped != no_tap) {
         run(tapped);
     }
@@ -405,6 +401,43 @@ void HomeView::act(double delta_seconds) {
         output_sequence_ = shot->sequence;
         have_output_ = true;
         read_output({reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
+    }
+    follow_play();
+    // Last, after what the model's answer said (read again when Home is made
+    // again, which cleared it before it was seen).
+    if (std::string said = take_home_said(); !said.empty()) {
+        message_ = std::move(said);  // a button's line Code could not run
+        show_state();
+    }
+}
+
+void HomeView::follow_play() {
+    // The play window's Run, while Home is shown: its build runs on the Run
+    // card here, and Code, which asked for it, is gone, so Home starts the
+    // window once the build is done and says what came of it. It once
+    // waited for Code, which never came back (Jesse, Dec 29: Play window
+    // "flashed and brought me back to home").
+    PlayWindow& play = PlayWindow::the();
+    if (!play.busy()) {
+        return;
+    }
+    std::string runner;
+    if (play.state() == PlayState::building) {
+        if (const auto shot = stage_.telegraph().snapshot(addresses::output)) {
+            runner.assign(reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size());
+        }
+    }
+    std::vector<PlayAnswer> answers;
+    std::string said = play.follow(runner, answers);
+    for (const PlayAnswer& answer : answers) {
+        said = answer.title + ": " + answer.text;  // the last says most
+    }
+    if (!said.empty()) {
+        message_ = std::move(said);
+        show_state();
+    }
+    if (play.busy()) {
+        request_frame_in(0.25);
     }
 }
 

@@ -98,7 +98,7 @@ int main() {
               "'; then echo '{\"sq\": 1, \"ok\": false, \"error\": {\"code\": \"no_campaign\", "
               "\"message\": \"no campaign in this workspace\"}}'; exit 0; fi\n"
               "echo '{\"sq\": 1, \"ok\": true, \"result\": {\"kind\": \"play\", \"action\": "
-              "\"start\", \"start\": {\"build\": {\"argv\": [\"true\"], \"title\": "
+              "\"start\", \"start\": {\"build\": {\"argv\": [\"/bin/true\"], \"title\": "
               "\"Building the game\"}}}}'\n");
     fs::permissions(bin / "sqide-test-game", fs::perms::owner_all);
     const std::string path = bin.string() + ":" + std::getenv("PATH");
@@ -113,6 +113,10 @@ int main() {
     window.frame(app);
     sqide::set_workspace_path(player.string());
     sqide::set_workspace_open(true);
+    // Opened as Workspaces opens it: Home's answer from the model (square
+    // need not be here; what it said is answer enough to run a build).
+    static_cast<void>(
+        app.stage.telegraph().do_(sqide::addresses::open, std::string_view(player.string())));
     sqide::go_home(app.stage);
     for (int i = 0; i < 4; ++i) {
         window.frame(app);
@@ -154,6 +158,20 @@ int main() {
     }
     CHECK(app.stage.showing<sqide::HomeScreen>());
     CHECK(!shows(app.stage, "SqideTestGameRun:"));
+    // The build done on Home's Run card, Home goes on to the window: here,
+    // with no Android to open it, it says why it did not open. It once
+    // stayed at the build for good, Code that asked for it being gone
+    // (Jesse, Dec 29: Play window "flashed and brought me back to home").
+    for (int i = 0; i < 600 && play.state() == sqide::PlayState::building; ++i) {
+        window.frame(app);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(play.state() != sqide::PlayState::building);
+    for (int i = 0; i < 300 && !shows(app.stage, "play window did not open"); ++i) {
+        window.frame(app);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(shows(app.stage, "play window did not open"));
     static_cast<void>(play.stop());
     for (int i = 0; i < 100 && play.busy(); ++i) {
         window.frame(app);

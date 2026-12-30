@@ -171,6 +171,9 @@ private:
     void key_buttons();
     void import_key();
     static void key_chosen(void* context, std::string_view path) noexcept;
+    /// The play window's Run followed while Home is shown (its build is on
+    /// the Run card): started once the build is done; what came of it said.
+    void follow_play();
     void read_output(std::string_view json);
     void run(std::size_t action);
     /// argv through the Runner, under the title; what it was kept, for when it ends.
