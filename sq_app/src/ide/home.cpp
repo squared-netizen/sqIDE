@@ -983,6 +983,9 @@ void HomeView::run(std::size_t action) {
     const Action b = buttons_[action];  // a copy: showing again replaces them
     if (b.does == Action::Does::plugin) {
         if (!b.argv.empty()) {
+            play_trace(std::format("Home: {} pressed (runs {}) in workspace {}", b.label,
+                                   b.argv.front(), path_),
+                       true);
             run_from_home(stage_, b.argv.front());  // Code runs it, as from Commands
         }
         return;
