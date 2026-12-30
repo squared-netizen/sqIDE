@@ -38,7 +38,8 @@ void refuse(ANativeActivity* activity, const std::string& play, const std::strin
 }
 
 /// The library the start file names; empty with `why` when it names none.
-std::string library_of(const std::string& start, std::string& why) {
+/// `orientation`: its "orientation", if any (test-play.md section 3).
+std::string library_of(const std::string& start, std::string& why, std::string& orientation) {
     std::ifstream in(start, std::ios::binary);
     if (!in) {
         why = "no start file at " + start + " (Run writes it)";
@@ -58,6 +59,11 @@ std::string library_of(const std::string& start, std::string& why) {
         why = "the start file's version is not 1, which this sqIDE reads";
         return {};
     }
+    if (const sq::data::JsonValue* way = parsed->find("orientation"); way != nullptr) {
+        if (const std::string* text = way->string_if(); text != nullptr) {
+            orientation = *text;
+        }
+    }
     const sq::data::JsonValue* library = parsed->find("library");
     const std::string* path = library != nullptr ? library->string_if() : nullptr;
     if (path == nullptr || path->empty() || path->front() != '/') {
@@ -65,6 +71,34 @@ std::string library_of(const std::string& start, std::string& why) {
         return {};
     }
     return *path;
+}
+
+/// The window held as the game's own is (its manifest's, through the start
+/// file): landscape or portrait, either way up; anything else, as Android
+/// likes. Asked before the game's first frame, on the UI thread, so the game
+/// starts the right way up (Jesse, Dec 30: the play window came up upright,
+/// the player is landscape).
+void hold_orientation(ANativeActivity* activity, const std::string& orientation) {
+    // ActivityInfo's SCREEN_ORIENTATION_SENSOR_LANDSCAPE and _SENSOR_PORTRAIT.
+    const int way = orientation == "landscape" ? 6 : orientation == "portrait" ? 7 : -2;
+    if (way == -2 || activity->env == nullptr) {
+        return;
+    }
+    JNIEnv* env = activity->env;
+    jclass type = env->GetObjectClass(activity->clazz);
+    jmethodID set =
+        type != nullptr ? env->GetMethodID(type, "setRequestedOrientation", "(I)V") : nullptr;
+    if (set != nullptr) {
+        env->CallVoidMethod(activity->clazz, set, static_cast<jint>(way));
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();  // the game starts all the same, as Android likes
+        __android_log_print(ANDROID_LOG_WARN, kTag, "could not hold the window %s",
+                            orientation.c_str());
+    }
+    if (type != nullptr) {
+        env->DeleteLocalRef(type);
+    }
 }
 
 }  // namespace
@@ -77,7 +111,8 @@ extern "C" JNIEXPORT void sqplay_on_create(ANativeActivity* activity, void* save
     mkdir(play.c_str(), 0700);
     std::remove((play + "/host.txt").c_str());
     std::string why;
-    const std::string path = library_of(play + "/start.json", why);
+    std::string orientation;
+    const std::string path = library_of(play + "/start.json", why, orientation);
     if (path.empty()) {
         refuse(activity, play, why);
         return;
@@ -104,6 +139,7 @@ extern "C" JNIEXPORT void sqplay_on_create(ANativeActivity* activity, void* save
                            sq::plugin::play_interface, sq::plugin::play_version));
         return;
     }
+    hold_orientation(activity, orientation);
     __android_log_print(ANDROID_LOG_INFO, kTag, "running %s", path.c_str());
     game->on_create(activity, saved_state, saved_state_size);
 }
