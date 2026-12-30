@@ -92,7 +92,7 @@ private:
     void rebuild();
     /// What the fields hold, into fields_.
     void keep_typed();
-    static void committed(void* context, sq::gui::TextField& field) noexcept;
+    void committed(sq::gui::TextField& field) noexcept;
 
     sq::Stage& stage_;
     Drawers drawers_;

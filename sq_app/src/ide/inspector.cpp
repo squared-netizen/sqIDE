@@ -4,6 +4,7 @@
 
 module sqide;
 
+import sq.function;
 import sqterm;
 import std;
 
@@ -201,7 +202,7 @@ void Inspector::build() {
             case Property::Kind::line: {
                 auto text = std::make_unique<sq::gui::TextField>();
                 text->set_select_on_focus(true);  // typing replaces what was there
-                text->set_on_commit(&Inspector::field_done, this);
+                text->set_on_commit(sq::bind_front<&Inspector::field_done>(this));
                 c.text = text.get();
                 if (p.options.empty()) {
                     control = std::move(text);
@@ -211,7 +212,7 @@ void Inspector::build() {
                 both->add_actor(std::move(text));
                 auto menu = std::make_unique<sq::gui::Choice>(p.shown.empty() ? p.options : p.shown,
                                                               sq::gui::Choice::none);
-                menu->set_on_change(&Inspector::suggested, this);
+                menu->set_on_change(sq::bind_front<&Inspector::suggested>(this));
                 c.suggestions = menu.get();
                 both->add_actor(std::move(menu));
                 control = std::move(both);
@@ -223,7 +224,7 @@ void Inspector::build() {
                     number->set_step(p.step);
                 }
                 number->set_drag_step(p.step > 0.0 ? p.step : 1.0);
-                number->set_on_change(&Inspector::stepped, this);
+                number->set_on_change(sq::bind_front<&Inspector::stepped>(this));
                 c.number = number.get();
                 control = std::move(number);
                 break;
@@ -231,7 +232,7 @@ void Inspector::build() {
             case Property::Kind::pick: {
                 auto pick = std::make_unique<sq::gui::Choice>(p.shown.empty() ? p.options : p.shown,
                                                               sq::gui::Choice::none);
-                pick->set_on_change(&Inspector::picked, this);
+                pick->set_on_change(sq::bind_front<&Inspector::picked>(this));
                 c.pick = pick.get();
                 control = std::move(pick);
                 break;
@@ -375,49 +376,45 @@ void Inspector::set_value(const std::string& key, const std::string& value) {
     }
 }
 
-void Inspector::field_done(void* context, sq::gui::TextField& field) {
-    auto& self = *static_cast<Inspector*>(context);
-    for (std::size_t i = 0; i < self.controls_.size(); ++i) {
-        if (self.controls_[i].text == &field) {
-            self.tell(i, field.text(), false);
+void Inspector::field_done(sq::gui::TextField& field) {
+    for (std::size_t i = 0; i < controls_.size(); ++i) {
+        if (controls_[i].text == &field) {
+            tell(i, field.text(), false);
             return;
         }
     }
 }
 
-void Inspector::suggested(void* context, sq::gui::Choice& choice, std::size_t index) {
-    auto& self = *static_cast<Inspector*>(context);
-    if (self.filling_ || index == sq::gui::Choice::none) {
+void Inspector::suggested(sq::gui::Choice& choice, std::size_t index) {
+    if (filling_ || index == sq::gui::Choice::none) {
         return;
     }
-    for (std::size_t i = 0; i < self.controls_.size(); ++i) {
-        if (self.controls_[i].suggestions == &choice) {
-            self.filling_ = true;
+    for (std::size_t i = 0; i < controls_.size(); ++i) {
+        if (controls_[i].suggestions == &choice) {
+            filling_ = true;
             choice.set_selected(sq::gui::Choice::none);  // a menu: nothing stays chosen
-            self.filling_ = false;
-            const std::string value = self.properties_[i].options[index];
-            self.controls_[i].text->set_text(value);
-            self.tell(i, value, false);
+            filling_ = false;
+            const std::string value = properties_[i].options[index];
+            controls_[i].text->set_text(value);
+            tell(i, value, false);
             return;
         }
     }
 }
 
-void Inspector::picked(void* context, sq::gui::Choice& choice, std::size_t index) {
-    auto& self = *static_cast<Inspector*>(context);
-    for (std::size_t i = 0; i < self.controls_.size(); ++i) {
-        if (self.controls_[i].pick == &choice && index < self.properties_[i].options.size()) {
-            self.tell(i, self.properties_[i].options[index], false);
+void Inspector::picked(sq::gui::Choice& choice, std::size_t index) {
+    for (std::size_t i = 0; i < controls_.size(); ++i) {
+        if (controls_[i].pick == &choice && index < properties_[i].options.size()) {
+            tell(i, properties_[i].options[index], false);
             return;
         }
     }
 }
 
-void Inspector::stepped(void* context, sq::gui::NumberField& field, double value) {
-    auto& self = *static_cast<Inspector*>(context);
-    for (std::size_t i = 0; i < self.controls_.size(); ++i) {
-        if (self.controls_[i].number == &field) {
-            self.tell(i, number_text(value), true);
+void Inspector::stepped(sq::gui::NumberField& field, double value) {
+    for (std::size_t i = 0; i < controls_.size(); ++i) {
+        if (controls_[i].number == &field) {
+            tell(i, number_text(value), true);
             return;
         }
     }

@@ -465,6 +465,8 @@ public:
                float stage_y) const override;
 
     bool pointer_event(const sq::gui::PointerEvent& event) override;
+    /// Lines back from the newest, as a finger scrolled it.
+    [[nodiscard]] std::int64_t scrolled_back() const noexcept { return scrolled_; }
     /// A pinch scales the font, not the UI (12.6b), as Termux's does.
     bool pinch(const sq::gui::PinchEvent& event) override;
     bool key_down(sq::app::Key key, sq::app::KeyModifiers modifiers) override;
@@ -525,10 +527,10 @@ private:
     /// A session's menu, a popup; renaming, a field for its name.
     void open_menu(std::size_t session, bool renaming);
     void close_menu() noexcept;
-    static void menu_closed(void* context) noexcept;
+    void menu_closed() noexcept;
     /// The name typed, sent (term.rename_session), the menu closed.
     void save_rename();
-    static void rename_committed(void* context, sq::gui::TextField& field) noexcept;
+    void rename_committed(sq::gui::TextField& field) noexcept;
     std::optional<std::size_t> rename_soon_;  ///< Rename tapped: its field opens in act
     bool save_soon_ = false;                  ///< Enter in the field: saved in act
     void layout(sq::gui::Painter& painter, const sq::gui::Skin& skin) override;

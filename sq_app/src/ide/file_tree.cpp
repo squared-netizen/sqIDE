@@ -4,6 +4,7 @@
 
 module sqide;
 
+import sq.function;
 import sqterm;
 import sq.dialogs;
 import std;
@@ -22,7 +23,7 @@ std::string import_said;
 /// Moves on when something changed the folders from outside a tree's own taps.
 std::uint64_t folders_changed = 0;
 
-void imported(void* /*context*/, std::string_view path) noexcept {
+void imported(std::string_view path) noexcept {
     if (path.empty() || import_into.empty()) {
         return;  // cancelled
     }
@@ -46,10 +47,6 @@ constexpr float most_height = 520.0F;
 const std::vector<std::string> file_buttons{"Open", "Copy path", "Rename", "More\u2026"};
 const std::vector<std::string> folder_buttons{"New file", "New folder", "Import\u2026",
                                               "More\u2026"};
-
-sq::gui::DrawablePtr stage_icon(void* stage, std::string_view name) {
-    return static_cast<sq::Stage*>(stage)->icon_named(name);
-}
 
 }  // namespace
 
@@ -102,16 +99,15 @@ void FileTree::make_view() {
     options.compact = compact_;
     options.file_actions = file_buttons;
     options.folder_actions = folder_buttons;
-    options.icons = &stage_icon;
-    options.icons_context = &stage_;
+    options.icons = sq::bind_front<&sq::Stage::icon_named>(&stage_);
     for (const std::string& folder : opened_folders) {
         if (folder.starts_with(root_)) {
             options.open.push_back(folder);
         }
     }
     auto view = std::make_unique<sq::FilesView>(std::move(options));
-    view->set_on_action(&FileTree::action, this);
-    view->set_on_open(&FileTree::opened, this);
+    view->set_on_action(sq::bind_front<&FileTree::action>(this));
+    view->set_on_open(sq::bind_front<&FileTree::opened>(this));
     view_ = view.get();
     static_cast<void>(column_->add(std::move(view), 1.0F));
     if (!reveal_.empty()) {
@@ -173,40 +169,37 @@ void FileTree::act(double delta_seconds) {
     sq::gui::Widget::act(delta_seconds);
 }
 
-void FileTree::opened(void* context, sq::FilesView& /*view*/, std::string_view path) noexcept {
-    auto& self = *static_cast<FileTree*>(context);
-    if (self.open_) {
-        self.open_(std::string(path));
+void FileTree::opened(sq::FilesView& /*view*/, std::string_view path) noexcept {
+    if (open_) {
+        open_(std::string(path));
     }
 }
 
-void FileTree::action(void* context, sq::FilesView& view, std::string_view path,
-                      std::size_t index) noexcept {
-    auto& self = *static_cast<FileTree*>(context);
+void FileTree::action(sq::FilesView& view, std::string_view path, std::size_t index) noexcept {
     const bool folder = view.chosen_folder();
-    self.held_path_ = std::string(path);
-    self.held_folder_ = folder;
+    held_path_ = std::string(path);
+    held_folder_ = folder;
     if (index + 1 == (folder ? folder_buttons : file_buttons).size()) {
         // More…: the menu, where the card is.
         if (const sq::gui::Card* card = view.card_of(path)) {
             const sq::gui::Rectangle at = sq::gui::root_bounds(*card);
-            self.ask(self.held_path_, folder, at.x + (at.width / 2.0F), at.y + (at.height / 2.0F));
+            ask(held_path_, folder, at.x + (at.width / 2.0F), at.y + (at.height / 2.0F));
         }
         return;
     }
     static constexpr std::array<std::uint32_t, 3> files{std::uint32_t{0}, copy_path, rename_it};
     static constexpr std::array<std::uint32_t, 3> folders{new_file, new_folder, import_file};
     if (!folder && index == 0) {
-        if (self.open_) {
-            self.open_(self.held_path_);
+        if (open_) {
+            open_(held_path_);
         }
         return;
     }
     const auto ids = folder ? folders : files;
-    self.held_x_ = 0.0F;
-    self.held_y_ = 0.0F;
-    self.chosen_ = ids.at(index);  // done in act, as the menu's choices are
-    self.request_frame();
+    held_x_ = 0.0F;
+    held_y_ = 0.0F;
+    chosen_ = ids.at(index);  // done in act, as the menu's choices are
+    request_frame();
 }
 
 void FileTree::ask(const std::string& path, bool folder, float root_x, float root_y) {
@@ -235,16 +228,14 @@ void FileTree::open_menu(std::unique_ptr<sq::gui::ContextMenu> menu) {
     if (menu_ != nullptr) {
         menu_->close();  // from act, never a tap: gone at once
     }
-    menu->set_on_choose(&FileTree::chosen, this);
-    menu_ = sq::gui::ContextMenu::open(
-        std::move(menu), *this, held_x_, held_y_,
-        [](void* context) noexcept { static_cast<FileTree*>(context)->menu_ = nullptr; }, this);
+    menu->set_on_choose(sq::bind_front<&FileTree::chosen>(this));
+    menu_ = sq::gui::ContextMenu::open(std::move(menu), *this, held_x_, held_y_,
+                                       [this] { menu_ = nullptr; });
 }
 
-void FileTree::chosen(void* context, std::uint32_t id) {
-    auto& self = *static_cast<FileTree*>(context);
-    self.chosen_ = id;
-    self.request_frame();
+void FileTree::chosen(std::uint32_t id) {
+    chosen_ = id;
+    request_frame();
 }
 
 void FileTree::choose(std::uint32_t id) {
@@ -293,7 +284,7 @@ void FileTree::choose(std::uint32_t id) {
             options.mode = sq::FileDialogMode::open;
             options.title = "Import into " + std::filesystem::path(where).filename().string();
             options.folder = sq::FileDialog::shared_folder(stage_);
-            options.chosen = &imported;
+            options.chosen = imported;
             static_cast<void>(sq::FileDialog::show(stage_, std::move(options)));
             break;
         }
@@ -346,7 +337,7 @@ void FileTree::choose(std::uint32_t id) {
 }
 
 void FileTree::ask_name(std::string title, std::string start,
-                        std::function<void(const std::string& name)> then) {
+                        sq::Callback<void(const std::string& name)> then) {
     auto sheet = std::make_unique<sq::gui::Sheet>();
     sheet->set_title(title);
     sheet->body()
@@ -356,20 +347,19 @@ void FileTree::ask_name(std::string title, std::string start,
         .pad(4.0F);
     sheet->add_action(0, "OK");
     sheet->add_close("Cancel");
-    sheet->set_on_run(&FileTree::named, this);
+    sheet->set_on_run(sq::bind_front<&FileTree::named>(this));
     name_then_ = std::move(then);
     static_cast<void>(sheets_.open(std::move(sheet), *this));  // the last one closes
 }
 
-void FileTree::named(void* context, sq::gui::Sheet& sheet, std::uint32_t /*id*/) {
-    auto& self = *static_cast<FileTree*>(context);
+void FileTree::named(sq::gui::Sheet& sheet, std::uint32_t /*id*/) {
     // A name, not a path: no '/', not "." or "..".
     const std::string name = sheet.field() != nullptr ? sheet.field()->text() : std::string();
     if (name.empty() || name.find('/') != std::string::npos || name == "." || name == ".." ||
-        !self.name_then_) {
+        !name_then_) {
         return;
     }
-    const std::function<void(const std::string&)> then = self.name_then_;  // it may ask again
+    const sq::Callback<void(const std::string&)> then = name_then_;  // it may ask again
     then(name);
 }
 

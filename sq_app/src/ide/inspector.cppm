@@ -92,10 +92,10 @@ private:
     void build();
     void fill();
     void tell(std::size_t i, std::string value, bool typing);
-    static void field_done(void* context, sq::gui::TextField& field);
-    static void suggested(void* context, sq::gui::Choice& choice, std::size_t index);
-    static void picked(void* context, sq::gui::Choice& choice, std::size_t index);
-    static void stepped(void* context, sq::gui::NumberField& field, double value);
+    void field_done(sq::gui::TextField& field);
+    void suggested(sq::gui::Choice& choice, std::size_t index);
+    void picked(sq::gui::Choice& choice, std::size_t index);
+    void stepped(sq::gui::NumberField& field, double value);
 
     Hooks hooks_;
     std::string subject_;

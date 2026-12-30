@@ -31,6 +31,7 @@
 
 export module sqide:native_code;
 
+import sq.function;
 import sqterm;
 import :ui;
 import :play;
@@ -118,9 +119,9 @@ void end_nvim(sq::nvim::NvimClient& nvim, bool save);
 /// changes or a terminal's job.
 struct GridNvims {
     /// The workspaces whose grid view nvim is still running.
-    std::function<std::vector<std::string>()> running;
+    sq::Callback<std::vector<std::string>()> running;
     /// One ended (end_nvim): written first (`save`), else dropped.
-    std::function<void(const std::string& workspace, bool save)> end;
+    sq::Callback<void(const std::string& workspace, bool save)> end;
 };
 
 /// `workspace`'s native Code helpers stopped, as Code goes to another
@@ -211,7 +212,7 @@ private:
     [[nodiscard]] bool takes_arguments(std::string_view name) const;
     /// The question about the grid view's nvims still running (`grid_`).
     void ask_grid();
-    static void grid_chosen(void* context, std::uint32_t id);
+    void grid_chosen(std::uint32_t id);
     /// Go to line: a sheet asking which line (1 to the last), the caret put
     /// at its start (with Vim keys, nvim's `<n>G`).
     void go_to_line();
@@ -276,18 +277,18 @@ private:
     void set_depth(std::size_t depth);
     /// Which depth: a menu under (`root_x`, `root_y`), a choice there set_depth's.
     void ask_depth(float root_x, float root_y);
-    static void depth_chosen(void* context, std::uint32_t id);
+    void depth_chosen(std::uint32_t id);
     /// Tab `index` held at (`root_x`, `root_y`): what to close, in a context menu there.
     void ask_close(std::size_t index, float root_x, float root_y);
     /// A close chosen in that menu, for the file held.
-    static void close_chosen(void* context, std::uint32_t id);
+    void close_chosen(std::uint32_t id);
     /// The open files `keep` says no to, closed; when any has unsaved
     /// changes, asked first (at the next frame, in a menu at `x`, `y`).
-    void close_files(const std::function<bool(std::size_t)>& keep, float x, float y);
+    void close_files(sq::FunctionRef<bool(std::size_t)> keep, float x, float y);
     /// Save and close, Close without saving, or Cancel: for the files in `closing_`.
     void ask_unsaved();
     /// What was chosen in that menu.
-    static void unsaved_chosen(void* context, std::uint32_t id);
+    void unsaved_chosen(std::uint32_t id);
     /// The open files looked at on the disk (every second): one changed
     /// outside Code is read again when it has no edits here, and when it has,
     /// said, and a save asks first (Vim keys: nvim's :checktime, nvim asks).
@@ -299,7 +300,7 @@ private:
     /// the fingers have rested half a second.
     void follow_font(double delta_seconds);
     /// What was chosen in that menu.
-    static void disk_chosen(void* context, std::uint32_t id);
+    void disk_chosen(std::uint32_t id);
     /// `said` in the status line over the tabs (empty: the line hidden).
     void show_status(const std::string& said);
     /// The symbol row's buttons, made once.
@@ -456,7 +457,7 @@ private:
     /// `sheet` with a Close action, open.
     void show_closable(std::unique_ptr<sq::gui::Sheet> sheet);
     /// An action of the sheet open: what it does, with what its fields hold.
-    static void sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id);
+    void sheet_ran(sq::gui::Sheet& sheet, std::uint32_t id);
     /// The sheet open, closed.
     void close_sheet();
     /// git asked `what` about the shown workspace (Git's git.ask): "status",
@@ -507,6 +508,7 @@ private:
     public:
         explicit Line(NativeCode& code) noexcept : code_(code) {}
         void ask(std::string_view line) override;
+        [[nodiscard]] bool has_nvim() const noexcept override;
         [[nodiscard]] std::optional<std::vector<std::string>> matches() override;
         void run(std::string_view line) override;
 
@@ -682,7 +684,7 @@ private:
     void close_health();
     void follow_health();
     /// Back, asked first (Stage::take_back): the Health tab closed, if open.
-    static bool took_back(void* context) noexcept;
+    bool took_back() noexcept;
     /// Loads sqterm's sqplugin-hello library from the prefix through
     /// sq.plugin and shows its answer (:SqPluginTryLoad): its id and its
     /// greeting, a later interface asked for by name (plugin Sprint 3).
@@ -802,7 +804,7 @@ private:
     /// selects and copies, and sends a paste to nvim.
     sq::gui::TextField* cmdline_ = nullptr;
     /// A paste from the command line's menu, sent to nvim as typed.
-    static void cmdline_pasted(void* context, sq::gui::TextField& field, std::string_view text);
+    static void cmdline_pasted(sq::gui::TextField& field, std::string_view text);
     std::int64_t completion_asked_ = 0;
     std::int64_t completion_shown_ = 0;
     std::string completion_word_;

@@ -8,6 +8,7 @@ module;
 
 module sqide;
 
+import sq.function;
 import sqterm;
 import sq.code;
 import sq.data;
@@ -586,9 +587,9 @@ void sync_file(sq::Stage& stage, const std::string& workspace, OpenFiles& open, 
     }
     file.sync = std::make_unique<Sync>(Sync{.lsp = lsp, .workspace = workspace, .path = file.path});
     file.text->set_on_edit(
-        [](void* context, sq::gui::TextPosition from, sq::gui::TextPosition to,
-           std::string_view text) noexcept {
-            const auto& sync = *static_cast<Sync*>(context);
+        [kept = file.sync.get()](sq::gui::TextPosition from, sq::gui::TextPosition to,
+                                 std::string_view text) {
+            const Sync& sync = *kept;
             if (sync.lsp != nullptr) {
                 sync.lsp->change(sync.path, from, to, text);
             }
@@ -601,8 +602,7 @@ void sync_file(sq::Stage& stage, const std::string& workspace, OpenFiles& open, 
                 follow_edit(marks->second, from, to, text)) {
                 ++debug->second.generation;
             }
-        },
-        file.sync.get());
+        });
 }
 
 /// `file` has a language server following its edits.
@@ -613,7 +613,7 @@ void sync_file(sq::Stage& stage, const std::string& workspace, OpenFiles& open, 
 /// `file` no longer the language server's (closed, renamed, deleted).
 void unsync_file(OpenFile& file) {
     if (file.sync != nullptr) {
-        file.text->set_on_edit(nullptr, nullptr);
+        file.text->set_on_edit(nullptr);
         if (file.sync->lsp != nullptr) {
             file.sync->lsp->close(file.sync->path);
         }
@@ -670,16 +670,14 @@ void unsync_file(OpenFile& file) {
     }
     // nvim's edits and writes of the files not shown (:wall, :bufdo, a
     // rename across files) reach their own texts, found as they come.
-    vim->set_text_for(
-        [](void* context, std::string_view path) noexcept -> sq::code::EditText* {
-            for (OpenFile& each : static_cast<OpenFiles*>(context)->files) {
-                if (each.path == path) {
-                    return each.text.get();
-                }
+    vim->set_text_for([&open](std::string_view path) -> sq::code::EditText* {
+        for (OpenFile& each : open.files) {
+            if (each.path == path) {
+                return each.text.get();
             }
-            return nullptr;
-        },
-        &open);
+        }
+        return nullptr;
+    });
     // The new sink made before the old one goes, so the view never finds
     // the new at the old one's address and takes it for the one it has.
     auto sink = std::make_unique<VimSink>(*vim);
@@ -706,7 +704,7 @@ void unsync_file(OpenFile& file) {
 
 /// The open files `keep` says no to, closed (their edits with them). With
 /// Vim keys their buffers are wiped too, so a file opened again is the disk's.
-void close_where(const std::function<bool(std::size_t)>& keep) {
+void close_where(sq::FunctionRef<bool(std::size_t)> keep) {
     OpenFiles* open = current();
     if (open == nullptr) {
         return;
@@ -1011,42 +1009,24 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     }
     auto view = std::make_unique<sq::code::CodeView>();
     view->set_font_size(font_units_ * static_cast<float>(font_percent_) / 100.0F);
-    view->set_on_zoom(
-        [](void* context, float size) noexcept {
-            auto& self = *static_cast<NativeCode*>(context);
-            self.zoom_size_ = size;
-            self.zoom_wait_ = 0.0;
-        },
-        this);
-    view->set_on_change(
-        [](void* context, sq::code::CodeView& /*view*/) noexcept {
-            auto& self = *static_cast<NativeCode*>(context);
-            self.idle_ = 0.0;
-            self.typed_ = 0.0;
-        },
-        this);
+    view->set_on_zoom([this](float size) {
+        auto& self = *this;
+        self.zoom_size_ = size;
+        self.zoom_wait_ = 0.0;
+    });
+    view->set_on_change([this](sq::code::CodeView& /*view*/) {
+        auto& self = *this;
+        self.idle_ = 0.0;
+        self.typed_ = 0.0;
+    });
     view->set_on_diagnostic(
-        [](void* context, sq::code::CodeView& /*view*/, std::size_t line) noexcept {
-            static_cast<NativeCode*>(context)->show_problems(line);
-        },
-        this);
-    view->set_on_save(
-        [](void* context, sq::code::CodeView& /*view*/) noexcept {
-            static_cast<NativeCode*>(context)->save();
-        },
-        this);
+        [this](sq::code::CodeView& /*view*/, std::size_t line) { show_problems(line); });
+    view->set_on_save([this](sq::code::CodeView& /*view*/) { save(); });
     // A tap on a line's number: a breakpoint there, or not.
     view->set_on_gutter(
-        [](void* context, sq::code::CodeView& /*view*/, std::size_t line) noexcept {
-            static_cast<NativeCode*>(context)->toggle_breakpoint(line);
-        },
-        this);
+        [this](sq::code::CodeView& /*view*/, std::size_t line) { toggle_breakpoint(line); });
     // Alt+l over the ghost text: the best completion put in.
-    view->set_on_ghost_taken(
-        [](void* context, sq::code::CodeView& /*view*/) noexcept {
-            static_cast<NativeCode*>(context)->pick_completion(0);
-        },
-        this);
+    view->set_on_ghost_taken([this](sq::code::CodeView& /*view*/) { pick_completion(0); });
     view->set_clipboard(stage_.clipboard());
     view_ = &static_cast<sq::code::CodeView&>(add_actor(std::move(view)));
     auto pane = std::make_unique<sq::gui::MarginContainer>();
@@ -1056,11 +1036,7 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     tabs_ = &static_cast<Scroller&>(add_actor(std::move(strip)));
     auto list = std::make_unique<CompletionList>();
     list->set_visible(false);
-    list->set_on_pick(
-        [](void* context, std::size_t index) noexcept {
-            static_cast<NativeCode*>(context)->pick_completion(index);
-        },
-        this);
+    list->set_on_pick([this](std::size_t index) { pick_completion(index); });
     completions_ = &static_cast<CompletionList&>(add_actor(std::move(list)));
     // Why a command was refused, a plugin's news: whole and copyable.
     auto status = message_text(stage);
@@ -1070,7 +1046,7 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     cmdline->set_read_only(true);
     cmdline->set_caret_shown(true);
     cmdline->set_clipboard(stage.clipboard());
-    cmdline->set_on_paste(&NativeCode::cmdline_pasted, nullptr);
+    cmdline->set_on_paste(cmdline_pasted);
     cmdline->set_visible(false);
     cmdline_ = &static_cast<sq::gui::TextField&>(add_actor(std::move(cmdline)));
     make_symbols();
@@ -1098,7 +1074,7 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     auto health = std::make_unique<Scroller>(Scroller::Axis::y);
     health->set_visible(false);
     health_pane_ = &static_cast<Scroller&>(add_actor(std::move(health)));
-    stage_.take_back(&NativeCode::took_back, this);  // the Health tab closes first
+    stage_.take_back(sq::bind_front<&NativeCode::took_back>(this));  // the Health tab closes first
     // The right drawer: the open workspace's card alone (Drawers); the
     // Commands panel is the left drawer's, as on every screen (ask_code).
     drawers_.set(screen_items(stage_), std::vector<Item>{});
@@ -1121,7 +1097,7 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
 }
 
 NativeCode::~NativeCode() {
-    stage_.take_back(nullptr, nullptr);
+    stage_.take_back(nullptr);
     if (!plugin_runs_.empty()) {
         // Code went while a plugin's call was out: its answer is not acted on.
         play_trace(
@@ -1940,17 +1916,11 @@ bool NativeCode::fill_problems(sq::gui::Table& into) {
                 place + "  " + std::string(severity_name(p.severity)) + ": " + p.message +
                 (fixable ? "  +fix" : ""));
             text->set_clipboard(stage_.clipboard());
-            text->set_on_tap(
-                [](void* context, sq::gui::SelectableText& tapped, std::size_t offset) noexcept {
-                    static_cast<NativeCode*>(context)->problem_tapped(tapped, offset);
-                },
-                this);
-            text->set_on_copy(
-                [](void* context, sq::gui::SelectableText& /*text*/,
-                   std::string_view /*copied*/) noexcept {
-                    static_cast<NativeCode*>(context)->text_copied();
-                },
-                this);
+            text->set_on_tap([this](sq::gui::SelectableText& tapped, std::size_t offset) {
+                problem_tapped(tapped, offset);
+            });
+            text->set_on_copy([this](sq::gui::SelectableText& /*text*/,
+                                     std::string_view /*copied*/) { text_copied(); });
             problem_rows_.push_back({.text = text.get(),
                                      .path = p.path,
                                      .line = p.line,
@@ -2074,7 +2044,7 @@ void NativeCode::follow_fixes() {
 std::unique_ptr<sq::gui::Sheet> NativeCode::new_sheet(std::string_view title) {
     auto sheet = std::make_unique<sq::gui::Sheet>();
     sheet->set_title(title);
-    sheet->set_on_run(&NativeCode::sheet_ran, this);
+    sheet->set_on_run(sq::bind_front<&NativeCode::sheet_ran>(this));
     return sheet;
 }
 
@@ -2092,30 +2062,29 @@ void NativeCode::close_sheet() {
     sheets_.close();
 }
 
-void NativeCode::sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id) {
-    auto& self = *static_cast<NativeCode*>(context);
+void NativeCode::sheet_ran(sq::gui::Sheet& sheet, std::uint32_t id) {
     // The sheet is there until this returns (then gone, unless the action
     // stays): its field is read here; a sheet opened here stays.
     sq::gui::TextField* field = sheet.field();
     const std::string typed = field != nullptr ? field->text() : std::string();
     switch (static_cast<SheetAction>(id)) {
         case preview_replace_action: {
-            if (self.replace_what_ == nullptr || self.replace_with_ == nullptr) {
+            if (replace_what_ == nullptr || replace_with_ == nullptr) {
                 return;
             }
-            std::string what = self.replace_what_->text();
-            std::string with = self.replace_with_->text();
-            self.replace_what_ = nullptr;
-            self.replace_with_ = nullptr;
-            self.plan_replace(std::move(what), std::move(with), self.find_pattern_);
+            std::string what = replace_what_->text();
+            std::string with = replace_with_->text();
+            replace_what_ = nullptr;
+            replace_with_ = nullptr;
+            plan_replace(std::move(what), std::move(with), find_pattern_);
             return;
         }
         case apply_replace_action:
-            self.apply_replace();
+            apply_replace();
             return;
         case preview_refactor_action:
             if (typed.find_first_not_of(" \t") != std::string::npos) {
-                self.refactor(typed);
+                refactor(typed);
             }
             return;
         case rename_action: {
@@ -2125,19 +2094,19 @@ void NativeCode::sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t i
                 !served(*shown)) {
                 return;
             }
-            self.asked_text_ = shown->text.get();
-            self.asked_version_ = shown->text->version();
-            self.rename_asked_ = files->lsp->rename(shown->path, self.rename_at_, typed);
+            asked_text_ = shown->text.get();
+            asked_version_ = shown->text->version();
+            rename_asked_ = files->lsp->rename(shown->path, rename_at_, typed);
             return;
         }
         case symbol_action:
             if (OpenFiles* files = current();
                 !typed.empty() && files != nullptr && files->lsp != nullptr) {
-                self.symbols_asked_ = files->lsp->find_symbols(typed);
+                symbols_asked_ = files->lsp->find_symbols(typed);
             }
             return;
         case line_action: {
-            const sq::gui::TextModel* model = self.view_->model();
+            const sq::gui::TextModel* model = view_->model();
             if (model == nullptr) {
                 return;
             }
@@ -2154,32 +2123,32 @@ void NativeCode::sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t i
                 }
             }
             line = std::min(line, model->line_count());
-            if (line != 0 && !self.vim_keys(std::to_string(line) + "G")) {
-                self.view_->set_caret({line - 1, 0});
+            if (line != 0 && !vim_keys(std::to_string(line) + "G")) {
+                view_->set_caret({line - 1, 0});
             }
             return;
         }
         case commit_action:
             if (typed.empty()) {
-                self.show_note("Not committed", "A commit needs a message.");
+                show_note("Not committed", "A commit needs a message.");
                 return;
             }
-            self.save_all();  // what is shown is committed
-            self.ask_git("commit", {}, false, typed);
+            save_all();  // what is shown is committed
+            ask_git("commit", {}, false, typed);
             return;
         case commit_all_action:
-            self.ask_commit();
+            ask_commit();
             return;
         case history_action:
-            self.ask_git("log");
+            ask_git("log");
             return;
         case breakpoint_action:
-            self.toggle_breakpoint(self.problems_line_);
+            toggle_breakpoint(problems_line_);
             return;
         case next_action:
         case previous_action:
-            if (self.find_said_ != nullptr) {
-                self.find_next(typed, id == previous_action, *self.find_said_);
+            if (find_said_ != nullptr) {
+                find_next(typed, id == previous_action, *find_said_);
             }
             return;
     }
@@ -2634,8 +2603,7 @@ vim.keymap.set({ 'i', 's' }, '<M-h>', jump(-1, '<M-h>'), { expr = true })
     status_vim_ = vim;  // after show_status, which forgets it
 }
 
-void NativeCode::cmdline_pasted(void* /*context*/, sq::gui::TextField& /*field*/,
-                                std::string_view text) {
+void NativeCode::cmdline_pasted(sq::gui::TextField& /*field*/, std::string_view text) {
     OpenFiles* files = current();
     if (files == nullptr || files->vim == nullptr || text.empty()) {
         return;
@@ -3000,12 +2968,8 @@ void NativeCode::show_problems(std::size_t line) {
         auto message =
             std::make_unique<sq::gui::SelectableText>(std::string(kind) + ": " + d.message);
         message->set_clipboard(stage_.clipboard());
-        message->set_on_copy(
-            [](void* context, sq::gui::SelectableText& /*text*/,
-               std::string_view /*copied*/) noexcept {
-                static_cast<NativeCode*>(context)->text_copied();
-            },
-            this);
+        message->set_on_copy([this](sq::gui::SelectableText& /*text*/,
+                                    std::string_view /*copied*/) { text_copied(); });
         sheet->body().add(std::move(message)).fill_x().grow_x().pad(4.0F);
         sheet->body().row();
         // Its fixes, as clangd sent them: a tap makes one at once (u undoes it).
@@ -3359,7 +3323,7 @@ void NativeCode::show_debug_output() {
 void NativeCode::make_debug_row() {
     auto row = std::make_unique<sq::gui::Table>();
     const sq::gui::Insets gap{.left = 2.0F, .top = 4.0F, .right = 2.0F, .bottom = 4.0F};
-    const auto add = [&](std::string label, std::string_view icon, std::function<void()> does) {
+    const auto add = [&](std::string label, std::string_view icon, sq::Callback<void()> does) {
         auto button = std::make_unique<sq::gui::Button>(std::move(label), std::move(does));
         if (sq::gui::DrawablePtr drawn = icon_for(&stage_, icon)) {
             button->set_text({});
@@ -3892,12 +3856,11 @@ void NativeCode::follow_health() {
     invalidate_layout();
 }
 
-bool NativeCode::took_back(void* context) noexcept {
-    auto& self = *static_cast<NativeCode*>(context);
-    if (!self.health_open_) {
+bool NativeCode::took_back() noexcept {
+    if (!health_open_) {
         return false;
     }
-    self.close_health();  // back to what was there before it
+    close_health();  // back to what was there before it
     return true;
 }
 
@@ -4159,14 +4122,14 @@ bool NativeCode::run_command(std::string_view name, std::string_view args) {
     }
     // Copied first: a command may change commands_.
     if (at->with_args) {
-        const std::function<void(std::string_view)> run = at->with_args;
+        const sq::Callback<void(std::string_view)> run = at->with_args;
         run(args);
         return true;
     }
     if (!at->run || !args.empty()) {
         return false;  // as nvim: a command that takes none, given some
     }
-    const std::function<void()> run = at->run;
+    const sq::Callback<void()> run = at->run;
     run();
     return true;
 }
@@ -5191,6 +5154,11 @@ vim.cmd('normal! cgn' .. with)
     find_said_ = said;
 }
 
+bool NativeCode::Line::has_nvim() const noexcept {
+    const OpenFiles* files = current();
+    return files != nullptr && files->vim != nullptr;
+}
+
 void NativeCode::Line::ask(std::string_view line) {
     ready_.reset();
     asked_of_ = nullptr;
@@ -5418,7 +5386,7 @@ void NativeCode::ask_close(std::size_t index, float root_x, float root_y) {
     menu->add(close_others, "Close others", {},
               {.disabled = files->files.size() < 2, .danger = others_modified}, 'o');
     menu->add(close_all, "Close all", {}, {.danger = modified || others_modified}, 'a');
-    menu->set_on_choose(&NativeCode::close_chosen, this);
+    menu->set_on_choose(sq::bind_front<&NativeCode::close_chosen>(this));
     // By path, not index: what is open may change while the menu is.
     tab_held_ = file.path;
     if (tab_menu_ != nullptr) {
@@ -5427,21 +5395,18 @@ void NativeCode::ask_close(std::size_t index, float root_x, float root_y) {
     const sq::gui::Rectangle at = sq::gui::root_bounds(*this);
     held_x_ = root_x - at.x;
     held_y_ = root_y - at.y;
-    tab_menu_ = sq::gui::ContextMenu::open(
-        std::move(menu), *this, held_x_, held_y_,
-        [](void* context) noexcept { static_cast<NativeCode*>(context)->tab_menu_ = nullptr; },
-        this);
+    tab_menu_ = sq::gui::ContextMenu::open(std::move(menu), *this, held_x_, held_y_,
+                                           [this] { tab_menu_ = nullptr; });
 }
 
-void NativeCode::close_chosen(void* context, std::uint32_t id) {
-    auto& self = *static_cast<NativeCode*>(context);
+void NativeCode::close_chosen(std::uint32_t id) {
     const OpenFiles* files = current();
     if (files == nullptr) {
         return;
     }
     std::size_t index = files->files.size();
     for (std::size_t i = 0; i < files->files.size(); ++i) {
-        if (files->files[i].path == self.tab_held_) {
+        if (files->files[i].path == tab_held_) {
             index = i;
         }
     }
@@ -5452,22 +5417,20 @@ void NativeCode::close_chosen(void* context, std::uint32_t id) {
     // others), none (Close all). The tabs are made again in act.
     switch (id) {
         case close_this:
-            self.close_files([index](std::size_t i) { return i != index; }, self.held_x_,
-                             self.held_y_);
+            close_files([index](std::size_t i) { return i != index; }, held_x_, held_y_);
             break;
         case close_others:
-            self.close_files([index](std::size_t i) { return i == index; }, self.held_x_,
-                             self.held_y_);
+            close_files([index](std::size_t i) { return i == index; }, held_x_, held_y_);
             break;
         case close_all:
-            self.close_files([](std::size_t /*i*/) { return false; }, self.held_x_, self.held_y_);
+            close_files([](std::size_t /*i*/) { return false; }, held_x_, held_y_);
             break;
         default:
             break;
     }
 }
 
-void NativeCode::close_files(const std::function<bool(std::size_t)>& keep, float x, float y) {
+void NativeCode::close_files(sq::FunctionRef<bool(std::size_t)> keep, float x, float y) {
     const OpenFiles* files = current();
     if (files == nullptr) {
         return;
@@ -5517,14 +5480,12 @@ void NativeCode::ask_unsaved() {
     menu->add(save_close, "Save and close", {}, {}, 's');
     menu->add(discard, "Close without saving", {}, {.danger = true}, 'd');
     menu->add(keep_open, "Cancel", {}, {}, 'n');
-    menu->set_on_choose(&NativeCode::unsaved_chosen, this);
+    menu->set_on_choose(sq::bind_front<&NativeCode::unsaved_chosen>(this));
     if (unsaved_menu_ != nullptr) {
         unsaved_menu_->close();
     }
-    unsaved_menu_ = sq::gui::ContextMenu::open(
-        std::move(menu), *this, ask_x_, ask_y_,
-        [](void* context) noexcept { static_cast<NativeCode*>(context)->unsaved_menu_ = nullptr; },
-        this);
+    unsaved_menu_ = sq::gui::ContextMenu::open(std::move(menu), *this, ask_x_, ask_y_,
+                                               [this] { unsaved_menu_ = nullptr; });
 }
 
 void NativeCode::ask_grid() {
@@ -5543,40 +5504,36 @@ void NativeCode::ask_grid() {
     menu->add(save_close, "Save and quit it", {}, {}, 's');
     menu->add(discard, "Quit without saving", {}, {.danger = true}, 'd');
     menu->add(keep_open, "Keep it running", {}, {}, 'n');
-    menu->set_on_choose(&NativeCode::grid_chosen, this);
+    menu->set_on_choose(sq::bind_front<&NativeCode::grid_chosen>(this));
     if (grid_menu_ != nullptr) {
         grid_menu_->close();
     }
-    grid_menu_ = sq::gui::ContextMenu::open(
-        std::move(menu), *this, width() / 2.0F, height() / 2.0F,
-        [](void* context) noexcept { static_cast<NativeCode*>(context)->grid_menu_ = nullptr; },
-        this);
+    grid_menu_ = sq::gui::ContextMenu::open(std::move(menu), *this, width() / 2.0F, height() / 2.0F,
+                                            [this] { grid_menu_ = nullptr; });
 }
 
-void NativeCode::grid_chosen(void* context, std::uint32_t id) {
-    auto& self = *static_cast<NativeCode*>(context);
-    const std::vector<std::string> left = std::exchange(self.grid_left_, {});
+void NativeCode::grid_chosen(std::uint32_t id) {
+    const std::vector<std::string> left = std::exchange(grid_left_, {});
     if (id != save_close && id != discard) {
         // Kept: its unsaved changes or its job are there in the grid view.
         grid_kept.insert(grid_kept.end(), left.begin(), left.end());
         return;
     }
     for (const std::string& workspace : left) {
-        if (self.grid_.end) {
-            self.grid_.end(workspace, id == save_close);
+        if (grid_.end) {
+            grid_.end(workspace, id == save_close);
         }
     }
 }
 
-void NativeCode::unsaved_chosen(void* context, std::uint32_t id) {
-    auto& self = *static_cast<NativeCode*>(context);
-    std::vector<std::string> closing = std::exchange(self.closing_, {});
+void NativeCode::unsaved_chosen(std::uint32_t id) {
+    std::vector<std::string> closing = std::exchange(closing_, {});
     OpenFiles* files = current();
     if (files == nullptr || (id != save_close && id != discard)) {
         return;  // Cancel: every file stays open, its edits with it
     }
     const bool save = id == save_close;
-    if (save && vim_has(files, *self.view_)) {
+    if (save && vim_has(files, *view_)) {
         // nvim's buffers are the text: nvim writes and closes them, and
         // which it could not write is known from its answer (follow_vim),
         // when the rest close. Without saving, close_where wipes them.
@@ -5587,8 +5544,7 @@ void NativeCode::unsaved_chosen(void* context, std::uint32_t id) {
     if (save) {
         // A file that cannot be written stays open, why in the status line.
         for (OpenFile& file : files->files) {
-            if (listed(closing, file.path) && file.text->modified() &&
-                !save_file(file, self.said_)) {
+            if (listed(closing, file.path) && file.text->modified() && !save_file(file, said_)) {
                 std::erase(closing, file.path);
             }
         }
@@ -5597,7 +5553,7 @@ void NativeCode::unsaved_chosen(void* context, std::uint32_t id) {
         [files, &closing](std::size_t i) { return !listed(closing, files->files[i].path); });
     if (std::ranges::none_of(files->files,
                              [](const OpenFile& file) { return file.text->modified(); })) {
-        self.said_.clear();  // nothing left unsaved: a failure said before is over
+        said_.clear();  // nothing left unsaved: a failure said before is over
     }
 }
 
@@ -5701,46 +5657,43 @@ void NativeCode::ask_disk() {
     menu->add(overwrite, "Overwrite it with my edits", {}, {.danger = true}, 'o');
     menu->add(reload, "Reload it, dropping my edits", {}, {.danger = true}, 'r');
     menu->add(keep_edits, "Cancel", {}, {}, 'n');
-    menu->set_on_choose(&NativeCode::disk_chosen, this);
+    menu->set_on_choose(sq::bind_front<&NativeCode::disk_chosen>(this));
     if (disk_menu_ != nullptr) {
         disk_menu_->close();
     }
-    disk_menu_ = sq::gui::ContextMenu::open(
-        std::move(menu), *this, width() * 0.5F, height() * 0.5F,
-        [](void* context) noexcept { static_cast<NativeCode*>(context)->disk_menu_ = nullptr; },
-        this);
+    disk_menu_ = sq::gui::ContextMenu::open(std::move(menu), *this, width() * 0.5F, height() * 0.5F,
+                                            [this] { disk_menu_ = nullptr; });
 }
 
-void NativeCode::disk_chosen(void* context, std::uint32_t id) {
-    auto& self = *static_cast<NativeCode*>(context);
+void NativeCode::disk_chosen(std::uint32_t id) {
     OpenFiles* files = current();
-    sq::files::FileSystem* disk = self.stage_.files();
+    sq::files::FileSystem* disk = stage_.files();
     if (files == nullptr || disk == nullptr) {
         return;
     }
     // By path: what is open may have changed while the menu was.
-    const auto at = std::ranges::find(files->files, self.disk_path_, &OpenFile::path);
+    const auto at = std::ranges::find(files->files, disk_path_, &OpenFile::path);
     if (at == files->files.end()) {
         return;
     }
     OpenFile& file = *at;
     if (id == overwrite) {
-        if (save_file(file, self.said_, true)) {
-            self.said_.clear();
+        if (save_file(file, said_, true)) {
+            said_.clear();
         }
     } else if (id == reload) {
         sq::files::MapResult mapped = disk->map(sq::files::FileType::Absolute, file.path);
         if (!mapped.has_value()) {
-            self.said_ = base_name(file.path) + " cannot be read again";
+            said_ = base_name(file.path) + " cannot be read again";
             return;
         }
         // Its edits dropped: the text as the disk has it, in place at once.
         unsync_file(file);
-        const bool shown = self.view_->text() == file.text.get();
+        const bool shown = view_->text() == file.text.get();
         if (shown) {
-            file.caret = self.view_->caret();
-            file.scroll_x = self.view_->scroll_x();
-            file.scroll_y = self.view_->scroll_y();
+            file.caret = view_->caret();
+            file.scroll_x = view_->scroll_x();
+            file.scroll_y = view_->scroll_y();
         }
         file.text = std::make_unique<sq::code::EditText>(
             std::make_unique<sq::code::MappedText>(std::move(*mapped)));
@@ -5750,12 +5703,12 @@ void NativeCode::disk_chosen(void* context, std::uint32_t id) {
         file.reloading.reset();
         file.disk = stamp_of(file.path);
         file.disk_changed = false;
-        self.said_.clear();
+        said_.clear();
         if (shown) {
-            self.view_->set_text(file.text.get());  // at once: the old text is gone
-            self.view_->set_scroll(file.scroll_x, file.scroll_y);
-            self.view_->set_caret(file.caret);
-            self.diagnostics_seen_ = ~std::uint64_t{0};
+            view_->set_text(file.text.get());  // at once: the old text is gone
+            view_->set_scroll(file.scroll_x, file.scroll_y);
+            view_->set_caret(file.caret);
+            diagnostics_seen_ = ~std::uint64_t{0};
         }
     }
 }
@@ -5876,20 +5829,17 @@ void NativeCode::ask_depth(float root_x, float root_y) {
         menu->add(d, std::to_string(d), {}, {.disabled = file->depth == d},
                   static_cast<char>('0' + d));
     }
-    menu->set_on_choose(&NativeCode::depth_chosen, this);
+    menu->set_on_choose(sq::bind_front<&NativeCode::depth_chosen>(this));
     if (depth_menu_ != nullptr) {
         depth_menu_->close();
     }
     const sq::gui::Rectangle at = sq::gui::root_bounds(*this);
-    depth_menu_ = sq::gui::ContextMenu::open(
-        std::move(menu), *this, root_x - at.x, root_y - at.y,
-        [](void* context) noexcept { static_cast<NativeCode*>(context)->depth_menu_ = nullptr; },
-        this);
+    depth_menu_ = sq::gui::ContextMenu::open(std::move(menu), *this, root_x - at.x, root_y - at.y,
+                                             [this] { depth_menu_ = nullptr; });
 }
 
-void NativeCode::depth_chosen(void* context, std::uint32_t id) {
-    auto& self = *static_cast<NativeCode*>(context);
-    self.set_depth(id == depth_all ? sq::code::CodeView::all_depths : std::size_t{id});
+void NativeCode::depth_chosen(std::uint32_t id) {
+    set_depth(id == depth_all ? sq::code::CodeView::all_depths : std::size_t{id});
 }
 
 void NativeCode::show_tree(bool shown) {

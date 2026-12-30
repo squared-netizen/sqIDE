@@ -26,9 +26,8 @@ sq::gui::Widget& Scroller::set_content(std::unique_ptr<sq::gui::Widget> content)
     return *content_;
 }
 
-void Scroller::set_on_drag_out(DragOut out, void* context, float direction) noexcept {
-    out_ = out;
-    out_context_ = context;
+void Scroller::set_on_drag_out(DragOut out, float direction) noexcept {
+    out_ = std::move(out);
     out_direction_ = direction < 0.0F ? -1.0F : 1.0F;
 }
 
@@ -125,13 +124,12 @@ void Scroller::watch(sq::gui::InputEvent& event) {
             if (state_ == State::pressing) {
                 const float moved_along = along - start_along_;
                 const float moved_across = across - start_across_;
-                if (out_ != nullptr && pressed_ != nullptr &&
-                    moved_across * out_direction_ > slop &&
+                if (out_ && pressed_ != nullptr && moved_across * out_direction_ > slop &&
                     std::abs(moved_across) > std::abs(moved_along)) {
                     // Out of it, toward its owner: the button lets go, the owner drags.
                     state_ = State::out;
                     event.type = InputType::pointer_cancel;
-                    out_(out_context_, *pressed_, event.stage_x, event.stage_y, DragPhase::begin);
+                    out_(*pressed_, event.stage_x, event.stage_y, DragPhase::begin);
                     return;
                 }
                 if (std::abs(moved_along) < slop || most_scroll() <= 0.0F) {
@@ -148,7 +146,7 @@ void Scroller::watch(sq::gui::InputEvent& event) {
                 scroll_by(last_ - along);
                 last_ = along;
             } else if (state_ == State::out && pressed_ != nullptr) {
-                out_(out_context_, *pressed_, event.stage_x, event.stage_y, DragPhase::move);
+                out_(*pressed_, event.stage_x, event.stage_y, DragPhase::move);
             }
             event.handle();
             event.stop();
@@ -158,7 +156,7 @@ void Scroller::watch(sq::gui::InputEvent& event) {
         case InputType::pointer_cancel:
             if (pointer_ && *pointer_ == event.pointer_id) {
                 if (state_ == State::out && pressed_ != nullptr) {
-                    out_(out_context_, *pressed_, event.stage_x, event.stage_y,
+                    out_(*pressed_, event.stage_x, event.stage_y,
                          event.type == InputType::pointer_up ? DragPhase::drop : DragPhase::cancel);
                 }
                 if (state_ == State::scrolling || state_ == State::out) {

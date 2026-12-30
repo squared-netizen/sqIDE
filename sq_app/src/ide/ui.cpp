@@ -4,6 +4,7 @@
 
 module sqide;
 
+import sq.function;
 import sqterm;
 
 namespace sqide {
@@ -215,7 +216,7 @@ void Drawers::ask_workspace(const std::string& name) {
     sheet->add_action(kit_action, "Add kit");
     sheet->add_action(close_workspace_action, "Close workspace");
     sheet->add_close("Cancel");
-    sheet->set_on_run(&Drawers::sheet_ran, this);
+    sheet->set_on_run(sq::bind_front<&Drawers::sheet_ran>(this));
     static_cast<void>(sheets_.open(std::move(sheet), *owner_));
 }
 
@@ -274,19 +275,18 @@ void Drawers::ask_kit() {
     static_cast<void>(sheets_.open(std::move(sheet), *owner_));
 }
 
-void Drawers::sheet_ran(void* context, sq::gui::Sheet& /*sheet*/, std::uint32_t id) {
-    auto& self = *static_cast<Drawers*>(context);
-    sq::Stage& stage = self.stage_;
+void Drawers::sheet_ran(sq::gui::Sheet& /*sheet*/, std::uint32_t id) {
+    sq::Stage& stage = stage_;
     switch (static_cast<SheetAction>(id)) {
         case home_action:
             go_home(stage);
             break;
         case kit_action:
-            self.ask_kit();  // the next step's sheet: it stays
+            ask_kit();  // the next step's sheet: it stays
             break;
         case close_workspace_action:
             close_workspace(stage);
-            self.refresh();  // on Workspaces, nothing is left: the card goes
+            refresh();  // on Workspaces, nothing is left: the card goes
             break;
     }
 }
@@ -320,7 +320,7 @@ namespace {
 /// One button of a drawer's: the drawer closes, then it runs (it may leave
 /// this screen).
 std::unique_ptr<sq::gui::Button> drawer_button(const std::string& label, sq::gui::Drawer* made,
-                                               std::function<void()> tap) {
+                                               sq::Callback<void()> tap) {
     return std::make_unique<sq::gui::Button>(label, [made, tap = std::move(tap)] {
         made->close();
         if (tap) {
@@ -448,19 +448,18 @@ void Drawers::set(std::vector<Item> left, std::unique_ptr<sq::gui::Widget> right
     right_content_ = std::move(right);
 }
 
-void Drawers::changed(void* context, sq::gui::Drawer& /*drawer*/, bool open) noexcept {
-    auto& self = *static_cast<Drawers*>(context);
+void Drawers::changed(sq::gui::Drawer& /*drawer*/, bool open) noexcept {
     if (open) {
-        self.refresh();  // a workspace opened or closed since it was made
+        refresh();  // a workspace opened or closed since it was made
     }
-    if (open && self.keyboard_ != nullptr) {
+    if (open && keyboard_ != nullptr) {
         // Opened: Keyboard says what a tap on it will do.
-        self.keyboard_->set_text(self.stage_.keyboard_shown() ? "Hide keyboard" : "Keyboard");
-    } else if (!open && self.owner_ != nullptr) {
+        keyboard_->set_text(stage_.keyboard_shown() ? "Hide keyboard" : "Keyboard");
+    } else if (!open && owner_ != nullptr) {
         // Closed (a button in it tapped, before what it does): the focus back
         // on the screen, which the button took; the keyboard is shown for the
         // focused widget, and what is typed goes to it.
-        static_cast<void>(self.stage_.focus(*self.owner_));
+        static_cast<void>(stage_.focus(*owner_));
     }
 }
 
@@ -484,7 +483,7 @@ void Drawers::attach(sq::gui::Widget& owner) {
     }
     for (sq::gui::Drawer* drawer : {left_drawer_, right_drawer_}) {
         if (drawer != nullptr) {
-            drawer->set_on_change(&Drawers::changed, this);
+            drawer->set_on_change(sq::bind_front<&Drawers::changed>(this));
         }
     }
 }

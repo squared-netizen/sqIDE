@@ -213,19 +213,17 @@ TerminalView::TerminalView(sq::Stage& stage, Glyphs& glyphs) noexcept
     // tapped, before what it does): the focus back on the terminal, which
     // the button took; the keyboard is shown for the focused widget, and
     // what is typed goes to it.
-    const sq::gui::Drawer::Changed changed = [](void* context, sq::gui::Drawer& /*drawer*/,
-                                                bool open) noexcept {
-        auto& self = *static_cast<TerminalView*>(context);
-        if (open && self.keyboard_ != nullptr) {
-            self.keyboard_->set_text(self.stage_.keyboard_shown() ? "Hide keyboard" : "Keyboard");
+    const sq::gui::Drawer::Changed changed = [this](sq::gui::Drawer& /*drawer*/, bool open) {
+        if (open && keyboard_ != nullptr) {
+            keyboard_->set_text(stage_.keyboard_shown() ? "Hide keyboard" : "Keyboard");
         } else if (!open) {
-            static_cast<void>(self.stage_.focus(self));
+            static_cast<void>(stage_.focus(*this));
         }
     };
-    left->set_on_change(changed, this);
+    left->set_on_change(changed);
     left_ = &static_cast<sq::gui::Drawer&>(add_actor(std::move(left)));
     auto right = std::make_unique<sq::gui::Drawer>(sq::gui::Drawer::Edge::right);
-    right->set_on_change(changed, this);
+    right->set_on_change(changed);
     right->set_visible(false);  // while the session shown has actions
     right_ = &static_cast<sq::gui::Drawer&>(add_actor(std::move(right)));
 }
@@ -597,8 +595,7 @@ void TerminalView::fill_drawers() {
         .align(sq::gui::Alignment::start)
         .pad(sq::gui::Insets{.left = 12.0F, .top = 16.0F, .right = 12.0F, .bottom = 8.0F});
     left->row();
-    const auto item = [this](sq::gui::Table& table, std::string label,
-                             std::function<void()> tap) {
+    const auto item = [this](sq::gui::Table& table, std::string label, sq::Callback<void()> tap) {
         table
             .add(std::make_unique<sq::gui::Button>(std::move(label),
                                                    [this, tap = std::move(tap)] {
@@ -723,7 +720,7 @@ void TerminalView::open_menu(std::size_t session, bool renaming) {
         .align(sq::gui::Alignment::start)
         .pad(sq::gui::Insets{.bottom = 8.0F});
     body->row();
-    const auto item = [&body](std::string label, std::function<void()> tap) {
+    const auto item = [&body](std::string label, sq::Callback<void()> tap) {
         body->add(std::make_unique<sq::gui::Button>(std::move(label), std::move(tap)))
             .fill_x()
             .grow_x()
@@ -732,7 +729,7 @@ void TerminalView::open_menu(std::size_t session, bool renaming) {
     };
     if (renaming) {
         auto field = std::make_unique<sq::gui::TextField>(sessions_[session].label);
-        field->set_on_commit(&TerminalView::rename_committed, this);
+        field->set_on_commit(sq::bind_front<&TerminalView::rename_committed>(this));
         rename_field_ = field.get();
         body->add(std::move(field)).fill_x().grow_x().pad(4.0F);
         body->row();
@@ -762,12 +759,12 @@ void TerminalView::open_menu(std::size_t session, bool renaming) {
     // At the foot, in a thumb's reach; renaming, at the top, where the
     // keyboard leaves it.
     const sq::gui::Rectangle here = sq::gui::root_bounds(*this);
-    menu_ = renaming
-                ? popups->open(*this, std::make_unique<Sheet>(std::move(body)),
-                               {here.x, here.y, here.width, 0.0F}, sq::gui::PopupPlace::below,
-                               &TerminalView::menu_closed, this)
-                : popups->open(*this, std::make_unique<Sheet>(std::move(body)), here,
-                               sq::gui::PopupPlace::sheet, &TerminalView::menu_closed, this);
+    menu_ = renaming ? popups->open(*this, std::make_unique<Sheet>(std::move(body)),
+                                    {here.x, here.y, here.width, 0.0F}, sq::gui::PopupPlace::below,
+                                    sq::bind_front<&TerminalView::menu_closed>(this))
+                     : popups->open(*this, std::make_unique<Sheet>(std::move(body)), here,
+                                    sq::gui::PopupPlace::sheet,
+                                    sq::bind_front<&TerminalView::menu_closed>(this));
     if (renaming && rename_field_ != nullptr) {
         static_cast<void>(stage_.focus(*rename_field_));  // the keyboard comes with it
     }
@@ -785,12 +782,11 @@ void TerminalView::close_menu() noexcept {
     }
 }
 
-void TerminalView::menu_closed(void* context) noexcept {
-    auto& self = *static_cast<TerminalView*>(context);
-    self.menu_ = nullptr;
-    self.rename_field_ = nullptr;
-    self.menu_session_.reset();
-    static_cast<void>(self.stage_.focus(self));  // typing goes to the terminal again
+void TerminalView::menu_closed() noexcept {
+    menu_ = nullptr;
+    rename_field_ = nullptr;
+    menu_session_.reset();
+    static_cast<void>(stage_.focus(*this));  // typing goes to the terminal again
 }
 
 void TerminalView::save_rename() {
@@ -803,10 +799,9 @@ void TerminalView::save_rename() {
     close_menu();
 }
 
-void TerminalView::rename_committed(void* context, sq::gui::TextField& field) noexcept {
-    auto& self = *static_cast<TerminalView*>(context);
+void TerminalView::rename_committed(sq::gui::TextField& field) noexcept {
     if (field.focused()) {
-        self.save_soon_ = true;  // Enter: saved after this key, not inside it
+        save_soon_ = true;  // Enter: saved after this key, not inside it
     }
 }
 

@@ -158,7 +158,7 @@ private:
     /// A sheet titled `title`, its actions told to sheet_ran.
     [[nodiscard]] std::unique_ptr<sq::gui::Sheet> new_sheet(std::string_view title);
     enum SheetAction : std::uint32_t { open_action = 1, clone_action, remove_action };
-    static void sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id);
+    void sheet_ran(sq::gui::Sheet& sheet, std::uint32_t id);
 
     sq::Stage& stage_;
     Drawers drawers_;

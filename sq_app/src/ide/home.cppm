@@ -174,8 +174,7 @@ private:
     /// file, at that line (a problem tapped): through nvim's socket when it
     /// runs (ed.goto), else started there.
     void open_code(std::string_view file = {}, std::int64_t line = 0);
-    static void output_tapped(void* context, sq::gui::SelectableText& text,
-                              std::size_t offset) noexcept;
+    void output_tapped(sq::gui::SelectableText& text, std::size_t offset) noexcept;
 
     void read_home(std::string_view json);
     void read_home_json(std::string_view json);
@@ -184,7 +183,7 @@ private:
     /// shared storage, copied in, never over one) and New key (apkpack keygen).
     void key_buttons();
     void import_key();
-    static void key_chosen(void* context, std::string_view path) noexcept;
+    void key_chosen(std::string_view path) noexcept;
     /// The play window's Run followed while Home is shown (its build is on
     /// the Run card): started once the build is done; what came of it said.
     void follow_play();
@@ -220,7 +219,7 @@ private:
         std::vector<std::size_t> actions;
     };
     std::vector<std::unique_ptr<Shown>> shown_;
-    static void card_action(void* context, std::size_t index) noexcept;
+    static void card_action(Shown* shown, std::size_t index) noexcept;
     static constexpr std::size_t no_tap = static_cast<std::size_t>(-1);
     std::size_t tapped_ = no_tap;  ///< a card's button tapped, run at the next act
     /// The state and command lines, over the output.
@@ -238,7 +237,7 @@ private:
     std::vector<OutputShows> run_buttons_;
     std::string raw_output_;  ///< the run's whole output, as the Runner gives it
     OutputLines all_;         ///< all of it read: its counts and its step
-    static void run_card_tapped(void* context, std::size_t index) noexcept;
+    void run_card_tapped(std::size_t index) noexcept;
     /// The output's text again, for what is shown.
     void show_output();
     sq::gui::SelectableText* message_label_ = nullptr;

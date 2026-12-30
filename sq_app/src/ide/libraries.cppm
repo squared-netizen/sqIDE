@@ -96,7 +96,7 @@ private:
     /// Loads `plugin`'s library; false, with the news said, when it did not.
     bool load_one(const sq::PluginName& plugin);
     /// The marker cleared once the frame after the loads is drawn.
-    static void drawn(void* context) noexcept;
+    void drawn() noexcept;
     void say(std::string line);
 
     sq::Stage* stage_ = nullptr;

@@ -16,6 +16,7 @@
 
 export module sqide:file_tree;
 
+import sq.function;
 import sqterm;
 import :ui;
 import :scroller;
@@ -33,7 +34,7 @@ inline constexpr auto code_files_compact =
 template <typename Base>
 class Held final : public Base {
 public:
-    using Action = std::function<void(float root_x, float root_y)>;
+    using Action = sq::Callback<void(float root_x, float root_y)>;
 
     template <typename... Args>
     explicit Held(Action held, Args&&... args)
@@ -102,9 +103,9 @@ private:
 class FileTree final : public sq::gui::Widget {
 public:
     /// A file tapped: its path.
-    using Open = std::function<void(const std::string& path)>;
+    using Open = sq::Callback<void(const std::string& path)>;
     /// A file or folder renamed or deleted: its old path, and its new (empty: deleted).
-    using Moved = std::function<void(const std::string& from, const std::string& to)>;
+    using Moved = sq::Callback<void(const std::string& from, const std::string& to)>;
 
     FileTree(sq::Stage& stage, std::string root, Open open, Moved moved);
     ~FileTree() override;
@@ -134,23 +135,22 @@ private:
     /// squared's file widget for the workspace, the open folders kept.
     void make_view();
     /// A chosen card's button: `index` in its file's or folder's buttons.
-    static void action(void* context, sq::FilesView& view, std::string_view path,
-                       std::size_t index) noexcept;
-    static void opened(void* context, sq::FilesView& view, std::string_view path) noexcept;
+    void action(sq::FilesView& view, std::string_view path, std::size_t index) noexcept;
+    void opened(sq::FilesView& view, std::string_view path) noexcept;
     /// What to do with `path`: held at (`root_x`, `root_y`), the menu opened there.
     void ask(const std::string& path, bool folder, float root_x, float root_y);
     /// `menu` opened where the row was held.
     void open_menu(std::unique_ptr<sq::gui::ContextMenu> menu);
     /// A menu item chosen: kept, and done in act (what it opens, a sheet or
     /// another menu, would close with the menu if opened during its tap).
-    static void chosen(void* context, std::uint32_t id);
+    void chosen(std::uint32_t id);
     /// The item chosen, done for `held_path_`.
     void choose(std::uint32_t id);
     /// A name for something new in, or for, `path`: `then` with it.
     void ask_name(std::string title, std::string start,
-                  std::function<void(const std::string& name)> then);
+                  sq::Callback<void(const std::string& name)> then);
     /// The name sheet's OK (or Enter): `name_then_` with a name that is one.
-    static void named(void* context, sq::gui::Sheet& sheet, std::uint32_t id);
+    void named(sq::gui::Sheet& sheet, std::uint32_t id);
     /// What went wrong last, said in the search bar's quiet line (it keeps its room).
     void say(std::string said);
 
@@ -162,7 +162,7 @@ private:
     sq::FilesView* view_ = nullptr;
     sq::gui::SheetSlot sheets_;  ///< the name sheet, while open
     /// What the name sheet open does with the name.
-    std::function<void(const std::string& name)> name_then_;
+    sq::Callback<void(const std::string& name)> name_then_;
     sq::gui::ContextMenu* menu_ = nullptr;  ///< the context menu, while open
     std::string held_path_;                 ///< what the menu is for
     bool held_folder_ = false;

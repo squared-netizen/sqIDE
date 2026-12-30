@@ -5,6 +5,7 @@
 
 module sqide;
 
+import sq.function;
 import sqterm;
 import std;
 import sqgui.edit;
@@ -307,15 +308,15 @@ EditorView::EditorView(sq::Stage& stage)
     }
     canvas_ = &static_cast<Canvas&>(add_actor(std::move(canvas)));
     view_->set_hold_to_grab(true);
-    view_->set_on_select(&EditorView::view_selected, this);
-    view_->set_on_grab(&EditorView::view_grabbed, this);
-    view_->set_on_press(&EditorView::view_pressed, this);
-    view_->set_on_open(&EditorView::view_opened, this);
+    view_->set_on_select(sq::bind_front<&EditorView::view_selected>(this));
+    view_->set_on_grab(sq::bind_front<&EditorView::view_grabbed>(this));
+    view_->set_on_press(sq::bind_front<&EditorView::view_pressed>(this));
+    view_->set_on_open(sq::bind_front<&EditorView::view_opened>(this));
     show_screen(*view_, portrait);
-    camera_->set_on_held(&EditorView::held, this);
+    camera_->set_on_held(sq::bind_front<&EditorView::held>(this));
     camera_->set_dead_zone(pad_dead_zone());
-    pad_->set_on_move(&EditorView::moved, this);
-    pad_->set_on_tap(&EditorView::tapped, this);
+    pad_->set_on_move(sq::bind_front<&EditorView::moved>(this));
+    pad_->set_on_tap(sq::bind_front<&EditorView::tapped>(this));
 
     build_commands();
     Inspector::Hooks changed;
@@ -332,7 +333,7 @@ EditorView::EditorView(sq::Stage& stage)
     drawers_.set(screen_items(stage_), make_tabs());
     drawers_.attach(*this);  // over this screen, behind their tags
     if (sq::gui::Drawer* right = drawers_.right()) {
-        right->set_on_change(&EditorView::drawer_changed, this);
+        right->set_on_change(sq::bind_front<&EditorView::drawer_changed>(this));
         right->set_tag_position(0.0F);  // in the bar, over nothing that is touched
     }
     for (std::size_t i = 0; i < child_count(); ++i) {
@@ -340,7 +341,7 @@ EditorView::EditorView(sq::Stage& stage)
             drawer->set_tag_position(0.0F);
         }
     }
-    stage_.take_back(&EditorView::took_back, this);
+    stage_.take_back(sq::bind_front<&EditorView::took_back>(this));
 
     palette_ = read_palette(workspace_);
     // Where it was left, when it was (another look, a turn, Code and back).
@@ -354,7 +355,7 @@ EditorView::EditorView(sq::Stage& stage)
 }
 
 EditorView::~EditorView() {
-    stage_.take_back(nullptr, nullptr);
+    stage_.take_back(nullptr);
     save_layouts();
 }
 
@@ -716,7 +717,7 @@ void EditorView::act(double delta_seconds) {
     if (pointer_grab_ && !pad_->touched()) {
         // The pad's finger lifted: what is dragged goes where the pointer is.
         pointer_grab_ = false;
-        view_grabbed(this, LayoutView::GrabPhase::drop, view_->selected(), view_->pointer_x(),
+        view_grabbed(LayoutView::GrabPhase::drop, view_->selected(), view_->pointer_x(),
                      view_->pointer_y());
     }
     const auto heard = [&](const sq::messaging::SnapshotKey& key, std::uint64_t& at, bool& have,
@@ -1076,17 +1077,16 @@ bool EditorView::choose_holder() {
     return true;
 }
 
-bool EditorView::took_back(void* context) noexcept {
-    auto& self = *static_cast<EditorView*>(context);
-    if (self.sizes_) {
-        self.set_sizes(false);
+bool EditorView::took_back() noexcept {
+    if (sizes_) {
+        set_sizes(false);
         return true;
     }
-    if (self.preview_) {
-        self.set_preview(false);
+    if (preview_) {
+        set_preview(false);
         return true;
     }
-    return self.choose_holder();
+    return choose_holder();
 }
 
 void EditorView::move_choice(sq::app::Key key) {
@@ -1760,8 +1760,9 @@ void EditorView::open_add(DropSpot at) {
     const sq::gui::Size size{right - x, bottom - top};
     auto panel = std::make_unique<AddPanel>(stage_, palette_, std::move(target), places, chosen,
                                             hooks, size);
-    add_panel_ = popups->open(*this, std::move(panel), {here.x + x, here.y + top, size.width, 0.0F},
-                              sq::gui::PopupPlace::below, &EditorView::add_closed, this);
+    add_panel_ =
+        popups->open(*this, std::move(panel), {here.x + x, here.y + top, size.width, 0.0F},
+                     sq::gui::PopupPlace::below, sq::bind_front<&EditorView::add_closed>(this));
     popups_ = popups;
 }
 
@@ -1789,22 +1790,22 @@ void EditorView::add_problems(void* context) {
     self.say(std::move(words), true);
 }
 
-void EditorView::add_closed(void* context) noexcept {
-    static_cast<EditorView*>(context)->add_panel_ = nullptr;
+void EditorView::add_closed() noexcept {
+    add_panel_ = nullptr;
 }
 
 // ---- menus --------------------------------------------------------------------------------------
 
 void EditorView::open_menu(std::unique_ptr<sq::gui::ContextMenu> menu, float x, float y) {
     if (menu != nullptr && menu->item_count() > 0) {
-        menu->set_on_choose(&EditorView::menu_chosen, this);
+        menu->set_on_choose(sq::bind_front<&EditorView::menu_chosen>(this));
         static_cast<void>(sq::gui::ContextMenu::open(std::move(menu), *this, x, y));
     }
 }
 
 void EditorView::open_menu_under(std::unique_ptr<sq::gui::ContextMenu> menu,
                                  sq::gui::Widget& button) {
-    menu->set_on_choose(&EditorView::menu_chosen, this);
+    menu->set_on_choose(sq::bind_front<&EditorView::menu_chosen>(this));
     static_cast<void>(sq::gui::ContextMenu::open(
         std::move(menu), *this, sq::gui::root_bounds(button), sq::gui::PopupPlace::below));
 }
@@ -1902,15 +1903,14 @@ void EditorView::ask_more() {
     open_menu_under(std::move(menu), *more_);
 }
 
-void EditorView::menu_chosen(void* context, std::uint32_t id) {
-    auto& self = *static_cast<EditorView*>(context);
+void EditorView::menu_chosen(std::uint32_t id) {
     if (id >= first_file) {
-        if (id - first_file < self.menu_files_.size()) {
-            self.open(self.menu_files_[id - first_file]);
+        if (id - first_file < menu_files_.size()) {
+            open(menu_files_[id - first_file]);
         }
         return;
     }
-    self.run(static_cast<Command>(id));
+    run(static_cast<Command>(id));
 }
 
 // ---- the commands -------------------------------------------------------------------------------

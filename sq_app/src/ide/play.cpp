@@ -14,6 +14,7 @@ module sqide;
 
 import sq.console;
 import sq.data;
+import sq.function;
 import std;
 
 namespace sqide {
@@ -227,7 +228,7 @@ void PlayWindow::set_places(std::filesystem::path play_folder, std::filesystem::
 
 std::string PlayWindow::start(
     const JsonValue& start, std::uint16_t port,
-    const std::function<void(std::vector<std::string>, std::string)>& run_build,
+    sq::FunctionRef<void(std::vector<std::string>, std::string)> run_build,
     std::uint64_t runs_before) {
     play_trace(std::format("PlayWindow: start (runs before {})", runs_before));
     if (play_.empty()) {

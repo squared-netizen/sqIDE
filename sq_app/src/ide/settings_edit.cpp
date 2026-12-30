@@ -4,6 +4,7 @@
 
 module sqide;
 
+import sq.function;
 import sqterm;
 
 namespace sqide {
@@ -538,36 +539,35 @@ void SettingsEditView::add_widget(std::size_t section, std::string_view type) {
 
 void SettingsEditView::show_sheet(std::unique_ptr<sq::gui::Sheet> sheet,
                                   std::vector<sq::gui::TextField*> fields) {
-    sheet->set_on_run(&SettingsEditView::sheet_ran, this);
+    sheet->set_on_run(sq::bind_front<&SettingsEditView::sheet_ran>(this));
     if (sheets_.open(std::move(sheet), *this) != nullptr) {
         fields_ = std::move(fields);
     }
 }
 
-void SettingsEditView::sheet_ran(void* context, sq::gui::Sheet& /*sheet*/, std::uint32_t id) {
+void SettingsEditView::sheet_ran(sq::gui::Sheet& /*sheet*/, std::uint32_t id) {
     // The sheet is there until this returns: its fields are read first.
-    auto& self = *static_cast<SettingsEditView*>(context);
     const auto action = static_cast<SheetAction>(id);
-    const std::size_t section = self.editing_section_;
-    auto& sections = self.sections_;
-    if (self.offering_) {
-        self.offering_ = false;
-        self.fields_.clear();
+    const std::size_t section = editing_section_;
+    auto& sections = sections_;
+    if (offering_) {
+        offering_ = false;
+        fields_.clear();
         if (action < toggle_widget || action > text_widget) {
             return;
         }
-        self.add_widget(section, types[action - toggle_widget]);
-        self.open_ = section;
-        self.save();
-        self.show();
-        self.edit_entry(section, sections[section].entries.size() - 1);
+        add_widget(section, types[action - toggle_widget]);
+        open_ = section;
+        save();
+        show();
+        edit_entry(section, sections[section].entries.size() - 1);
         return;
     }
     if (action != remove_action) {
-        self.keep_fields();
+        keep_fields();
     }
-    self.fields_.clear();
-    if (const std::optional<std::size_t> at = self.editing_entry_) {
+    fields_.clear();
+    if (const std::optional<std::size_t> at = editing_entry_) {
         const std::size_t entry = *at;
         auto& list = sections[section].entries;
         switch (action) {
@@ -577,7 +577,7 @@ void SettingsEditView::sheet_ran(void* context, sq::gui::Sheet& /*sheet*/, std::
                 } else if (section > 0) {  // into the card above, last
                     sections[section - 1].entries.push_back(std::move(list[entry]));
                     list.erase(list.begin());
-                    self.open_ = section - 1;
+                    open_ = section - 1;
                 }
                 break;
             case down_action:
@@ -587,7 +587,7 @@ void SettingsEditView::sheet_ran(void* context, sq::gui::Sheet& /*sheet*/, std::
                     auto& below = sections[section + 1].entries;
                     below.insert(below.begin(), std::move(list[entry]));
                     list.pop_back();
-                    self.open_ = section + 1;
+                    open_ = section + 1;
                 }
                 break;
             case remove_action:
@@ -601,25 +601,25 @@ void SettingsEditView::sheet_ran(void* context, sq::gui::Sheet& /*sheet*/, std::
             case up_action:
                 if (section > 0) {
                     std::swap(sections[section], sections[section - 1]);
-                    self.open_ = section - 1;
+                    open_ = section - 1;
                 }
                 break;
             case down_action:
                 if (section + 1 < sections.size()) {
                     std::swap(sections[section], sections[section + 1]);
-                    self.open_ = section + 1;
+                    open_ = section + 1;
                 }
                 break;
             case remove_action:
                 sections.erase(sections.begin() + static_cast<std::ptrdiff_t>(section));
-                self.open_.reset();
+                open_.reset();
                 break;
             default:
                 break;
         }
     }
-    self.save();
-    self.show();
+    save();
+    show();
 }
 
 void SettingsEditView::make_preview() {

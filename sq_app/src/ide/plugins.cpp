@@ -175,19 +175,17 @@ PluginCatalog& PluginCatalog::the() {
 
 void PluginCatalog::watch(sq::Settings& settings) {
     settings_ = &settings;
-    settings.set_plugins_changed(
-        [](void* /*context*/) noexcept {
-            try {
-                the().reload();
-            } catch (...) {
-                // No memory or no thread: the plugins as they were offered.
-            }
-        },
-        &settings);
+    settings.set_plugins_changed([] {
+        try {
+            the().reload();
+        } catch (...) {
+            // No memory or no thread: the plugins as they were offered.
+        }
+    });
     // Remove leaves nothing: pins to its commands, its off-list line and
     // its library go with it (told before the plugins changed, while its
     // commands are still in the catalog).
-    settings.set_plugin_removed([](void*, const sq::RemovedPlugin& removed) noexcept {
+    settings.set_plugin_removed([](const sq::RemovedPlugin& removed) {
         try {
             std::vector<std::string> gone;
             for (const PluginCommand& command : the().commands()) {

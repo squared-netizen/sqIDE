@@ -107,7 +107,7 @@ void EditorView::act_pads(double seconds) {
             const float across =
                 px != 0.0F && py != 0.0F ? std::numbers::sqrt2_v<float> * 0.5F : 1.0F;
             const float step = setting(edge_speed_setting) * across * static_cast<float>(seconds);
-            moved(this, px * step, py * step);
+            moved(px * step, py * step);
             request_frame();  // the pointer goes on while the finger stays
         }
     }
@@ -151,48 +151,42 @@ void EditorView::keep_camera() noexcept {
     }
 }
 
-void EditorView::held(void* context, float x, float y, double seconds) noexcept {
-    auto& self = *static_cast<EditorView*>(context);
-    if (self.camera_mode_ == CameraMode::locked) {
+void EditorView::held(float x, float y, double seconds) noexcept {
+    if (camera_mode_ == CameraMode::locked) {
         return;
     }
-    if (self.camera_mode_ == CameraMode::zoom) {
+    if (camera_mode_ == CameraMode::zoom) {
         // Pushed up (y below 0), in; down, out: about the view's middle.
         const float factor = std::exp(-y * zoom_speed * static_cast<float>(seconds));
-        self.view_->zoom_by(factor, self.view_->width() * 0.5F, self.view_->height() * 0.5F);
+        view_->zoom_by(factor, view_->width() * 0.5F, view_->height() * 0.5F);
         return;
     }
     // Pushed right, the camera goes right: what it shows moves left.
     const float step = pan_speed * static_cast<float>(seconds);
-    self.view_->pan(-x * step, -y * step);
+    view_->pan(-x * step, -y * step);
 }
 
-void EditorView::moved(void* context, float dx, float dy) noexcept {
-    auto& self = *static_cast<EditorView*>(context);
+void EditorView::moved(float dx, float dy) noexcept {
     constexpr double regrab = 0.5;  // seconds from a tap to the touch that drags
     using Phase = sq::gui::LayoutView::GrabPhase;
-    const std::size_t chosen = self.view_->selected();
-    if (!self.pointer_grab_ && !self.preview_ && self.since_tap_ < regrab &&
-        chosen != sq::gui::LayoutView::none &&
-        inside(self.view_->bounds_of(chosen), self.view_->pointer_x(), self.view_->pointer_y())) {
-        self.pointer_grab_ = true;
-        view_grabbed(context, Phase::begin, chosen, self.view_->pointer_x(),
-                     self.view_->pointer_y());
+    const std::size_t chosen = view_->selected();
+    if (!pointer_grab_ && !preview_ && since_tap_ < regrab && chosen != sq::gui::LayoutView::none &&
+        inside(view_->bounds_of(chosen), view_->pointer_x(), view_->pointer_y())) {
+        pointer_grab_ = true;
+        view_grabbed(Phase::begin, chosen, view_->pointer_x(), view_->pointer_y());
     }
-    self.view_->move_pointer(dx, dy);
-    if (self.pointer_grab_) {
-        view_grabbed(context, Phase::move, chosen, self.view_->pointer_x(),
-                     self.view_->pointer_y());
+    view_->move_pointer(dx, dy);
+    if (pointer_grab_) {
+        view_grabbed(Phase::move, chosen, view_->pointer_x(), view_->pointer_y());
     }
 }
 
-void EditorView::tapped(void* context, int taps) noexcept {
-    auto& self = *static_cast<EditorView*>(context);
-    self.since_tap_ = 0.0;
-    if (taps == 1 || !self.layout_) {
-        static_cast<void>(self.view_->select_at_pointer());
+void EditorView::tapped(int taps) noexcept {
+    since_tap_ = 0.0;
+    if (taps == 1 || !layout_) {
+        static_cast<void>(view_->select_at_pointer());
     } else {
-        static_cast<void>(self.choose_holder());  // twice: what holds it
+        static_cast<void>(choose_holder());  // twice: what holds it
     }
 }
 

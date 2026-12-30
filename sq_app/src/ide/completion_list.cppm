@@ -14,6 +14,7 @@
 
 export module sqide:completion_list;
 
+import sq.function;
 import sqterm;
 import std;
 
@@ -33,7 +34,7 @@ public:
     /// What marks a form, before its label, in the accent colour.
     static constexpr std::string_view form_mark = "{} ";
     /// Told the index of the item tapped.
-    using Picked = void (*)(void* context, std::size_t index) noexcept;
+    using Picked = sq::Callback<void(std::size_t index)>;
 
     /// How opaque the ground is: the code shows through a little.
     static constexpr float ground_alpha = 0.82F;
@@ -54,10 +55,7 @@ public:
     /// The item marked as the one keys would put in (nvim's menu: Ctrl-N,
     /// Ctrl-P move it); none for the server's list. Kept in view.
     void set_chosen(std::optional<std::size_t> chosen) noexcept;
-    void set_on_pick(Picked picked, void* context) noexcept {
-        picked_ = picked;
-        picked_context_ = context;
-    }
+    void set_on_pick(Picked picked) noexcept { picked_ = std::move(picked); }
 
     [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
                                                const sq::gui::Skin& skin) const override;
@@ -93,8 +91,7 @@ private:
     std::optional<std::size_t> pressed_;
     std::optional<std::size_t> chosen_;
     bool reveal_chosen_ = false;
-    Picked picked_ = nullptr;
-    void* picked_context_ = nullptr;
+    Picked picked_;
 };
 
 }  // namespace sqide

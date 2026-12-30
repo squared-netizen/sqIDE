@@ -6,6 +6,7 @@
 
 module sqide;
 
+import sq.function;
 import sqterm;
 import std;
 import sqgui.edit;
@@ -162,7 +163,8 @@ void EditorView::open_new() {
         std::make_unique<NewLayoutSheet>(hooks, sq::gui::Size{here.width, sheet_tall(here.height)});
     NewLayoutSheet* made = sheet.get();
     if (popups->open(*this, std::move(sheet), {here.x, here.y + top_bar, here.width, 0.0F},
-                     sq::gui::PopupPlace::below, &EditorView::new_closed, this) == nullptr) {
+                     sq::gui::PopupPlace::below,
+                     sq::bind_front<&EditorView::new_closed>(this)) == nullptr) {
         return;
     }
     new_sheet_ = made;
@@ -219,7 +221,8 @@ void EditorView::open_rename() {
         sq::gui::Size{here.width, std::max(200.0F, here.height * 0.4F)});
     NameSheet* made = sheet.get();
     if (popups->open(*this, std::move(sheet), {here.x, here.y + top_bar, here.width, 0.0F},
-                     sq::gui::PopupPlace::below, &EditorView::rename_closed, this) == nullptr) {
+                     sq::gui::PopupPlace::below,
+                     sq::bind_front<&EditorView::rename_closed>(this)) == nullptr) {
         return;
     }
     rename_sheet_ = made;
@@ -247,8 +250,8 @@ void EditorView::rename_cancel(void* context) {
     }
 }
 
-void EditorView::rename_closed(void* context) noexcept {
-    static_cast<EditorView*>(context)->rename_sheet_ = nullptr;
+void EditorView::rename_closed() noexcept {
+    rename_sheet_ = nullptr;
 }
 
 void EditorView::make_landing() {
@@ -275,8 +278,8 @@ void EditorView::new_cancel(void* context) {
     }
 }
 
-void EditorView::new_closed(void* context) noexcept {
-    static_cast<EditorView*>(context)->new_sheet_ = nullptr;
+void EditorView::new_closed() noexcept {
+    new_sheet_ = nullptr;
 }
 
 // ---- the icon picker ----------------------------------------------------------------------------
@@ -291,28 +294,28 @@ void EditorView::open_picker(const std::string& key) {
         return;
     }
     auto picker = std::make_unique<sq::icons::IconPicker>(app_icons(stage_));
-    picker->set_on_chosen(&EditorView::icon_chosen, this);
+    picker->set_on_chosen(sq::bind_front<&EditorView::icon_chosen>(this));
     for (const Property& p : inspector_->properties()) {
         if (p.key == key) {
             picker->choose(p.value);
         }
     }
     picker_key_ = key;
-    picker_ = popups->open(*this, std::move(picker), sq::gui::root_bounds(*this),
-                           sq::gui::PopupPlace::sheet, &EditorView::picker_closed, this);
+    picker_ =
+        popups->open(*this, std::move(picker), sq::gui::root_bounds(*this),
+                     sq::gui::PopupPlace::sheet, sq::bind_front<&EditorView::picker_closed>(this));
     popups_ = popups;
 }
 
-void EditorView::icon_chosen(void* context, std::string_view name) noexcept {
-    auto& self = *static_cast<EditorView*>(context);
-    if (self.picker_ != nullptr && self.popups_ != nullptr) {
-        self.popups_->close(*self.picker_);  // after the tap: the Ui waits
+void EditorView::icon_chosen(std::string_view name) noexcept {
+    if (picker_ != nullptr && popups_ != nullptr) {
+        popups_->close(*picker_);  // after the tap: the Ui waits
     }
-    self.inspector_->set_value(self.picker_key_, std::string(name));
+    inspector_->set_value(picker_key_, std::string(name));
 }
 
-void EditorView::picker_closed(void* context) noexcept {
-    static_cast<EditorView*>(context)->picker_ = nullptr;
+void EditorView::picker_closed() noexcept {
+    picker_ = nullptr;
 }
 
 // ---- the right drawer: File, Tree, Model ------------------------------------------------------
@@ -371,11 +374,10 @@ bool EditorView::drawer_open() noexcept {
     return right != nullptr && (right->is_open() || right->pinned());
 }
 
-void EditorView::drawer_changed(void* context, sq::gui::Drawer& /*drawer*/, bool open) noexcept {
-    auto& self = *static_cast<EditorView*>(context);
+void EditorView::drawer_changed(sq::gui::Drawer& /*drawer*/, bool open) noexcept {
     if (open) {
-        self.model_dirty_ = true;  // what is chosen now, marked
-        self.screens_dirty_ = true;
+        model_dirty_ = true;  // what is chosen now, marked
+        screens_dirty_ = true;
     }
 }
 

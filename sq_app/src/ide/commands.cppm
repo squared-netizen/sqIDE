@@ -28,6 +28,8 @@
 
 export module sqide:commands;
 
+import sq.function;
+import sq.text;
 import sqterm;
 import :ui;
 import :scroller;
@@ -39,26 +41,26 @@ export namespace sqide {
 /// nvim's user commands must have) and what it does.
 struct Command {
     std::string name;
-    std::function<void()> run;
+    sq::Callback<void()> run;
     /// A command that takes arguments (`:SqRefactor module a.b a.c`): what it
     /// does with them, everything after its name (in place of run, which
     /// such a command has none of); `first`, what its first argument
     /// completes from.
-    std::function<void(std::string_view)> with_args{};
+    sq::Callback<void(std::string_view)> with_args{};
     std::vector<std::string> first{};
 };
 
 /// What a quickref pane offers under its entry: a pin's Unpin, Move up, Move down.
 struct QuickrefAction {
     std::string label;
-    std::function<void()> run;
+    sq::Callback<void()> run;
 };
 
 /// A command's arguments in its pane: what they are now, and what Run does
 /// with them (the pane closes after).
 struct ArgumentForm {
     std::string arguments;
-    std::function<void(std::string)> run;
+    sq::Callback<void(std::string)> run;
 };
 
 /// The arguments `name` (`SqRefactor`, `substitute`) was last run with: empty
@@ -87,7 +89,7 @@ void open_quickref(sq::gui::Widget& owner, sq::Stage& stage, std::string_view li
 /// the pins, which also offers Move up and Move down).
 void open_command(sq::gui::Widget& owner, sq::Stage& stage, const std::string& line, float root_x,
                   float root_y, std::optional<std::size_t> pin, bool takes_arguments,
-                  std::function<void(std::string)> run);
+                  sq::Callback<void(std::string)> run);
 
 /// The line a tap on `line` runs: as it is when it has an argument already;
 /// else with the arguments it was last run with from its form, if any.
@@ -117,6 +119,8 @@ public:
 
     /// What `line` completes to, asked; `matches` gives it once it came.
     virtual void ask(std::string_view line) = 0;
+    /// Whether nvim is behind it, with commands of its own to ask for.
+    [[nodiscard]] virtual bool has_nvim() const noexcept = 0;
     /// The matches last asked for, once (none: not come yet).
     [[nodiscard]] virtual std::optional<std::vector<std::string>> matches() = 0;
     /// `line` run, as typed after ':'.
@@ -128,8 +132,8 @@ public:
 /// (`root_x`, `root_y`) in the root's units (`pin`: its index among the
 /// pins, for Unpin and the moves).
 struct CommandUse {
-    std::function<void(std::string)> run;
-    std::function<void(std::string line, float root_x, float root_y, std::optional<std::size_t> pin)>
+    sq::Callback<void(std::string)> run;
+    sq::Callback<void(std::string line, float root_x, float root_y, std::optional<std::size_t> pin)>
         hold;
 };
 
@@ -140,7 +144,7 @@ struct CommandUse {
 /// (`commands`). Nothing else: no pins, no rows.
 class CommandsDrawer final : public sq::gui::Widget, private sq::gui::TreeModel {
 public:
-    CommandsDrawer(sq::Stage& stage, CommandUse use, std::function<void()> commands);
+    CommandsDrawer(sq::Stage& stage, CommandUse use, sq::Callback<void()> commands);
 
     [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
                                                const sq::gui::Skin& skin) const override;
@@ -179,7 +183,7 @@ public:
     /// `own`: sqIDE's own commands' names (`SqBuild`), each under its group;
     /// `close`: what Close (and a command run) does.
     CommandsPane(sq::Stage& stage, ExLine& ex, std::vector<std::string> own, CommandUse use,
-                 std::function<void()> close);
+                 sq::Callback<void()> close);
 
     [[nodiscard]] sq::gui::Size preferred_size(sq::gui::Painter& painter,
                                                const sq::gui::Skin& skin) const override;
@@ -198,12 +202,13 @@ public:
     static constexpr std::size_t most_matches = 100;
 
 private:
-    /// A group of rows: `lines` those that pass the search, of `total`.
+    /// A group of rows: `count` lines of `lines_`, from `first`: those that
+    /// pass the search, of `total`.
     struct Group {
-        std::string key;  ///< what keeps it open: its title, or "Neovim/Files"
-        std::string title;
+        std::string_view title;
         std::uint16_t icon = 0;  ///< the tree's number for it
-        std::vector<std::string> lines;
+        std::size_t first = 0;
+        std::size_t count = 0;
         std::size_t total = 0;
         std::size_t parent = no_parent;  ///< a group's index: Neovim's kinds
         bool open = false;
@@ -212,27 +217,46 @@ private:
     static constexpr std::size_t no_parent = std::numeric_limits<std::size_t>::max();
 
     void fill();
-    void add_group(Group group);
+    /// Before what the rows name changes: made again at the next frame.
+    void forget_rows() noexcept;
+    /// The lines of `lines_` from `first` made a group, unless there are none.
+    Group& add_group(std::string_view title, std::size_t first, std::size_t total,
+                     std::size_t parent = no_parent);
+    /// `name` one of `lines_` when the search finds it in it, or in `over`.
+    void add_line(std::string_view name, std::initializer_list<std::string_view> over);
+    [[nodiscard]] std::span<const std::string_view> lines_of(const Group& group) const noexcept {
+        return std::span(lines_).subspan(group.first, group.count);
+    }
+    /// What keeps a group open, in opened_: its title, or "Neovim/Files".
+    [[nodiscard]] std::string key_of(const Group& group) const;
     [[nodiscard]] std::uint16_t icon(std::string_view name);
     void children(sq::gui::Tree& tree, std::uint64_t parent, sq::gui::TreeChildren& out) override;
     void activated(sq::gui::Tree& tree, std::uint64_t id) override;
     void toggled(sq::gui::Tree& tree, std::uint64_t id, bool open) override;
     void held(sq::gui::Tree& tree, std::uint64_t id, float x, float y) override;
-    [[nodiscard]] bool is_open(const std::string& key) const;
+    /// A group tapped open: its title, after `Neovim/` for one of Neovim's kinds.
+    [[nodiscard]] bool is_open(std::string_view title, bool in_neovim = false) const;
     void run(std::string line);
 
     sq::Stage& stage_;
     ExLine& ex_;
     std::vector<std::string> own_;
     CommandUse use_;
-    std::function<void()> close_;
+    sq::Callback<void()> close_;
     std::vector<std::pair<std::string, std::vector<std::string>>> plugins_;
     /// Close and squared's search bar (words, sqedit's match, or a command
     /// line), its field the line that runs.
     sq::gui::SearchBar* top_ = nullptr;
     sq::gui::TextField* line_ = nullptr;
     sq::gui::Tree* tree_ = nullptr;
+    /// The rows, made again as the line changes (a letter typed): names of
+    /// what is kept here (own_, plugins_, nvim_, pins_, completed_), not
+    /// copies, so their room is all they need.
     std::vector<Group> groups_;
+    std::vector<std::string_view> lines_;
+    std::vector<std::string> pins_;       ///< the pins, as the rows show them
+    std::vector<std::string> completed_;  ///< what a line with an argument completes to, whole
+    sq::text::Query query_;               ///< shown_, read
     std::vector<std::pair<std::string, std::uint16_t>> icons_;  ///< added to the tree, by name
     std::vector<std::string> opened_;   ///< groups tapped open (their keys)
     std::vector<std::string> nvim_{};   ///< every Ex command nvim has, once asked
@@ -241,9 +265,11 @@ private:
     std::string asked_;                 ///< the line last asked about (an argument's)
     std::string shown_;                 ///< the line the rows were made for
     bool asking_ = false;               ///< an answer still to come
+    bool listing_ = false;              ///< the answer to come is nvim's whole list
     std::vector<std::string> matches_;  ///< what the line with an argument completes to
     std::uint64_t generation_ = 0;      ///< the preferences', as the pins were shown
     bool dirty_ = true;
+    bool pins_read_ = false;  ///< pins_ read, at generation_
 };
 
 }  // namespace sqide

@@ -3,6 +3,7 @@
 module sqide;
 
 import sq.data;
+import sq.function;
 import sq.plugin;
 import sq.settings;
 import sq.stage;
@@ -82,7 +83,7 @@ void PluginLibraries::start(sq::Stage& stage, std::filesystem::path prefix,
             streak_->failed()));
     }
     // A clean start ends the streak once a frame is drawn.
-    stage.after_next_frame(&PluginLibraries::drawn, this);
+    stage.after_next_frame(sq::bind_front<&PluginLibraries::drawn>(this));
 }
 
 void PluginLibraries::load(const std::vector<sq::PluginName>& plugins) {
@@ -141,20 +142,19 @@ bool PluginLibraries::load_one(const sq::PluginName& plugin) {
         {.id = plugin.id, .title = plugin.title, .package = plugin.library, .library = *got});
     // Cleared once the app has drawn a frame with it in.
     if (stage_ != nullptr) {
-        stage_->after_next_frame(&PluginLibraries::drawn, this);
+        stage_->after_next_frame(sq::bind_front<&PluginLibraries::drawn>(this));
     } else {
         marker_->started();
     }
     return true;
 }
 
-void PluginLibraries::drawn(void* context) noexcept {
-    auto& self = *static_cast<PluginLibraries*>(context);
-    if (self.marker_) {
-        self.marker_->started();
+void PluginLibraries::drawn() noexcept {
+    if (marker_) {
+        marker_->started();
     }
-    if (self.streak_) {
-        self.streak_->started();
+    if (streak_) {
+        streak_->started();
     }
 }
 

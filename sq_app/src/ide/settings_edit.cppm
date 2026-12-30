@@ -94,7 +94,7 @@ private:
         choice_widget,
         text_widget,
     };
-    static void sheet_ran(void* context, sq::gui::Sheet& sheet, std::uint32_t id);
+    void sheet_ran(sq::gui::Sheet& sheet, std::uint32_t id);
     void make_preview();
 
     sq::Stage& stage_;

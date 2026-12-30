@@ -274,7 +274,7 @@ private:
     [[nodiscard]] sq::gui::Rectangle rect_of(std::string_view path) const noexcept;
     /// One level up; false when nothing is chosen.
     bool choose_holder();
-    static bool took_back(void* context) noexcept;
+    bool took_back() noexcept;
     void move_choice(sq::app::Key key);
 
     // ---- editing ----
@@ -293,7 +293,7 @@ private:
     void open_add(DropSpot at);
     static void add_chosen(void* context, std::size_t entry, sqgui::Where where);
     static void add_problems(void* context);
-    static void add_closed(void* context) noexcept;
+    void add_closed() noexcept;
     /// A menu at a point of the stage, or under a button.
     void open_menu(std::unique_ptr<sq::gui::ContextMenu> menu, float x, float y);
     void open_menu_under(std::unique_ptr<sq::gui::ContextMenu> menu, sq::gui::Widget& button);
@@ -302,7 +302,7 @@ private:
     void ask_column(sq::gui::Widget* under);
     void ask_screen();
     void ask_more();
-    static void menu_chosen(void* context, std::uint32_t id);
+    void menu_chosen(std::uint32_t id);
 
     // ---- the preview (editor_canvas.cpp) ----
     /// The preview, in this widget's coordinates.
@@ -321,11 +321,11 @@ private:
     [[nodiscard]] std::optional<DropSpot> spot_at(float x, float y, std::string_view from) const;
     void set_preview(bool on);
     void set_sizes(bool on);
-    static void view_selected(void* context, std::size_t node) noexcept;
-    static void view_pressed(void* context, std::size_t node, float x, float y) noexcept;
-    static void view_opened(void* context, std::size_t node, float x, float y) noexcept;
-    static void view_grabbed(void* context, sq::gui::LayoutView::GrabPhase phase, std::size_t node,
-                             float x, float y) noexcept;
+    void view_selected(std::size_t node) noexcept;
+    void view_pressed(std::size_t node, float x, float y) noexcept;
+    void view_opened(std::size_t node, float x, float y) noexcept;
+    void view_grabbed(sq::gui::LayoutView::GrabPhase phase, std::size_t node, float x,
+                      float y) noexcept;
 
     /// The chosen cell's two handles, outside it: its right edge's middle for
     /// how wide it is, its bottom's for how tall. A drag on one goes through
@@ -354,7 +354,7 @@ private:
     void open_tab(Tab tab);
     void show_screens();
     void show_model();
-    static void drawer_changed(void* context, sq::gui::Drawer& drawer, bool open) noexcept;
+    void drawer_changed(sq::gui::Drawer& drawer, bool open) noexcept;
     void close_drawer() noexcept;
     [[nodiscard]] bool drawer_open() noexcept;
     [[nodiscard]] std::vector<std::size_t> users_of(std::string_view address) const;
@@ -372,19 +372,19 @@ private:
     static void new_make(void* context, std::string name, std::string_view kind,
                          std::string_view shape);
     static void new_cancel(void* context);
-    static void new_closed(void* context) noexcept;
+    void new_closed() noexcept;
     void open_rename();
     static void rename_done(void* context, std::string name);
     static void rename_cancel(void* context);
-    static void rename_closed(void* context) noexcept;
+    void rename_closed() noexcept;
     void make_landing();
     /// One sqgui command, its words as they are: the model's Editor part runs
     /// it, edited() hears.
     void ask_sqgui(const std::vector<std::string>& args);
     void open_picker(const std::string& key);
     static void icon_asked(void* context, const std::string& key);
-    static void icon_chosen(void* context, std::string_view name) noexcept;
-    static void picker_closed(void* context) noexcept;
+    void icon_chosen(std::string_view name) noexcept;
+    void picker_closed() noexcept;
 
     sq::Stage& stage_;
     Drawers drawers_;
@@ -464,9 +464,9 @@ private:
     void place_pads(const sq::gui::Skin& skin, sq::gui::Painter& painter, float side);
     void show_pads();
     [[nodiscard]] sq::gui::Widget* pad_at(float x, float y) const noexcept;
-    static void held(void* context, float x, float y, double seconds) noexcept;
-    static void moved(void* context, float dx, float dy) noexcept;
-    static void tapped(void* context, int taps) noexcept;
+    void held(float x, float y, double seconds) noexcept;
+    void moved(float dx, float dy) noexcept;
+    void tapped(int taps) noexcept;
     /// The camera pad's modes, each a small toggle beside it: Lock (no
     /// pan, no zoom: a drag and drop is safer) and Zoom (pushed up, in;
     /// down, out). Neither: it pans.
