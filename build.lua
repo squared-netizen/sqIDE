@@ -14,6 +14,8 @@
 -- every setting.
 app = {
   name = "sqterm",
+  -- The name its version line gives (sq/build/template.lua's stamp).
+  title = "sqIDE",
   package = "dev.squared.sqide",
   background = true,
   -- pkg's, built by packages/pkg/recipe.sh with sqcart's reader; the app

@@ -169,6 +169,13 @@ add(glob("sq_app/src/**/*.cppm"))
 add(glob("sq_app/src/**/*.cpp"))
 add(glob("sq_android/*.cpp"))
 add(glob("sq_app/third_party/**/*.c"))
+-- Which build this is (squared's docs/plans/versions.md): the version stamp,
+-- a source of the app's library written again only when a number changes
+-- (build/version.lua), as the template's own build does; sqIDE's log named
+-- no version without it (Jesse's log, Dec 30).
+local version = include(sq .. "/build/version.lua")
+-- Its name as people know it (app.title: "sqIDE"), not its library's.
+srcs[#srcs + 1] = version.stamp(version.numbers{app = a.title or name, squared = sq})
 local glue = sq .. "/third_party/native_app_glue"
 -- Google's code, with its own warnings: compiled without the app's (squared's
 -- build compiles it so too), and linked as an object, not from an archive.
