@@ -80,9 +80,11 @@ local function read(conf)
   return words
 end
 
+-- A running game's date is left out: it goes on, and a game no one sees,
+-- frozen by Android, does not say it to an sqIDE started since.
 local function said(words)
   local each = {}
-  for _, w in ipairs(words or {}) do each[#each + 1] = w[5] end
+  for _, w in ipairs(words or {}) do each[#each + 1] = (w[5]:gsub("^(sqgame: running), .*", "%1")) end
   return table.concat(each, " | ")
 end
 
@@ -267,20 +269,49 @@ local function held_by_dump(process)
 end
 
 -- The same read from the process itself, when no dump comes: it waits in a
--- futex, and its stack returns to where AddAndLockForTranslation took the
--- translator's lock (that address in libndk_translation.so, as dumps of it
--- gave it; another build of the library has another, and is said).
-local waits_at = {[0x18a78c] = true}
+-- futex, and the innermost function of the translator on its stack is not
+-- the one that makes a program's own futex call. So the wait is the
+-- translator's: a program's child does nothing before its first instruction.
+-- The names are the library's own (its .gnu_debugdata), as a dump has them.
+local names -- the translator's functions: {address, name}, by address
+local function name_of(library, at)
+  if not names then
+    names = {}
+    local file = out .. "/translator.so"
+    run(("adb pull %s %s && objcopy -O binary --only-section=.gnu_debugdata --set-section-flags .gnu_debugdata=alloc %s %s.xz && xz -dfk %s.xz")
+      :format(library, file, file, file .. ".debug", file .. ".debug"))
+    for _, from in ipairs({file .. ".debug", "-D " .. file}) do
+      for address, name in run("nm -C --defined-only " .. from):gmatch("(%x+) [TtWw] ([^\n]+)") do
+        names[#names + 1] = {tonumber(address, 16), name}
+      end
+    end
+    -- Where its code is in memory from where it is in the file.
+    for offset, address, flags in run("readelf -lW " .. file):gmatch("LOAD%s+0x(%x+) 0x(%x+) 0x%x+ 0x%x+ 0x%x+ ([RWE ]+)") do
+      if flags:find("E") then names.moved = tonumber(address, 16) - tonumber(offset, 16) end
+    end
+    table.sort(names, function(a, b) return a[1] < b[1] end)
+    print(("  the translator's functions: %d named"):format(#names))
+  end
+  local found
+  for _, one in ipairs(names) do
+    if one[1] > at + (names.moved or 0) then break end
+    found = one[2]
+  end
+  return found
+end
+
 local function held_by_stack(process)
   local call = shell("su 0 cat /proc/" .. process .. "/syscall")
   local number, sp = call:match("^(%d+) .* 0x(%x+) 0x%x+%s*$")
   local futex = "202" -- x86_64's
   if number ~= futex then return false end
-  local code = {}
-  for from, to, offset in shell("su 0 cat /proc/" .. process .. "/maps")
-      :gmatch("(%x+)%-(%x+) r%-xp (%x+) [^\n]*libndk_translation%.so") do
+  local code, library = {}, nil
+  for from, to, offset, path in shell("su 0 cat /proc/" .. process .. "/maps")
+      :gmatch("(%x+)%-(%x+) r%-xp (%x+) %S+ %d+%s+([^\n]*libndk_translation%.so)") do
     code[#code + 1] = {tonumber(from, 16), tonumber(to, 16), tonumber(offset, 16)}
+    library = path
   end
+  if not library then return false end
   local words = shell(("su 0 dd if=/proc/%s/mem bs=8 skip=%d count=256 2>/dev/null | od -An -v -tx8")
     :format(process, tonumber(sp, 16) // 8))
   local seen = {}
@@ -289,13 +320,17 @@ local function held_by_stack(process)
     for _, c in ipairs(code) do
       if address >= c[1] and address < c[2] then
         local at = address - c[1] + c[3]
-        if waits_at[at] then return true end
-        seen[#seen + 1] = ("%x"):format(at)
+        seen[#seen + 1] = ("%x %s"):format(at, name_of(library, at) or "?")
       end
     end
   end
-  print(("  process %s waits in a futex; in the translator: %s"):format(process, table.concat(seen, " ")))
-  return false
+  print(("  process %s waits in a futex; in the translator:\n    %s")
+    :format(process, table.concat(seen, "\n    ", 1, math.min(#seen, 12))))
+  if #seen == 0 or seen[1]:find("?", 1, true) then return false end
+  for i = 1, math.min(#seen, 3) do
+    if seen[i]:lower():find("syscall") or seen[i]:lower():find("futex") then return false end
+  end
+  return true
 end
 
 function translator_held()
