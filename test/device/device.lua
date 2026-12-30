@@ -370,7 +370,7 @@ if game then
     "the play window did not open: " .. front())
   if not running then
     print(run("adb logcat -d | grep -i 'START u0\\|PlayActivity\\|sqide:play\\|sqgame\\|sqplay' | tail -n 40"))
-    print(in_app("ls -l files/play; head -c 2000 files/play/start.json; cat files/play/*.txt; echo '{\\"sq\\":1,\\"command\\":\\"run\\"}' | HOME=$PWD/files/home files/usr/bin/sqgame"))
+    print(in_app([[ls -l files/play; head -c 2000 files/play/start.json; cat files/play/*.txt; echo '{"command":"run"}' | HOME=$PWD/files/home files/usr/bin/sqgame]]))
   end
   sleep(5)
   print("  the game: " .. bridge(game_conf, "screens"))
