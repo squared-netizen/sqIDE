@@ -58,6 +58,19 @@ struct PlayAnswer {
     bool error = false;
 };
 
+/// The Runner's last run, as the play window follows its build: read from
+/// its snapshot only when the snapshot is new, so a frame that follows a
+/// build allocates nothing (Jesse's log, Dec 30: Home re-read the whole
+/// build output, megabytes, every frame).
+struct RunnerNow {
+    std::uint64_t id = 0;
+    std::string state;  ///< running, done, failed, stopped; empty: none yet
+    std::int64_t status = 0;
+    std::uint64_t sequence = 0;  ///< the snapshot's last read
+    /// The snapshot's id, state and status, if `snapshot_sequence` is new.
+    void read(std::uint64_t snapshot_sequence, std::string_view json);
+};
+
 class PlayWindow final {
 public:
     [[nodiscard]] static PlayWindow& the();
@@ -94,7 +107,7 @@ public:
     /// snapshot (JSON, or empty), so a build Run waits for is followed.
     /// Appends answers that came in; returns the status line to show when it
     /// changed (else empty).
-    [[nodiscard]] std::string follow(std::string_view runner, std::vector<PlayAnswer>& answers);
+    [[nodiscard]] std::string follow(const RunnerNow& runner, std::vector<PlayAnswer>& answers);
 
     /// Whether it wants frames (something is under way).
     [[nodiscard]] bool busy() const noexcept {
@@ -105,7 +118,11 @@ public:
     /// How many Runs were asked for in this process: a Run's number.
     [[nodiscard]] std::uint64_t runs() const noexcept { return runs_; }
     /// How it stands, in words ("sqgame: did not start: ..."); empty while idle.
-    [[nodiscard]] std::string status() const { return status_now(); }
+    [[nodiscard]] std::string status() const {
+        std::string out;
+        status_into(out);
+        return out;
+    }
 
     /// The last game's crash log, its text; empty with why in `why`.
     [[nodiscard]] std::string crash_log(std::string& why) const;
@@ -131,7 +148,10 @@ private:
 
     void launch();
     void connect_link();
-    [[nodiscard]] std::string status_now() const;
+    /// What the window is doing, into `out`'s own storage: no new string
+    /// each frame once it has held as much.
+    void status_into(std::string& out) const;
+    std::string shown_;  ///< status_into's, each follow
 
     std::filesystem::path play_;
     std::filesystem::path prefix_;
