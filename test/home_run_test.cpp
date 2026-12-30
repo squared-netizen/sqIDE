@@ -210,6 +210,7 @@ int main() {
     const std::string script = R"(#!/bin/sh
 PATH=/usr/bin:/bin
 cat > 'ASKED'
+printf %s "$HOME" > 'ASKED.home'
 if grep -q '"command": *"now"' 'ASKED'; then
   echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start": {"version": 1}}}'
   exit 0
@@ -221,6 +222,7 @@ fi
 echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start": {"build": {"argv": ["/bin/true"], "title": "Building the game"}}}}'
 )";
     std::string text = script;
+    ::setenv("HOME", "/", 1);  // as Android starts an app
     for (std::size_t at = text.find("ASKED"); at != std::string::npos; at = text.find("ASKED")) {
         text.replace(at, 5, asked.string());
     }
@@ -270,6 +272,13 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
         context != nullptr ? context->find("workspace") : nullptr;
     CHECK(workspace != nullptr && workspace->string_if() != nullptr &&
           fs::path(*workspace->string_if()) == player);
+    // Its home is the Terminal's, not Android's.
+    {
+        std::ifstream in(asked.string() + ".home");
+        std::string home;
+        std::getline(in, home);
+        CHECK(home == (local / "home").string());
+    }
     // Its answer taken: the play window asked to start (its build first,
     // on Home's Run card), and nothing said to have failed.
     sqide::PlayWindow& play = sqide::PlayWindow::the();
