@@ -19,6 +19,7 @@ on:
     paths:
       - sq_app/**
       - sq_android/**
+      - sq_play/**
       - squared/**
       - packages/sysroot/**
       - packages/runtimes/**
@@ -32,6 +33,7 @@ on:
     paths:  # the same list as push
       - sq_app/**
       - sq_android/**
+      - sq_play/**
       - squared/**
       - packages/sysroot/**
       - packages/runtimes/**
