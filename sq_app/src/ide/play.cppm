@@ -109,8 +109,9 @@ public:
 private:
     struct Pending {
         std::string title;
+        std::string sent;       ///< the line sent, which the game's Console says back first
         bool internal = false;  ///< sqIDE's own (time, commands): not shown
-        std::string text;
+        std::string text{};
         bool error = false;
     };
     /// The thread that ends the old game and asks for the play window.

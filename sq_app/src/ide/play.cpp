@@ -319,7 +319,7 @@ bool PlayWindow::send(std::string title, std::string_view line, std::string& why
         why = "The game is not taking commands just now.";
         return false;
     }
-    pending_.push_back({.title = std::move(title), .internal = false, .text = {}, .error = false});
+    pending_.push_back({.title = std::move(title), .sent = std::string(line)});
     return true;
 }
 
@@ -413,13 +413,16 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
                 state_ = PlayState::running;
                 // What the game offers, checked against the plugin.
                 if (link_.send("commands")) {
-                    pending_.push_back({.title = "commands", .internal = true, .text = {}, .error = false});
+                    pending_.push_back({.title = "commands", .sent = "commands", .internal = true});
                 }
                 next_time_ = now;
                 break;
             case Kind::line:
                 if (!pending_.empty()) {
                     Pending& p = pending_.front();
+                    if (p.text.empty() && e.text == "> " + p.sent) {
+                        break;  // the Console's echo of the line, not its answer
+                    }
                     if (!p.text.empty()) {
                         p.text += '\n';
                     }
@@ -466,7 +469,7 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
     // The game's date, once a second while it runs.
     if (state_ == PlayState::running && now >= next_time_ && pending_.size() < 4) {
         if (link_.send("time")) {
-            pending_.push_back({.title = "time", .internal = true, .text = {}, .error = false});
+            pending_.push_back({.title = "time", .sent = "time", .internal = true});
         }
         next_time_ = now + std::chrono::seconds{1};
     }

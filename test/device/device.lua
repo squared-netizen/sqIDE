@@ -1,6 +1,6 @@
 -- test/device/device.lua: sqIDE left and come back to, on a real Android.
 --
---   lua5.4 test/device/device.lua [--game DIR]
+--   lua5.4 test/device/device.lua [--game DIR] [--opens N]
 --
 -- What it does is what a person does: it reads the words on the screen (the
 -- debug build's Console, `screens read`), taps where they are, presses Home,
@@ -14,6 +14,8 @@
 -- game open: libsqgame-play.so, assets/, the two test cartridges and the
 -- player's own bridge.conf. Without it those are not run, and it says so.
 --
+-- --opens N: the workspace opened N times, each right after a start.
+--
 -- $SQCONSOLE names the client (default sqconsole). Pictures and the words of
 -- each step go into build/device/.
 
@@ -22,8 +24,10 @@ local activity = package .. "/dev.squared.SquaredActivity"
 local out = "build/device"
 local sqconsole = os.getenv("SQCONSOLE") or "sqconsole"
 local game
+local opens = 1
 for i = 1, #arg do
   if arg[i] == "--game" then game = arg[i + 1] end
+  if arg[i] == "--opens" then opens = tonumber(arg[i + 1]) end
 end
 
 -- Programs -------------------------------------------------------------
@@ -234,6 +238,13 @@ local function check(ok, why)
   return false
 end
 
+-- What sqIDE is doing, when a screen waits for something that does not come:
+-- its processes (what a screen asked for runs in one) and where its threads are.
+local function doing()
+  print(shell("ps -A -o PID,PPID,STAT,ETIME,WCHAN:24,ARGS | grep -v 'grep\\|ps -A' | grep squared"))
+  print(shell("su 0 debuggerd -b " .. (pid() or "") .. " | grep -v '^$' | head -150"))
+end
+
 local function crashed()
   local crash = run("adb logcat -d -b crash")
   return crash:find(package, 1, true) and crash
@@ -345,11 +356,22 @@ print("== " .. step)
 in_app("kill -9 " .. (pid() or ""))
 wait(5, function() return not pid() end)
 open()
-if not check(go("device-test", 30), "Workspaces does not list the workspace") then os.exit(1) end
-if not check(go("Open"), "the workspace's sheet has no Open") then
-  os.exit(1)
+-- Opened, that many times (--opens N), each right after a start.
+local function open_workspace()
+  if not check(go("device-test", 30), "Workspaces does not list the workspace") then return doing() end
+  if not check(go("Open"), "the workspace's sheet has no Open") then return doing() end
+  if not check(shows("Code", 60), "Home does not show") then return doing() end
+  return true
 end
-if not check(shows("Code", 90), "Home does not show") then os.exit(1) end
+if not open_workspace() then os.exit(1) end
+for i = 2, opens do
+  step = "a start and Open, time " .. i
+  print("== " .. step)
+  in_app("kill -9 " .. (pid() or ""))
+  wait(5, function() return not pid() end)
+  open()
+  if not open_workspace() then os.exit(1) end
+end
 tell("Home")
 leave_and_return("Home")
 

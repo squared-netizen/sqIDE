@@ -151,7 +151,7 @@ jobs:
 
       - name: Left and come back to
         env: {SQCONSOLE: build/sqconsole/sqconsole}
-        run: lua5.4 test/device/device.lua --game build/game
+        run: lua5.4 test/device/device.lua --game build/game --opens 15
 
       - name: Android's log
         if: failure()

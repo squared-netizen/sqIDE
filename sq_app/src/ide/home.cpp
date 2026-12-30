@@ -460,6 +460,11 @@ void HomeView::follow_play() {
 
 void HomeView::read_home(std::string_view json) {
     read_home_json(json);
+    // A Home made while a game runs (sqIDE left and come back to) says so:
+    // PlayWindow::follow says its line only when it changes.
+    if (message_.empty() && PlayWindow::the().busy()) {
+        message_ = PlayWindow::the().status();
+    }
     plugin_buttons();
     show_actions();
     show_state();
