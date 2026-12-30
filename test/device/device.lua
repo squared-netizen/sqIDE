@@ -260,11 +260,21 @@ end
 -- in the translator's own mutex: then this run says nothing about sqIDE,
 -- and ends with 75, for CI to start it over (.github/workflows/device.yml).
 function translator_held()
-  for held in shell("pidof " .. package):gmatch("%d+") do
-    local stack = shell("su 0 debuggerd -b " .. held)
-    local _, threads = stack:gsub("sysTid=", "")
-    if threads == 1 and stack:find("MutexLock") and stack:find("ndk_translation::TranslationCache") then
-      return held
+  -- The programs sqIDE started that have not begun: still under its name,
+  -- its children, or no one's once it was ended.
+  local ours, parents = {}, {}
+  for id, parent in shell("ps -A -o PID,PPID,ARGS"):gmatch("(%d+)%s+(%d+)%s+" .. package:gsub("%.", "%%.") .. "%s*\n") do
+    ours[id], parents[#parents + 1] = true, {id, parent}
+  end
+  for _, one in ipairs(parents) do
+    local held, parent = one[1], one[2]
+    if ours[parent] or parent == "1" then
+      for _ = 1, 3 do -- a dump can time out on a busy emulator
+        local stack = shell("su 0 debuggerd -b " .. held)
+        if stack:find("MutexLock") and stack:find("ndk_translation::TranslationCache") then return held end
+        if stack:find("sysTid=") then break end
+        sleep(2)
+      end
     end
   end
 end
