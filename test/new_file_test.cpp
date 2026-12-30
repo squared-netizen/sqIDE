@@ -6,6 +6,7 @@
 // The app is sqIDE's own (squared_main), opened headless (sq.walk), tapped
 // where its words are.
 
+#include <signal.h>
 #include <stdio.h>
 
 import sq.app;
@@ -92,6 +93,9 @@ sq::gui::TextField* last_field(sq::gui::Actor& actor) {
 }  // namespace
 
 int main() {
+    // As Android's runtime has it: a pipe closed at the other end is an
+    // error to handle, not the end of the app.
+    ::signal(SIGPIPE, SIG_IGN);
     const fs::path base = fs::temp_directory_path() / "sqide-test" / "new-file";
     std::error_code error;
     fs::remove_all(base, error);

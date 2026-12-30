@@ -14,6 +14,8 @@
 -- every setting.
 app = {
   name = "sqterm",
+  -- The name its version line in the log gives, not its library's.
+  title = "sqIDE",
   package = "dev.squared.sqide",
   background = true,
   -- The tool API the sqterm-* commands ask Android through (sqterm-install,
