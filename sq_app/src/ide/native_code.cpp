@@ -4040,6 +4040,11 @@ void NativeCode::follow_play_answer(const PluginRun& run) {
                 runs_before);
             if (!why.empty()) {
                 say_failed(run, run.title + ": " + why);
+            } else if (run.from_home && play.state() == PlayState::starting) {
+                // No build to wait for (the library is up to date, as after
+                // Build debug): Home, where its button was, follows the
+                // window and says what came of it, as after a build.
+                go_home(stage_);
             }
             play_checked_ = false;
             request_frame_in(0.1);
@@ -5236,10 +5241,20 @@ std::optional<std::vector<std::string>> NativeCode::Line::matches() {
     return out;
 }
 
+/// An Ex line's command: its first word, without blanks or ':' before it
+/// (below, by ask_code).
+std::string_view command_name(std::string_view line) noexcept;
+
 void NativeCode::Line::run(std::string_view line) {
     if (OpenFiles* files = current(); files != nullptr && files->vim != nullptr) {
-        files->vim->run(line);  // as typed after ':'; its messages show over the tabs
-        return;
+        // sqIDE's and the plugins' own commands run here, not in nvim: nvim
+        // started just now has not been given them yet ("E492: Not an editor
+        // command", Jesse, Dec 29 and 30, :SqgameRun and :SqgameLog).
+        const std::string_view name = command_name(line);
+        if (std::ranges::find(code_.commands_, name, &Command::name) == code_.commands_.end()) {
+            files->vim->run(line);  // as typed after ':'; its messages show over the tabs
+            return;
+        }
     }
     std::string_view name = line;
     while (!name.empty() && (name.front() == ' ' || name.front() == ':')) {

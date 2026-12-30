@@ -411,6 +411,11 @@ void HomeView::act(double delta_seconds) {
     }
 }
 
+namespace {
+/// The last Run whose end Home has said: once a Run, on any Home.
+std::uint64_t home_told_run = 0;
+}  // namespace
+
 void HomeView::follow_play() {
     // The play window's Run, while Home is shown: its build runs on the Run
     // card here, and Code, which asked for it, is gone, so Home starts the
@@ -419,6 +424,15 @@ void HomeView::follow_play() {
     // "flashed and brought me back to home").
     PlayWindow& play = PlayWindow::the();
     if (!play.busy()) {
+        // A Run that ended while no Home followed it (the window closed at
+        // once and Android made sqIDE's window again): how, once.
+        if (play.state() == PlayState::stopped && play.runs() != home_told_run) {
+            home_told_run = play.runs();
+            if (std::string ended = play.status(); !ended.empty()) {
+                message_ = std::move(ended);
+                show_state();
+            }
+        }
         return;
     }
     std::string runner;
@@ -438,6 +452,8 @@ void HomeView::follow_play() {
     }
     if (play.busy()) {
         request_frame_in(0.25);
+    } else {
+        home_told_run = play.runs();  // its end said here
     }
 }
 
