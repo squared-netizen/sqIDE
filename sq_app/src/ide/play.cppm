@@ -106,6 +106,8 @@ public:
     [[nodiscard]] std::uint64_t runs() const noexcept { return runs_; }
     /// How it stands, in words ("sqgame: did not start: ..."); empty while idle.
     [[nodiscard]] std::string status() const { return status_now(); }
+    /// For a test: how long a started game may take to link.
+    void set_start_limit(std::chrono::milliseconds limit) noexcept { start_limit_ = limit; }
 
     /// The last game's crash log, its text; empty with why in `why`.
     [[nodiscard]] std::string crash_log(std::string& why) const;
@@ -143,7 +145,12 @@ private:
     std::uint64_t build_after_ = 0;  ///< our build's run id, once seen
     std::uint64_t runs_before_ = 0;  ///< the Runner's run id as Run was asked
     std::uint64_t runs_ = 0;         ///< Runs asked for in this process
-    std::chrono::steady_clock::time_point since_{};
+    /// How long the play window has to start its link before it reads as
+    /// gone, counted while sqIDE looks (`waited_`): a game played for a minute
+    /// before sqIDE is shown again was once "stopped" at the first look.
+    std::chrono::milliseconds start_limit_{10'000};
+    std::chrono::steady_clock::duration waited_{};
+    std::chrono::steady_clock::time_point looked_{};
     std::chrono::steady_clock::time_point next_try_{};
     std::chrono::steady_clock::time_point next_time_{};
     std::shared_ptr<Ending> ending_;

@@ -379,6 +379,32 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
+    // Played for longer than a start may take, sqIDE behind it drawing no
+    // frame: back in sqIDE the game is running, not stopped.
+    {
+        const Phone phone(bin.parent_path() / "var" / "run" / "sqterm.sock",
+                          local / "play" / "start.json");
+        play.set_start_limit(std::chrono::milliseconds(1000));
+        sqide::run_from_home(app.stage, ":SqideTestGameNow");
+        for (int i = 0; i < 300 && play.state() != sqide::PlayState::starting; ++i) {
+            window.frame(app);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(play.state() == sqide::PlayState::starting);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        for (int i = 0; i < 90 && !shows(app.stage, "sqgame: running"); ++i) {
+            window.frame(app);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(shows(app.stage, "sqgame: running"));
+        static_cast<void>(play.stop());
+        play.set_start_limit(std::chrono::seconds(10));
+    }
+    for (int i = 0; i < 100 && play.busy(); ++i) {
+        window.frame(app);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
     // A line no one has: back to Home, which says why.
     sqide::go_home(app.stage);
     window.frame(app);

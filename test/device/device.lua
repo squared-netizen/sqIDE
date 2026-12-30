@@ -314,11 +314,6 @@ end
 os.execute("mkdir -p " .. out)
 local port = must("cat build/dev/bridge.conf"):match("port=(%d+)")
 must(("adb forward tcp:%s tcp:%s"):format(port, port))
-local game_conf = game and game .. "/bridge.conf"
-if game then
-  local game_port = must("cat " .. game_conf):match("port=(%d+)")
-  must(("adb forward tcp:%s tcp:%s"):format(game_port, game_port))
-end
 -- It starts from nothing: the app's data is cleared. Only ever an emulator's.
 if not (shell("getprop ro.boot.qemu") .. shell("getprop ro.kernel.qemu")):find("1") then
   error("this is not an emulator: the test clears sqIDE's data, so it never runs on a phone in use", 0)
@@ -395,12 +390,13 @@ if game then
     print(in_app([[ls -l files/play; head -c 2000 files/play/start.json; cat files/play/*.txt; echo '{"command":"run"}' | HOME=$PWD/files/home files/usr/bin/sqgame]]))
   end
   sleep(5)
-  print("  the game: " .. bridge(game_conf, "screens"))
   local seen = picture("game")
   print("  the game's picture: " .. seen.colours .. " colours")
   show("game")
   open()
   sleep(2)
+  -- Its link is sqIDE's own (a second client would take it): what sqIDE says of it.
+  check(shows("sqgame: running, ", 30, true), "sqIDE does not say that the game runs, with its date")
   tell("sqIDE, the game open")
   leave_and_return("the game open")
   check(play_pid(), "the game ended while sqIDE was left and returned to")

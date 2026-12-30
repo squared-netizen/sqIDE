@@ -23,8 +23,9 @@ namespace {
 using sq::data::JsonValue;
 using Clock = std::chrono::steady_clock;
 
-/// How long the play window has to start its link before it reads as gone.
-constexpr auto start_limit = std::chrono::seconds{10};
+/// The most of the time since the last look that counts as looking: the play
+/// window covers sqIDE, which draws no frame and tries no link meanwhile.
+constexpr auto look_most = std::chrono::milliseconds{500};
 /// How long a game has after SIGTERM before SIGKILL.
 constexpr auto end_limit = std::chrono::seconds{2};
 
@@ -267,7 +268,6 @@ std::string PlayWindow::start(
             runs_before_ = runs_before;
             build_after_ = 0;
             state_ = PlayState::building;
-            since_ = Clock::now();
             std::string words;
             for (const std::string& w : argv) {
                 words += (words.empty() ? "" : " ") + w;
@@ -308,8 +308,9 @@ void PlayWindow::launch() {
                                out ? "written" : "NOT written"));
     }
     state_ = PlayState::starting;
-    since_ = Clock::now();
-    next_try_ = since_ + std::chrono::milliseconds{500};
+    looked_ = Clock::now();
+    waited_ = {};
+    next_try_ = looked_ + std::chrono::milliseconds{500};
     took_over_ = false;
     date_.clear();
     commands_json_.clear();
@@ -445,7 +446,9 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
             connect_link();
         }
         std::error_code ec;
-        if (now - since_ > start_limit || std::filesystem::exists(play_ / "host.txt", ec)) {
+        waited_ += std::min<Clock::duration>(now - looked_, look_most);
+        looked_ = now;
+        if (waited_ > start_limit_ || std::filesystem::exists(play_ / "host.txt", ec)) {
             play_trace(std::filesystem::exists(play_ / "host.txt", ec)
                            ? "PlayWindow: the window's host refused (host.txt says why)"
                            : "PlayWindow: no game link came in time; stopped");
