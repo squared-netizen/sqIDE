@@ -33,6 +33,7 @@ export module sqide:native_code;
 
 import sqterm;
 import :ui;
+import :play;
 import :scroller;
 import :completion_list;
 import :file_tree;
@@ -644,7 +645,9 @@ private:
     /// The line being run is a Home button's (run_from_home): its plugin
     /// run is marked so. Set and cleared around that one line.
     bool running_from_home_ = false;
-    bool traced_waiting_ = false;  // the trace said it waits for the plugins' commands
+    bool traced_waiting_ = false;
+    RunnerNow runner_;  ///< the Runner's last run, for the play window's build  // the trace said
+                        ///< it waits for the plugins' commands
     /// Why a plugin run failed: on Home for a Home button's, else the status line.
     void say_failed(const PluginRun& run, const std::string& why);
     /// A plugin's `play` answer: start, stop, or the crash log.

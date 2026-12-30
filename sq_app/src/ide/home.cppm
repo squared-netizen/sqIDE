@@ -26,6 +26,7 @@ export module sqide:home;
 import sqterm;
 import sq.code;
 import :ui;
+import :play;
 
 export namespace sqide {
 
@@ -276,6 +277,7 @@ private:
 
     std::string run_title_;
     std::string run_command_;
+    RunnerNow runner_;       ///< the Runner's last run, for the play window's build
     std::string run_state_;  ///< "" (none yet), running, done, failed, stopped
     int run_status_ = 0;
     std::vector<std::string> started_;  ///< what Home started last, while it runs

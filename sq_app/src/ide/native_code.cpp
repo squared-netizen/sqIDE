@@ -4092,14 +4092,16 @@ void NativeCode::follow_play() {
     if (!play.busy()) {
         return;
     }
-    std::string runner;
     if (play.state() == PlayState::building) {
         if (const auto shot = stage_.telegraph().snapshot(addresses::output)) {
-            runner.assign(reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size());
+            // Read only when the snapshot is new.
+            runner_.read(shot->sequence,
+                         std::string_view(reinterpret_cast<const char*>(shot->bytes.data()),
+                                          shot->bytes.size()));
         }
     }
     std::vector<PlayAnswer> answers;
-    if (const std::string said = play.follow(runner, answers); !said.empty()) {
+    if (const std::string said = play.follow(runner_, answers); !said.empty()) {
         show_status(said);
     }
     for (const PlayAnswer& answer : answers) {

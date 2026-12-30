@@ -402,43 +402,67 @@ void PlayWindow::connect_link() {
     }
 }
 
-std::string PlayWindow::status_now() const {
+void PlayWindow::status_into(std::string& out) const {
     switch (state_) {
         case PlayState::idle:
-            return {};
+            out.clear();
+            return;
         case PlayState::building:
-            return "sqgame: building";
+            out.assign("sqgame: building");
+            return;
         case PlayState::starting:
-            return taken_up_ ? "sqgame: running" : "sqgame: starting";
+            out.assign(taken_up_ ? "sqgame: running" : "sqgame: starting");
+            return;
         case PlayState::running:
-            return date_.empty() ? "sqgame: running" : "sqgame: running, " + date_;
+            out.assign("sqgame: running");
+            if (!date_.empty()) {
+                out.append(", ").append(date_);
+            }
+            return;
         case PlayState::stopped: {
             std::error_code ec;
             if (took_over_) {
-                return "sqgame: another console took the game's link";
+                out.assign("sqgame: another console took the game's link");
+                return;
             }
             if (std::filesystem::exists(play_ / "host.txt", ec)) {
                 std::string why = read_all(play_ / "host.txt");
                 while (!why.empty() && (why.back() == '\n' || why.back() == '\r')) {
                     why.pop_back();
                 }
-                return "sqgame: did not start: " + why;
+                out.assign("sqgame: did not start: ").append(why);
+                return;
             }
-            return std::filesystem::exists(play_ / "crash.txt", ec)
-                       ? "sqgame: stopped (:SqgameLog shows the crash log)"
-                       : "sqgame: stopped";
+            out.assign(std::filesystem::exists(play_ / "crash.txt", ec)
+                           ? "sqgame: stopped (:SqgameLog shows the crash log)"
+                           : "sqgame: stopped");
+            return;
         }
     }
-    return {};
+    out.clear();
 }
 
-std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>& answers) {
+void RunnerNow::read(std::uint64_t snapshot_sequence, std::string_view json) {
+    if (snapshot_sequence == sequence && sequence != 0) {
+        return;  // read already: nothing new
+    }
+    sequence = snapshot_sequence;
+    const auto parsed = sq::data::parse_json(json);
+    if (!parsed.has_value()) {
+        return;
+    }
+    id = whole_of(parsed->find("id"));
+    state = json_text(parsed->find("state"));
+    status = static_cast<std::int64_t>(whole_of(parsed->find("status")));
+}
+
+std::string PlayWindow::follow(const RunnerNow& runner, std::vector<PlayAnswer>& answers) {
     const Clock::time_point now = Clock::now();
-    if (state_ == PlayState::building && !runner.empty()) {
-        // The Runner's snapshot: our build is the first one after Run asked.
-        if (const auto parsed = sq::data::parse_json(runner); parsed.has_value()) {
-            const std::uint64_t id = whole_of(parsed->find("id"));
-            const std::string ran = json_text(parsed->find("state"));
+    if (state_ == PlayState::building && !runner.state.empty()) {
+        // The Runner's last run: our build is the first one after Run asked.
+        {
+            const std::uint64_t id = runner.id;
+            const std::string& ran = runner.state;
             // The first run after Run was asked, seen running or already
             // ended (a build with nothing to do ends before a frame sees it
             // run, and Run once waited for it for good).
@@ -449,9 +473,9 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
             }
             if (build_after_ != 0 && id == build_after_ && (ran == "done" || ran == "failed" || ran == "stopped")) {
                 build_after_ = 0;
-                play_trace(std::format("PlayWindow: the build ended: {}, status {}", ran,
-                                       whole_of(parsed->find("status"))));
-                if (ran == "done" && whole_of(parsed->find("status")) == 0) {
+                play_trace(
+                    std::format("PlayWindow: the build ended: {}, status {}", ran, runner.status));
+                if (ran == "done" && runner.status == 0) {
                     launch();
                 } else {
                     state_ = PlayState::stopped;
@@ -567,12 +591,12 @@ std::string PlayWindow::follow(std::string_view runner, std::vector<PlayAnswer>&
         }
         next_time_ = now + std::chrono::seconds{1};
     }
-    const std::string shown = status_now();
-    if (shown == said_) {
+    status_into(shown_);
+    if (shown_ == said_) {
         return {};
     }
-    said_ = shown;
-    return shown;
+    said_.assign(shown_);
+    return shown_;
 }
 
 std::string PlayWindow::crash_log(std::string& why) const {
