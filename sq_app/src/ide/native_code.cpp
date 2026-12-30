@@ -4040,6 +4040,11 @@ void NativeCode::follow_play_answer(const PluginRun& run) {
                 runs_before);
             if (!why.empty()) {
                 say_failed(run, run.title + ": " + why);
+            } else if (run.from_home && play.state() == PlayState::starting) {
+                // No build to wait for (the library is up to date, as after
+                // Build debug): Home, where its button was, follows the
+                // window and says what came of it, as after a build.
+                go_home(stage_);
             }
             play_checked_ = false;
             request_frame_in(0.1);

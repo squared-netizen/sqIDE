@@ -210,6 +210,7 @@ std::string PlayWindow::start(
     }
     link_.close();
     pending_.clear();
+    ++runs_;
     start_ = start;
     port_ = port != 0 ? port : free_port();
     if (port_ == 0) {

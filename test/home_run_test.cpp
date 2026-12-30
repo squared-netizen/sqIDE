@@ -83,7 +83,8 @@ int main() {
           R"({"title": "game", "consumers": {"squared": {)"
           R"("plugin": {"program": "sqide-test-game"},)"
           R"("declares": {"command": [{"id": "run", "home": "run", "label": "Play window",)"
-          R"("summary": "Run it"}, {"id": "broken", "home": "run", "summary": "Fail"}]}}}})");
+          R"("summary": "Run it"}, {"id": "broken", "home": "run", "summary": "Fail"},)"
+          R"({"id": "now", "home": "run", "summary": "Run now"}]}}}})");
     const fs::path player = game / "player";
     write(player / "SQ-INF" / "manifest.json", R"({"kind": "workspace", "title": "player"})");
     write(player / "main.cpp", "int main() {}\n");
@@ -92,14 +93,26 @@ int main() {
     const fs::path bin = fresh("home-run-bin");
     const fs::path asked = bin / "asked.json";
     // Run answers as sqgame's does: the play window to start, after a build.
-    // Broken answers as a game that cannot start: its reason.
-    write(bin / "sqide-test-game",
-          "#!/bin/sh\ncat > '" + asked.string() + "'\nif grep -q broken '" + asked.string() +
-              "'; then echo '{\"sq\": 1, \"ok\": false, \"error\": {\"code\": \"no_campaign\", "
-              "\"message\": \"no campaign in this workspace\"}}'; exit 0; fi\n"
-              "echo '{\"sq\": 1, \"ok\": true, \"result\": {\"kind\": \"play\", \"action\": "
-              "\"start\", \"start\": {\"build\": {\"argv\": [\"/bin/true\"], \"title\": "
-              "\"Building the game\"}}}}'\n");
+    // Now answers as it does when the library is up to date (after Build
+    // debug): the window to start, no build. Broken answers as a game that
+    // cannot start: its reason. Asked by command, as the request names it.
+    const std::string script = R"(#!/bin/sh
+cat > 'ASKED'
+if grep -q '"command": *"now"' 'ASKED'; then
+  echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start": {"version": 1}}}'
+  exit 0
+fi
+if grep -q '"command": *"broken"' 'ASKED'; then
+  echo '{"sq": 1, "ok": false, "error": {"code": "no_campaign", "message": "no campaign in this workspace"}}'
+  exit 0
+fi
+echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start": {"build": {"argv": ["/bin/true"], "title": "Building the game"}}}}'
+)";
+    std::string text = script;
+    for (std::size_t at = text.find("ASKED"); at != std::string::npos; at = text.find("ASKED")) {
+        text.replace(at, 5, asked.string());
+    }
+    write(bin / "sqide-test-game", text);
     fs::permissions(bin / "sqide-test-game", fs::perms::owner_all);
     const std::string path = bin.string() + ":" + std::getenv("PATH");
     ::setenv("PATH", path.c_str(), 1);
@@ -187,6 +200,42 @@ int main() {
     }
     CHECK(app.stage.showing<sqide::HomeScreen>());
     CHECK(shows(app.stage, "no campaign in this workspace"));
+
+    // The library up to date, so no build (after Build debug, as on
+    // Jesse's phone, Dec 30): Home again, following the window, and saying
+    // what came of it; it once stayed in Code, or said nothing.
+    sqide::run_from_home(app.stage, ":SqideTestGameNow");
+    for (int i = 0; i < 400 && !shows(app.stage, "play window did not open"); ++i) {
+        window.frame(app);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(app.stage.showing<sqide::HomeScreen>());
+    CHECK(shows(app.stage, "play window did not open"));
+    static_cast<void>(play.stop());
+    for (int i = 0; i < 100 && play.busy(); ++i) {
+        window.frame(app);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    // A Run that ended while no Home followed it (on the phone: the window
+    // closed at once and Android made sqIDE's window again): the next Home
+    // says how, once.
+    sqide::run_in_code(app.stage, ":SqideTestGameNow");
+    for (int i = 0; i < 50 && !play.busy(); ++i) {
+        window.frame(app);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    for (int i = 0; i < 400 && play.busy(); ++i) {
+        window.frame(app);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(app.stage.showing<sqide::CodeScreen>());
+    CHECK(play.state() == sqide::PlayState::stopped);
+    sqide::go_home(app.stage);
+    for (int i = 0; i < 10; ++i) {
+        window.frame(app);
+    }
+    CHECK(shows(app.stage, "sqgame: stopped"));
 
     // A line no one has: back to Home, which says why.
     sqide::go_home(app.stage);

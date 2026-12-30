@@ -92,6 +92,10 @@ public:
                state_ == PlayState::running || ending_ != nullptr;
     }
     [[nodiscard]] PlayState state() const noexcept { return state_; }
+    /// How many Runs were asked for in this process: a Run's number.
+    [[nodiscard]] std::uint64_t runs() const noexcept { return runs_; }
+    /// How it stands, in words ("sqgame: did not start: ..."); empty while idle.
+    [[nodiscard]] std::string status() const { return status_now(); }
 
     /// The last game's crash log, its text; empty with why in `why`.
     [[nodiscard]] std::string crash_log(std::string& why) const;
@@ -127,6 +131,7 @@ private:
     std::string secret_;
     std::uint64_t build_after_ = 0;  ///< our build's run id, once seen
     std::uint64_t runs_before_ = 0;  ///< the Runner's run id as Run was asked
+    std::uint64_t runs_ = 0;         ///< Runs asked for in this process
     std::chrono::steady_clock::time_point since_{};
     std::chrono::steady_clock::time_point next_try_{};
     std::chrono::steady_clock::time_point next_time_{};
