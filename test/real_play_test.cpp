@@ -1,12 +1,9 @@
-// A Home button that runs a plugin's command, in a workspace held by
-// another (sqgame's player, its plugins sqgame's): Code runs it as it is
-// shown, where it once said ":SqgameRun is not one of sqIDE's commands or
-// the plugins'" (Jesse, 2026-12-29, Play window on player's Home), its list
-// not yet taken from the plugins. One Code cannot run says why on Home,
-// shown again, rather than leaving Code shown. Then (Jesse, later that day:
-// "play window still takes me to main"), end to end: the plugin really runs
-// and answers as sqgame's Run does, and the play window is asked to start
-// (its build on Home's Run card); one that fails says why on Home.
+// Play window end to end with sqgame's real program and workspace (Jesse,
+// Dec 30: Play window still failed once his program answered "play"):
+// Run from player's Home with nothing to build writes start.json, shows
+// Home, and traces each step in files/play/trace.txt. Needs a sqgame
+// checkout with its program built (SQIDE_SQGAME), its player's library
+// newer than its sources; skipped without one.
 //
 // The app is sqIDE's own (squared_main), opened headless (sq.walk).
 
@@ -75,8 +72,19 @@ bool shows(sq::Stage& stage, std::string_view part) {
 }  // namespace
 
 int main() {
-    const fs::path player = "/tmp/sqgame-copy/player";
-    const std::string path = std::string("/tmp/realbin:") + std::getenv("PATH");
+    // sqgame's real program and a checkout: SQIDE_SQGAME names the
+    // checkout (its program at build/release/sqgame, from `sqmake tool`).
+    // Without it, nothing to try here.
+    const char* given = std::getenv("SQIDE_SQGAME");
+    if (given == nullptr ||
+        !fs::is_regular_file(fs::path(given) / "build" / "release" / "sqgame")) {
+        std::printf(
+            "real_play_test: skipped (SQIDE_SQGAME names no sqgame checkout with its program)\n");
+        return 0;
+    }
+    const fs::path player = fs::path(given) / "player";
+    const std::string path =
+        (fs::path(given) / "build" / "release").string() + ":" + std::getenv("PATH");
     ::setenv("PATH", path.c_str(), 1);
     sq::walk::Headless::Options options;
     options.assets = fs::absolute("sq_android/assets").string();
