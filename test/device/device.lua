@@ -212,9 +212,16 @@ end
 -- The checks ---------------------------------------------------------------
 
 local failures, step = 0, ""
+local translator_held
 
 local function check(ok, why)
   if ok then return true end
+  local held = translator_held()
+  if held then
+    print(("::warning::%s: %s: process %s is held in the emulator's translator, not sqIDE's fault; start over")
+      :format(step, why, held))
+    os.exit(75)
+  end
   failures = failures + 1
   print(("::error::%s: %s"):format(step, why))
   local words, no = read()
@@ -243,6 +250,23 @@ end
 local function doing()
   print(shell("ps -A -o PID,PPID,STAT,ETIME,WCHAN:24,ARGS | grep -v 'grep\\|ps -A' | grep squared"))
   print(shell("su 0 debuggerd -b " .. (pid() or "") .. " | grep -v '^$' | head -150"))
+end
+
+-- The emulator is an x86 machine that translates sqIDE's arm64 code, and
+-- its translator's lock is not made for fork(): a program sqIDE starts can
+-- stop for good in the translator, before its first instruction, and what
+-- waits for it waits too (2026-12-29, Android 14: "Home does not show"). No
+-- phone has a translator. Known by its stack alone, a process of ours held
+-- in the translator's own mutex: then this run says nothing about sqIDE,
+-- and ends with 75, for CI to start it over (.github/workflows/device.yml).
+function translator_held()
+  for held in shell("pidof " .. package):gmatch("%d+") do
+    local stack = shell("su 0 debuggerd -b " .. held)
+    local _, threads = stack:gsub("sysTid=", "")
+    if threads == 1 and stack:find("MutexLock") and stack:find("ndk_translation::TranslationCache") then
+      return held
+    end
+  end
 end
 
 local function crashed()
