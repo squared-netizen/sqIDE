@@ -195,9 +195,10 @@ int main() {
     write(player / "main.cpp", "int main() {}\n");
 
     // The game's program: what it was asked kept, and an answer.
-    // It is where pkg puts it, the app's own usr/bin, and only there: this
-    // test once put it on PATH itself, and did not see that on a phone the
-    // app never found it (Jesse, 2026-12-29 and 30, Play window).
+    // The program where a phone has it: the app's own prefix (files/usr/bin,
+    // where `sqmake install-tool` puts sqgame's), not on the app's PATH,
+    // which Android starts without it (Jesse, Dec 30: "sqgame's program is
+    // not installed" from Play window, the program there all the same).
     const fs::path local = fresh("home-run-local");
     const fs::path bin = local / "usr" / "bin";
     fs::create_directories(bin);
