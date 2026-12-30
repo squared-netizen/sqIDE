@@ -420,6 +420,7 @@ if game then
   local running = check(wait(30, function() return play_pid() and front():find("PlayActivity", 1, true) end),
     "the play window did not open: " .. front())
   if not running then
+    doing()
     print(run("adb logcat -d | grep -i 'START u0\\|PlayActivity\\|sqide:play\\|sqgame\\|sqplay' | tail -n 40"))
     print(in_app([[ls -l files/play; head -c 2000 files/play/start.json; cat files/play/*.txt; echo '{"command":"run"}' | HOME=$PWD/files/home files/usr/bin/sqgame]]))
   end

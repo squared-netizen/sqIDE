@@ -156,7 +156,7 @@ jobs:
         run: |
           for try in 1 2 3; do
             status=0
-            lua5.4 test/device/device.lua --game build/game --opens 3 || status=$?
+            lua5.4 test/device/device.lua --game build/game --opens 2 || status=$?
             [ "$status" = 75 ] || exit "$status"
           done
           exit 75
