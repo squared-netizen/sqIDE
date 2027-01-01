@@ -20,8 +20,8 @@ export namespace sqide {
 struct Program {
     std::string_view name;  ///< found on the prefix's PATH ("square")
     std::vector<std::string> arguments = {};
-    std::string directory = {};          ///< where it starts; empty: wherever the app is
-    std::vector<std::string> also = {};  ///< more of its environment, NAME=value each
+    std::string directory = {};                     ///< where it starts; empty: wherever the app is
+    std::vector<std::string> also = {};             ///< more of its environment, NAME=value each
     int most_ms = std::numeric_limits<int>::max();  ///< ended when it takes longer
     std::size_t most_bytes = std::size_t{16} << 20U;
 };

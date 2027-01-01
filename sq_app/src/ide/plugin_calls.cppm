@@ -26,9 +26,9 @@ struct PluginCall {
     PluginCommand command;
     sq::data::JsonValue args{};
     sq::data::JsonValue context{};
-    std::string root = {};         ///< the workspace it was run in
-    std::uint16_t link_port = 0;   ///< the plugin's own setting, for a game; 0: any
-    bool from_home = false;        ///< a Home button's: what fails is said there
+    std::string root = {};        ///< the workspace it was run in
+    std::uint16_t link_port = 0;  ///< the plugin's own setting, for a game; 0: any
+    bool from_home = false;       ///< a Home button's: what fails is said there
 };
 
 /// What came of it, for the screen: all but a game's start and stop.

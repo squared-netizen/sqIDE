@@ -198,16 +198,16 @@ int main() {
         R"({{"sq": 1, "ok": true, "result": {{"files": [{{"path": "{}", "size": {}, "hash": "{:x}", )"
         R"("changes": [{{"begin": 4, "end": 9, "new": "third"}}]}}]}}}})",
         (one / "a.cpp").string(), stamp.size, stamp.hash);
-    script(bin / "sqedit",
-           "in=$(/bin/cat)\ncase \"$in\" in\n*recipe.plan*) echo '" + plan +
-               "' ;;\n*) exec /bin/sleep 4 ;;\nesac\n");
+    script(bin / "sqedit", "in=$(/bin/cat)\ncase \"$in\" in\n*recipe.plan*) echo '" + plan +
+                               "' ;;\n*) exec /bin/sleep 4 ;;\nesac\n");
     // A plugin that thinks for a moment, then says something, or plays.
-    script(bin / "work-slow",
-           "in=$(/bin/cat)\n/bin/sleep 0.6\ncase \"$in\" in\n"
-           "*'\"play\"'*) echo '{\"sq\": 1, \"ok\": true, \"result\": {\"kind\": \"play\", "
-           "\"action\": \"start\", \"start\": {\"version\": 1, \"build\": {\"argv\": [\"/bin/sleep\", "
-           "\"0.6\"], \"title\": \"Building\"}}}}' ;;\n"
-           "*) echo '{\"sq\": 1, \"ok\": true, \"result\": \"said by the plugin\"}' ;;\nesac\n");
+    script(
+        bin / "work-slow",
+        "in=$(/bin/cat)\n/bin/sleep 0.6\ncase \"$in\" in\n"
+        "*'\"play\"'*) echo '{\"sq\": 1, \"ok\": true, \"result\": {\"kind\": \"play\", "
+        "\"action\": \"start\", \"start\": {\"version\": 1, \"build\": {\"argv\": [\"/bin/sleep\", "
+        "\"0.6\"], \"title\": \"Building\"}}}}' ;;\n"
+        "*) echo '{\"sq\": 1, \"ok\": true, \"result\": \"said by the plugin\"}' ;;\nesac\n");
     // square: slow to look, as a clone or a big folder is.
     script(bin / "square", "/bin/sleep 1.5\necho '{\"workspaces\": []}'\n");
     script(bin / "git", "/bin/sleep 0.3\necho '# branch.head main'\n");
@@ -315,9 +315,8 @@ int main() {
 
     // Stop while Android has not answered the ask for the window.
     std::this_thread::sleep_for(milliseconds(300));
-    phone.timed([&] {
-        static_cast<void>(phone.app.stage.telegraph().do_(sqide::addresses::play_stop));
-    });
+    phone.timed(
+        [&] { static_cast<void>(phone.app.stage.telegraph().do_(sqide::addresses::play_stop)); });
     CHECK(phone.until([] { return sqide::play_now().state == sqide::PlayState::stopped; },
                       milliseconds(1000)));
     phone.quick(__LINE__);

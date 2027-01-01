@@ -203,9 +203,8 @@ const Problem* OutputLines::problem(std::size_t index) const noexcept {
 
 HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     bring_back_workspace(stage);
-    takes_[0] = stage.take(addresses::plugin_answered, [this](PluginAnswer answer) {
-        plugin_answered(std::move(answer));
-    });
+    takes_[0] = stage.take(addresses::plugin_answered,
+                           [this](PluginAnswer answer) { plugin_answered(std::move(answer)); });
     takes_[1] = stage.take(addresses::play_answered, [this](const PlayAnswer& answer) {
         play_said_ = answer.title.empty() ? answer.text : answer.title + ": " + answer.text;
         request_frame();
@@ -893,9 +892,8 @@ void HomeView::key_chosen(std::string_view path) noexcept {
             std::filesystem::permissions(
                 to, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
                 error);
-            key_said_ = std::filesystem::exists(to, error)
-                            ? "Signing key imported: " + key_path_
-                            : "Could not write " + key_path_;
+            key_said_ = std::filesystem::exists(to, error) ? "Signing key imported: " + key_path_
+                                                           : "Could not write " + key_path_;
         }
     }
     message_ = key_said_;

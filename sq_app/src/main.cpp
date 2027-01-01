@@ -69,9 +69,9 @@ namespace {
 /// What works for sqIDE's screens: what knows the workspaces, what runs a
 /// build, what edits a layout (sqgui), what asks git, sqedit and the plugins
 /// for Code, what has the play window, and what starts clangd.
-using Tools = sq::messaging::Composite<sqide::Workspaces, sqide::Runner, sqide::Editor, sqide::Git,
-                                       sqide::Refactors, sqide::PluginCalls, sqide::Play,
-                                       sqide::Servers>;
+using Tools =
+    sq::messaging::Composite<sqide::Workspaces, sqide::Runner, sqide::Editor, sqide::Git,
+                             sqide::Refactors, sqide::PluginCalls, sqide::Play, sqide::Servers>;
 
 /// The app's own programs, for what it starts itself: plugins' programs
 /// (sqgame's, which `sqmake install-tool` puts in files/usr/bin), their

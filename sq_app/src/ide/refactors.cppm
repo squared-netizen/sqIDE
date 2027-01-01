@@ -98,8 +98,8 @@ void read_plan(const sq::data::JsonValue& result, ReplacePlan& plan, const std::
 /// The model's part.
 class Refactors final {
 public:
-    static constexpr auto takes = sq::messaging::names_of(
-        addresses::recipes_ask, addresses::plan_ask, addresses::plan_apply);
+    static constexpr auto takes =
+        sq::messaging::names_of(addresses::recipes_ask, addresses::plan_ask, addresses::plan_apply);
 
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
 

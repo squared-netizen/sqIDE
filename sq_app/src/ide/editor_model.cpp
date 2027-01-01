@@ -134,13 +134,13 @@ namespace {
 [[nodiscard]] ProgramRan tell_nvim(const sqterm::Places& places, const std::string& workspace,
                                    std::string option, std::string what,
                                    const std::stop_token& stop) {
-    return run_program(places,
-                       {.name = "nvim",
-                        .arguments = {"--server", nvim_socket(workspace), std::move(option),
-                                      std::move(what)},
-                        .directory = workspace,
-                        .most_ms = nvim_ms},
-                       stop);
+    return run_program(
+        places,
+        {.name = "nvim",
+         .arguments = {"--server", nvim_socket(workspace), std::move(option), std::move(what)},
+         .directory = workspace,
+         .most_ms = nvim_ms},
+        stop);
 }
 
 /// ed.goto's keys for nvim: normal mode from wherever it is, then :edit at
@@ -196,8 +196,7 @@ namespace {
     const std::string app = text_of(parsed->find("app"));
     const auto sqgui_ran = [&](std::vector<std::string> arguments) {
         arguments.insert(arguments.begin(), {"--json", "--app", app});
-        ProgramRan ran =
-            run_program(places, {.name = "sqgui", .arguments = std::move(arguments)});
+        ProgramRan ran = run_program(places, {.name = "sqgui", .arguments = std::move(arguments)});
         if (ran.missing()) {
             ran.errors = "sqgui is not installed: pkg install sqgui";
             ran.output.clear();

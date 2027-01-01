@@ -232,8 +232,8 @@ EditorView::EditorView(sq::Stage& stage)
     };
     from_now(addresses::edited, edited_sequence_, have_edited_);
     from_now(addresses::described, described_sequence_, have_described_);
-    saved_ = stage_.take(addresses::saved,
-                         [this](const LayoutWritten& written) { saved(written); });
+    saved_ =
+        stage_.take(addresses::saved, [this](const LayoutWritten& written) { saved(written); });
 
     desk_.keep_undo(undo_kept());
     build_bar();

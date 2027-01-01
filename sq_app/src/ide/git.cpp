@@ -122,8 +122,7 @@ constexpr std::string_view log_count = "50";
         if (!ran.well()) {
             // No commit yet: what is staged, and what is not.
             ran = run_git(places, root, {"diff", "--cached", "--", ask.path}, quick_ms, stop);
-            const ProgramRan rest =
-                run_git(places, root, {"diff", "--", ask.path}, quick_ms, stop);
+            const ProgramRan rest = run_git(places, root, {"diff", "--", ask.path}, quick_ms, stop);
             ran.output += rest.output;
             ran.status = ran.status != 0 ? ran.status : rest.status;
         }

@@ -75,9 +75,9 @@ struct PlayAnswer {
 /// How the play window stands, for the screens.
 struct PlayNow {
     PlayState state = PlayState::idle;
-    std::uint64_t runs = 0;  ///< Runs asked for: a Run's number
-    bool from_home = false;  ///< the last Run was a Home button's
-    bool busy = false;       ///< something is under way: a build, a start, a game, its end
+    std::uint64_t runs = 0;   ///< Runs asked for: a Run's number
+    bool from_home = false;   ///< the last Run was a Home button's
+    bool busy = false;        ///< something is under way: a build, a start, a game, its end
     std::string status = {};  ///< in words ("sqgame: did not start: ..."); empty while idle
     /// The commands the running game offers, by console name; empty until it answered.
     std::vector<std::string> game_commands = {};
@@ -229,8 +229,8 @@ private:
 /// The model's part.
 class Play final {
 public:
-    static constexpr auto takes = sq::messaging::names_of(
-        addresses::play_ask, addresses::play_stop, addresses::play_send);
+    static constexpr auto takes =
+        sq::messaging::names_of(addresses::play_ask, addresses::play_stop, addresses::play_send);
     static constexpr auto hears = sq::messaging::names_of(addresses::run_ended);
 
     struct Folders {

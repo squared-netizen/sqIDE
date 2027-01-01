@@ -68,8 +68,8 @@ inline constexpr sq::messaging::SnapshotKey described{"ed.described"};
 /// for it, and the files written, each by a job (Telegraph::work).
 class Editor final {
 public:
-    static constexpr auto takes = sq::messaging::names_of(
-        addresses::edit, addresses::save, addresses::go_to, addresses::describe);
+    static constexpr auto takes = sq::messaging::names_of(addresses::edit, addresses::save,
+                                                          addresses::go_to, addresses::describe);
 
     explicit Editor(sqterm::Places places) : places_(std::move(places)) {}
 

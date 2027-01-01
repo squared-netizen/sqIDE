@@ -78,12 +78,11 @@ using Made = Workspaces::Made;
                                    const std::stop_token& stop) {
     std::string verbs = "[";
     std::string actions = "[";
-    const auto plan = sq::tool::call(
-        {.program = places.prefix + "/bin/sqmake",
-         .command = "plan",
-         .args = sq::data::JsonValue(
-             sq::data::JsonValue::Object{{"dir", sq::data::JsonValue(path)}}),
-         .stop = stop});
+    const auto plan = sq::tool::call({.program = places.prefix + "/bin/sqmake",
+                                      .command = "plan",
+                                      .args = sq::data::JsonValue(sq::data::JsonValue::Object{
+                                          {"dir", sq::data::JsonValue(path)}}),
+                                      .stop = stop});
     if (plan.has_value() && plan->ok) {
         const sq::data::JsonValue& r = plan->result;
         if (const sq::data::JsonValue* v = r.find("verbs");
@@ -475,8 +474,7 @@ void Workspaces::find(sq::messaging::Telegraph& t, std::string_view said) {
     }
     // One looked for already may have missed what was asked for since: again.
     looking_ = t.work(
-        *this,
-        [places = places_](const std::stop_token& stop) { return find_cards(places, stop); },
+        *this, [places = places_](const std::stop_token& stop) { return find_cards(places, stop); },
         [](Workspaces& me, sq::messaging::Telegraph& tt, std::string cards) {
             // What a change said, in the object: {"said": ..., the rest}.
             if (const std::size_t brace = cards.find('{'); !me.said_.empty()) {
@@ -558,14 +556,14 @@ void Workspaces::create(sq::messaging::Telegraph& t, std::string_view request) {
         },
         [turn = turn_](Workspaces& me, sq::messaging::Telegraph& tt, Made made) {
             if (!made.error.empty()) {
-                publish_text(tt, addresses::created,
-                             "{\"error\": " + json_string(made.error) + ", \"ran\": [" + made.ran +
-                                 "]}");
+                publish_text(
+                    tt, addresses::created,
+                    "{\"error\": " + json_string(made.error) + ", \"ran\": [" + made.ran + "]}");
                 return;
             }
-            publish_text(tt, addresses::created,
-                         "{\"workspace\": " + json_string(made.path) + ", \"ran\": [" + made.ran +
-                             "]}");
+            publish_text(
+                tt, addresses::created,
+                "{\"workspace\": " + json_string(made.path) + ", \"ran\": [" + made.ran + "]}");
             made.ran.clear();
             if (turn == me.turn_) {
                 me.open(tt, std::move(made.path));  // Home shows it, the cards have it

@@ -249,8 +249,8 @@ void Runner::take(std::string_view bytes) {
 void Runner::say_ended(sq::messaging::Telegraph& t, std::string_view asker,
                        std::string_view state) {
     if (!asker.empty()) {
-        static_cast<void>(t.event(
-            addresses::run_ended, std::string_view("{\"for\": " + json_string(asker) +
+        static_cast<void>(t.event(addresses::run_ended,
+                                  std::string_view("{\"for\": " + json_string(asker) +
                                                    ", \"state\": " + json_string(state) + "}")));
     }
 }

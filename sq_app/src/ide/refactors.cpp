@@ -192,7 +192,7 @@ namespace {
                                      .most_time = recipes_most_time});
     if (!got.has_value() || !got->ok) {
         list.failed = sqedit_said(got);
-            return list;
+        return list;
     }
     const sq::data::JsonValue* recipes = got->result.find("recipes");
     if (const sq::data::JsonValue::Array* each =
@@ -251,8 +251,9 @@ namespace {
     ReplacePlan plan{.root = ask.root};
     namespace fs = std::filesystem;
     auto compiled =
-        ask.pattern ? sq::text::Pattern::compile(ask.what)
-                : sq::text::PatternResult<sq::text::Pattern>(sq::text::Pattern::literal(ask.what));
+        ask.pattern
+            ? sq::text::Pattern::compile(ask.what)
+            : sq::text::PatternResult<sq::text::Pattern>(sq::text::Pattern::literal(ask.what));
     auto replacement = sq::text::Replacement::compile(ask.with);
     if (!compiled.has_value() || !replacement.has_value()) {
         return plan;
@@ -301,9 +302,8 @@ namespace {
             const sq::text::PatternErrorCode code = changes.error().code;
             const bool in_with = code == sq::text::PatternErrorCode::NoSuchCaptureNumber ||
                                  code == sq::text::PatternErrorCode::NoSuchCaptureName;
-            plan.failed = (path.starts_with(inside) ? path.substr(inside.size()) : path) +
-                           ": " + (in_with ? "replacement: " : "pattern: ") +
-                           changes.error().what();
+            plan.failed = (path.starts_with(inside) ? path.substr(inside.size()) : path) + ": " +
+                          (in_with ? "replacement: " : "pattern: ") + changes.error().what();
             plan.files.clear();
             break;
         }
@@ -329,8 +329,8 @@ namespace {
 
 /// `plan` made by sqedit: every file, or none, then its moves.
 [[nodiscard]] RefactorMade make_plan(ReplacePlan plan) {
-    RefactorMade made{.root = std::move(plan.root), .moves = std::move(plan.moves),
-                      .count = plan.count};
+    RefactorMade made{
+        .root = std::move(plan.root), .moves = std::move(plan.moves), .count = plan.count};
     const auto got = sq::tool::call({.program = "sqedit",
                                      .command = "replace.apply",
                                      .args = std::move(plan.sqedit_plan),
@@ -364,8 +364,7 @@ void Refactors::receive(sq::messaging::Telegraph& t, const sq::messaging::Receiv
             });
     } else if (auto plan = unpack(received, addresses::plan_apply)) {
         t.work(
-            *this,
-            [plan = std::move(*plan)]() mutable { return make_plan(std::move(plan)); },
+            *this, [plan = std::move(*plan)]() mutable { return make_plan(std::move(plan)); },
             [](Refactors& /*me*/, sq::messaging::Telegraph& tt, RefactorMade made) {
                 static_cast<void>(tt.send(addresses::refactor_made, std::move(made)));
             },

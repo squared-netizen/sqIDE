@@ -50,8 +50,8 @@ ProgramRan run_program(const sqterm::Places& places, const Program& program,
          .directory = program.directory},
         {.timeout_ms = program.most_ms, .most_bytes = program.most_bytes}, stop);
     if (!result.has_value()) {
-        ran.errors = std::string(program.name) + " could not be started: " +
-                     result.error().what() + "\n";
+        ran.errors =
+            std::string(program.name) + " could not be started: " + result.error().what() + "\n";
         return ran;
     }
     ran.status = result->exit.signal != 0 ? 128 + result->exit.signal : result->exit.code;

@@ -46,13 +46,13 @@ constexpr std::chrono::seconds ask_most_time{10};
             read_plan(answer.answer.plan, answer.plan, stop);
         }
     }
-    play_trace(std::format(
-        "Plugins: {} answered: {}{}", answer.title, answer.ok ? "ok" : "failed: ",
-        answer.ok ? std::format(" (kind {}, play action {}, has build {})",
-                                static_cast<int>(answer.answer.kind),
-                                static_cast<int>(answer.answer.action),
-                                answer.answer.start.find("build") != nullptr)
-                  : answer.text));
+    play_trace(std::format("Plugins: {} answered: {}{}", answer.title,
+                           answer.ok ? "ok" : "failed: ",
+                           answer.ok ? std::format(" (kind {}, play action {}, has build {})",
+                                                   static_cast<int>(answer.answer.kind),
+                                                   static_cast<int>(answer.answer.action),
+                                                   answer.answer.start.find("build") != nullptr)
+                                     : answer.text));
     return answer;
 }
 
@@ -84,8 +84,8 @@ constexpr std::chrono::seconds ask_most_time{10};
 [[nodiscard]] Described describe_plugins(const DescribeAsk& ask, const std::stop_token& stop) {
     Described said{.round = ask.round};
     for (const auto& [id, program] : ask.plugins) {
-        const auto described = sq::tool::describe_tool(
-            {.program = program, .most_time = ask_most_time, .stop = stop});
+        const auto described =
+            sq::tool::describe_tool({.program = program, .most_time = ask_most_time, .stop = stop});
         if (described.has_value()) {
             said.declares.emplace_back(id, sq::tool::declared(*described));
         } else {

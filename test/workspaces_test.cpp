@@ -112,9 +112,8 @@ int main() {
 
     // Nothing opened meanwhile: the clone is shown as it is in, and says so.
     phone.ask(addresses::clone, "git@host:owner/second");
-    CHECK(phone.until([&] {
-        return phone.says(addresses::home).contains("cloned from git@host:owner/second");
-    }));
+    CHECK(phone.until(
+        [&] { return phone.says(addresses::home).contains("cloned from git@host:owner/second"); }));
     // Again: it is there already, and nothing is cloned over it.
     phone.ask(addresses::clone, "git@host:owner/second");
     CHECK(phone.until([&] { return phone.says(addresses::home).contains("already there"); }));
@@ -133,10 +132,15 @@ int main() {
     fs::remove(log);
     phone.ask(addresses::add_kit, R"({"path": "/work/one", "id": "first"})");
     phone.ask(addresses::add_kit, R"({"path": "/work/one", "id": "second"})");
+    // The first is said over the cards as the second goes on, and is off them
+    // again once it is in: so both are looked for at each frame.
+    bool first = false;
+    bool second = false;
     CHECK(phone.until([&] {
-        return phone.says(addresses::home).contains("added kit@1: rebuild to use it");
+        first = first || phone.says(addresses::cards).contains("added kit@1");
+        second = second || phone.says(addresses::home).contains("added kit@1: rebuild to use it");
+        return first && second;
     }));
-    CHECK(phone.until([&] { return phone.says(addresses::cards).contains("added kit@1"); }));
     std::ifstream in(log);
     const std::string done{std::istreambuf_iterator<char>(in), {}};
     CHECK(done.find("add first") < done.find("add second") &&

@@ -281,8 +281,8 @@ private:
     int run_status_ = 0;
     /// What plugins and the play window answer, taken while this Home is.
     std::array<sq::Taken, 2> takes_;
-    std::string play_said_;                           ///< the last of it, for the message line
-    std::uint64_t play_seen_ = ~std::uint64_t{0};     ///< play_now's version, as last shown
+    std::string play_said_;                        ///< the last of it, for the message line
+    std::uint64_t play_seen_ = ~std::uint64_t{0};  ///< play_now's version, as last shown
     void plugin_answered(PluginAnswer answer);
     std::vector<std::string> started_;  ///< what Home started last, while it runs
     bool started_running_ = false;      ///< its output said running (not the last run's end)
