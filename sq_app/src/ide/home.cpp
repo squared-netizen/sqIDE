@@ -480,8 +480,11 @@ void HomeView::say(std::string said) {
 }
 
 void HomeView::plugin_answered(PluginAnswer answer) {
+    code_waited_for(answer.title, answer.root);  // Code may have asked, before Home was shown
     if (!answer.ok) {
         play_said_ = std::move(answer.text);
+    } else if (answer.answer.kind == sq::tool::AnswerKind::play) {
+        // The Play window's model says what comes of it.
     } else if (answer.answer.kind == sq::tool::AnswerKind::text) {
         play_said_ = answer.title + ": " +
                      (answer.answer.text.empty() ? std::string("Done.") : answer.answer.text);
