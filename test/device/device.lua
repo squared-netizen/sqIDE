@@ -200,9 +200,16 @@ local function go(text, seconds)
   end
 end
 
--- As the launcher starts it.
+-- As the launcher starts it. Asked while Android still ends the process
+-- before (each start here follows a kill), the start can go with that one, and
+-- the launcher shows (CI, 2027-01-01, Android 36): asked again, as a person
+-- taps again. Not after a crash, which is the test's to find.
 local function open()
-  shell("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n " .. activity)
+  for _ = 1, 3 do
+    shell("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n " .. activity)
+    if wait(5, pid) or run("adb logcat -d -b crash"):find(package, 1, true) then return end
+    print("  not started: Android was still ending the last one; asked again")
+  end
 end
 
 local function home()
@@ -224,13 +231,18 @@ local function check(ok, why)
       :format(step, why, held))
     os.exit(75)
   end
-  -- "Process system isn't responding", over sqIDE and in the way of each tap
-  -- (CI, 2027-01-01, Android 36): the emulator's own system, and never said of
-  -- an app's process, whose name the window's title would have.
-  if shell("dumpsys window windows"):find("Application Not Responding: system[%s}]") then
-    print(("::warning::%s: %s: the emulator's own system is not responding, not sqIDE's fault; start over"):format(step, why))
-    shell("input keyevent KEYCODE_BACK")
-    os.exit(75)
+  -- "Process system isn't responding" or "Pixel Launcher isn't responding",
+  -- over sqIDE and in the way of each tap (CI, 2027-01-01, Android 36): the
+  -- emulator's own system or another app of it, by the process the window's
+  -- title names. One of sqIDE's own is sqIDE's failure, as ever.
+  for stuck in shell("dumpsys window windows"):gmatch("Application Not Responding: ([%w%._:]+)") do
+    if stuck:sub(1, #"dev.squared.") ~= "dev.squared." then
+      print(("::warning::%s: %s: the emulator's own %s is not responding, not sqIDE's fault; start over")
+        :format(step, why, stuck))
+      shell("input keyevent KEYCODE_BACK")
+      if stuck ~= "system" then shell("am force-stop " .. stuck) end -- its dialog goes with it
+      os.exit(75)
+    end
   end
   failures = failures + 1
   print(("::error::%s: %s"):format(step, why))
