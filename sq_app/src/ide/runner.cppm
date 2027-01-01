@@ -22,6 +22,8 @@
 
 export module sqide:runner;
 
+import sq.term;
+import sq.time;
 import sqterm;
 import :programs;
 
@@ -55,18 +57,17 @@ public:
     static constexpr auto hears = sq::messaging::names_of(sqterm::addresses::ready);
 
     explicit Runner(sqterm::Places places);
-    ~Runner();
-    Runner(const Runner&) = delete;
-    Runner& operator=(const Runner&) = delete;
-    Runner(Runner&&) = delete;
-    Runner& operator=(Runner&&) = delete;
 
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
     void readable(sq::messaging::Telegraph& t, int fd);
-    [[nodiscard]] bool watches(int fd) const noexcept { return fd >= 0 && fd == out_; }
+    [[nodiscard]] bool watches(int fd) const noexcept { return fd >= 0 && fd == watched_; }
+    [[nodiscard]] std::optional<sq::time::TimePoint> wake_at() const noexcept { return look_; }
+    void due(sq::messaging::Telegraph& t, sq::time::TimePoint now);
 
 private:
     void start(sq::messaging::Telegraph& t, std::string_view request);
+    /// Its output has ended: finish once it has too, looked at again until then.
+    void ending(sq::messaging::Telegraph& t);
     void finish(sq::messaging::Telegraph& t);
     void publish(sq::messaging::Telegraph& t);
     void take(std::string_view bytes);
@@ -75,8 +76,9 @@ private:
 
     sqterm::Places places_;
     UntilReady ready_;
-    int child_ = -1;
-    int out_ = -1;
+    sq::term::PipedProcess process_;
+    int watched_ = -1;  ///< its output's descriptor, while it is watched
+    std::optional<sq::time::TimePoint> look_;
     std::uint64_t id_ = 0;
     std::string title_;
     std::string command_;

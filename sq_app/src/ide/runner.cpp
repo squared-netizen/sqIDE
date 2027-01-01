@@ -2,17 +2,11 @@
 //
 // This file is sqIDE's own (sqterm has none of it).
 
-module;
-
-#include <errno.h>
-#include <fcntl.h>
-#include <signal.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
 module sqide;
 
 import sqterm;
+import sq.term;
+import sq.time;
 
 namespace sqide {
 
@@ -44,16 +38,6 @@ std::optional<RunEnded> read_run_ended(std::string_view text) {
 
 Runner::Runner(sqterm::Places places) : places_(std::move(places)) {}
 
-Runner::~Runner() {
-    if (child_ > 0) {
-        ::kill(-child_, SIGTERM);
-        ::waitpid(child_, nullptr, 0);
-    }
-    if (out_ >= 0) {
-        ::close(out_);
-    }
-}
-
 void Runner::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received) {
     const sq::messaging::Name to = received.telegram.address().name;
     if (to == sqterm::addresses::ready.name()) {
@@ -62,16 +46,16 @@ void Runner::receive(sq::messaging::Telegraph& t, const sq::messaging::Received&
         if (!ready_.hold(to, words_of(received))) {
             start(t, words_of(received));
         }
-    } else if (to == addresses::stop.name() && child_ > 0) {
+    } else if (to == addresses::stop.name() && state_ == "running") {
         stopped_ = true;
-        ::kill(-child_, SIGTERM);  // its group: sqmake's compilers too
+        process_.ask_to_end();  // and what it started: sqmake's compilers too
     }
 }
 
 void Runner::start(sq::messaging::Telegraph& t, std::string_view request) {
     const auto parsed = sq::data::parse_json(request);
     std::string asker = parsed.has_value() ? text_of(parsed->find("for")) : std::string();
-    if (child_ > 0) {
+    if (state_ == "running") {
         say_ended(t, asker, "busy");
         return;  // one at a time: the UI offers Stop meanwhile
     }
@@ -101,62 +85,31 @@ void Runner::start(sq::messaging::Telegraph& t, std::string_view request) {
         publish(t);
         return;
     }
-    // Everything the child needs, made before fork: after it, only calls
-    // that are safe in a child of a threaded process.
-    const std::string program = argv.front().find('/') == std::string::npos
-                                    ? places_.prefix + "/bin/" + argv.front()
-                                    : argv.front();
-    std::vector<char*> args;
-    for (std::string& a : argv) {
-        args.push_back(a.data());
+    // By its path, which is its argv[0] too (programs.cpp says why).
+    std::string program = argv.front();
+    if (!program.contains('/')) {
+        program = places_.prefix + "/bin/" + program;
     }
-    args.push_back(nullptr);
-    std::vector<std::string> env_text = environment(places_);
-    std::vector<char*> env;
-    for (std::string& e : env_text) {
-        env.push_back(e.data());
-    }
-    env.push_back(nullptr);
-    const std::string failed = "sqIDE: cannot run " + program + "\n";
-
-    std::array<int, 2> pipe_ends{-1, -1};
-    if (::pipe2(pipe_ends.data(), O_CLOEXEC) != 0) {
+    const std::vector<std::string_view> arguments(argv.begin() + 1, argv.end());
+    const std::vector<std::string> settings = environment(places_);
+    const std::vector<std::string_view> names(settings.begin(), settings.end());
+    const auto started = process_.spawn({.program = program,
+                                         .arguments = arguments,
+                                         .environment = names,
+                                         .directory = cwd_,
+                                         .errors_with_output = true});
+    if (!started.has_value()) {
         state_ = "failed";
-        output_ = "sqIDE: no pipe for its output\n";
+        output_ =
+            "sqIDE: cannot run " + program + ": " + sq::term::describe(started.error().code) + "\n";
         publish(t);
         return;
     }
-    const pid_t pid = ::fork();
-    if (pid == 0) {
-        ::setpgid(0, 0);  // its own group, so Stop reaches what it starts
-        const int nothing = ::open("/dev/null", O_RDONLY);
-        if (nothing >= 0) {
-            ::dup2(nothing, 0);
-        }
-        ::dup2(pipe_ends[1], 1);
-        ::dup2(pipe_ends[1], 2);
-        if (!cwd_.empty() && ::chdir(cwd_.c_str()) != 0) {
-            static_cast<void>(::write(2, failed.data(), failed.size()));
-            ::_exit(126);
-        }
-        ::execve(program.c_str(), args.data(), env.data());
-        static_cast<void>(::write(2, failed.data(), failed.size()));
-        ::_exit(127);
-    }
-    ::close(pipe_ends[1]);
-    if (pid < 0) {
-        ::close(pipe_ends[0]);
-        state_ = "failed";
-        output_ = "sqIDE: cannot start a process\n";
-        publish(t);
-        return;
-    }
-    ::setpgid(pid, pid);  // as the child does: whichever comes first
-    child_ = pid;
-    out_ = pipe_ends[0];
-    ::fcntl(out_, F_SETFL, ::fcntl(out_, F_GETFL) | O_NONBLOCK);
-    if (!t.watch(out_)) {
-        ::kill(-child_, SIGTERM);
+    process_.close_input();
+    watched_ = process_.fd();
+    if (!t.watch(watched_)) {
+        watched_ = -1;
+        process_.end();
         take("sqIDE: cannot watch its output\n");
         finish(t);
         return;
@@ -166,40 +119,38 @@ void Runner::start(sq::messaging::Telegraph& t, std::string_view request) {
 }
 
 void Runner::readable(sq::messaging::Telegraph& t, int fd) {
-    if (fd != out_) {
+    if (fd != watched_) {
         return;
     }
-    std::array<char, 8192> buffer{};
-    for (;;) {
-        const ssize_t n = ::read(out_, buffer.data(), buffer.size());
-        if (n > 0) {
-            take({buffer.data(), static_cast<std::size_t>(n)});
-            continue;
-        }
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            break;  // all of it, for now
-        }
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        finish(t);  // the end of its output: it has ended
+    std::array<std::byte, 8192> buffer{};
+    while (const std::size_t n = process_.read(buffer)) {
+        take({reinterpret_cast<const char*>(buffer.data()), n});
+    }
+    if (process_.closed()) {
+        // The end of its output: it has ended, or does in a moment.
+        t.unwatch(std::exchange(watched_, -1));
+        ending(t);
         return;
     }
     publish(t);
 }
 
-void Runner::finish(sq::messaging::Telegraph& t) {
-    if (out_ >= 0) {
-        t.unwatch(out_);
-        ::close(out_);
-        out_ = -1;
+void Runner::due(sq::messaging::Telegraph& t, sq::time::TimePoint /*now*/) {
+    ending(t);
+}
+
+void Runner::ending(sq::messaging::Telegraph& t) {
+    look_ = std::nullopt;
+    if (process_.poll_exit()) {
+        finish(t);
+    } else {
+        look_ = sq::time::now() + std::chrono::milliseconds{10};
     }
-    if (child_ > 0) {
-        int raw = 0;
-        while (::waitpid(child_, &raw, 0) < 0 && errno == EINTR) {
-        }
-        status_ = WIFEXITED(raw) ? WEXITSTATUS(raw) : 128 + WTERMSIG(raw);
-        child_ = -1;
+}
+
+void Runner::finish(sq::messaging::Telegraph& t) {
+    if (const auto exit = process_.poll_exit()) {
+        status_ = exit->signal != 0 ? 128 + exit->signal : exit->code;
     }
     state_ = stopped_ ? "stopped" : status_ == 0 ? "done" : "failed";
     publish(t);
