@@ -224,6 +224,14 @@ local function check(ok, why)
       :format(step, why, held))
     os.exit(75)
   end
+  -- "Process system isn't responding", over sqIDE and in the way of each tap
+  -- (CI, 2027-01-01, Android 36): the emulator's own system, and never said of
+  -- an app's process, whose name the window's title would have.
+  if shell("dumpsys window windows"):find("Application Not Responding: system[%s}]") then
+    print(("::warning::%s: %s: the emulator's own system is not responding, not sqIDE's fault; start over"):format(step, why))
+    shell("input keyevent KEYCODE_BACK")
+    os.exit(75)
+  end
   failures = failures + 1
   print(("::error::%s: %s"):format(step, why))
   local words, no = read()
