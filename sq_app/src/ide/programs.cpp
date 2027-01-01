@@ -42,9 +42,16 @@ ProgramRan run_program(const sqterm::Places& places, const Program& program,
     const std::vector<std::string_view> names(settings.begin(), settings.end());
     const std::vector<std::string_view> arguments(program.arguments.begin(),
                                                   program.arguments.end());
+    // By its whole path, which is its argv[0] too: a program that looks for
+    // itself there finds it (the emulator's arm64 translator does; the
+    // device test caught it).
+    std::string path = places.prefix + "/bin/" + std::string(program.name);
+    if (::access(path.c_str(), X_OK) != 0) {
+        path = program.name;  // on PATH, or not there: said so
+    }
     ProgramRan ran;
     auto result = sq::term::run_to_end(
-        {.program = program.name,
+        {.program = path,
          .arguments = arguments,
          .environment = names,
          .directory = program.directory},

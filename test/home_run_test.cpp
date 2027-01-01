@@ -59,6 +59,26 @@ void write(const fs::path& file, std::string_view text) {
     std::ofstream(file) << text;
 }
 
+#define CHECK_SHOWS(stage, part)              \
+    do {                                      \
+        const int before = failures;          \
+        CHECK(shows(stage, part));            \
+        if (failures != before) {             \
+            say_screen(stage);                \
+        }                                     \
+    } while (false)
+
+/// What the screen says, and the play window's state: for a check that failed.
+void say_screen(sq::Stage& stage) {
+    const sqide::PlayNow& play = sqide::play_now();
+    std::fprintf(stderr, "  on %s; Run %llu, state %d, \"%s\"\n", std::string(stage.top_name()).c_str(),
+                 static_cast<unsigned long long>(play.runs), static_cast<int>(play.state),
+                 play.status.c_str());
+    for (const auto& text : stage.texts()) {
+        std::fprintf(stderr, "  | %s\n", std::string(text.text).c_str());
+    }
+}
+
 /// Whether a text on the screen holds `part`.
 bool shows(sq::Stage& stage, std::string_view part) {
     sq::gui::Ui* ui = sq::detail::StageProbe::ui(stage);
@@ -212,8 +232,9 @@ int main() {
     // cannot start: its reason. Asked by command, as the request names it.
     const std::string script = R"(#!/bin/sh
 PATH=/usr/bin:/bin
-cat > 'ASKED'
 printf %s "$HOME" > 'ASKED.home'
+cat > 'ASKED.part'
+mv 'ASKED.part' 'ASKED'
 if grep -q '"command": *"now"' 'ASKED'; then
   echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start": {"version": 1}}}'
   exit 0
@@ -232,7 +253,8 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
     write(bin / "sqide-test-game", text);
     fs::permissions(bin / "sqide-test-game", fs::perms::owner_all);
     // square, as much as Home asks of it: the player opened, and its name.
-    write(bin / "square", "#!/bin/sh\necho '{\"id\": \"player\", \"title\": \"player\"}'\n");
+    // Slow, as on a busy machine: what it says comes after the first Run.
+    write(bin / "square", "#!/bin/sh\n/bin/sleep 1.5\necho '{\"id\": \"player\", \"title\": \"player\"}'\n");
     fs::permissions(bin / "square", fs::perms::owner_all);
 
     sq::walk::Headless::Options options;
@@ -295,6 +317,10 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
         }
         CHECK(!busy());
     };
+    // All of it at once, and only then a frame: what the window said is on
+    // Home, and stays there when square's answer comes after it (on a slow
+    // machine it was wiped off, and the Run ended with no word).
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
     for (int i = 0; i < 200 && !busy(); ++i) {
         window.frame(app);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -318,7 +344,7 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
         window.frame(app);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    CHECK(shows(app.stage, "play window did not open"));
+    CHECK_SHOWS(app.stage, "play window did not open");
     stop();
 
     // A game that cannot start: Home again, with the game's reason.
@@ -329,7 +355,7 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     CHECK(app.stage.showing<sqide::HomeScreen>());
-    CHECK(shows(app.stage, "no campaign in this workspace"));
+    CHECK_SHOWS(app.stage, "no campaign in this workspace");
 
     // The library up to date, so no build (after Build debug, as on
     // Jesse's phone, Dec 30): Home again, following the window, and saying
@@ -340,14 +366,14 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     CHECK(app.stage.showing<sqide::HomeScreen>());
-    CHECK(shows(app.stage, "play window did not open"));
+    CHECK_SHOWS(app.stage, "play window did not open");
     stop();
 
     // A Run that ended while no Home followed it (on the phone: the window
     // closed at once and Android made sqIDE's window again): the next Home
     // says how, once.
     sqide::run_in_code(app.stage, ":SqideTestGameNow");
-    for (int i = 0; i < 50 && !busy(); ++i) {
+    for (int i = 0; i < 400 && sqide::play_now().runs < 3; ++i) {
         window.frame(app);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
@@ -357,11 +383,14 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
     }
     CHECK(app.stage.showing<sqide::CodeScreen>());
     CHECK(state() == sqide::PlayState::stopped);
+    for (int i = 0; i < 4; ++i) {
+        window.frame(app);  // its answer, which Code shows
+    }
     sqide::go_home(app.stage);
     for (int i = 0; i < 10; ++i) {
         window.frame(app);
     }
-    CHECK(shows(app.stage, "sqgame: stopped"));
+    CHECK_SHOWS(app.stage, "sqgame: stopped");
 
     // The window opened and its game answering: Home says it runs, with the
     // game's date (it once said "running, > time": the Console's echo of the
@@ -375,7 +404,7 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
             window.frame(app);
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        CHECK(shows(app.stage, "sqgame: running, 3 March 2184, 08:00"));
+        CHECK_SHOWS(app.stage, "sqgame: running, 3 March 2184, 08:00");
         sqide::go_workspaces(app.stage);
         for (int i = 0; i < 20; ++i) {
             window.frame(app);
@@ -386,7 +415,7 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
             window.frame(app);
         }
         CHECK(app.stage.showing<sqide::HomeScreen>());
-        CHECK(shows(app.stage, "sqgame: running, 3 March 2184, 08:00"));
+        CHECK_SHOWS(app.stage, "sqgame: running, 3 March 2184, 08:00");
         // sqIDE's process ended for its memory while the game is played: the
         // next sqIDE (here, another PlayWindow) takes the game's link up from
         // the start file, where Home once said nothing of a running game. The
@@ -463,7 +492,7 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
             window.frame(app);
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        CHECK(shows(app.stage, "sqgame: running"));
+        CHECK_SHOWS(app.stage, "sqgame: running");
         stop();
     }
 
@@ -476,7 +505,7 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     CHECK(app.stage.showing<sqide::HomeScreen>());
-    CHECK(shows(app.stage, ":GameNoSuchThing is not one of"));
+    CHECK_SHOWS(app.stage, ":GameNoSuchThing is not one of");
 
     if (failures != 0) {
         std::fprintf(stderr, "home_run_test: %d failed\n", failures);

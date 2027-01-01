@@ -439,8 +439,7 @@ void HomeView::act(double delta_seconds) {
     // Last, after what the model's answer said (read again when Home is made
     // again, which cleared it before it was seen).
     if (std::string said = take_home_said(); !said.empty()) {
-        message_ = std::move(said);  // a button's line Code could not run
-        show_state();
+        say(std::move(said));  // a button's line Code could not run
     }
 }
 
@@ -469,9 +468,15 @@ void HomeView::follow_play() {
         said = std::exchange(play_said_, {});  // the last answer says most
     }
     if (!said.empty()) {
-        message_ = std::move(said);
-        show_state();
+        say(std::move(said));
     }
+}
+
+void HomeView::say(std::string said) {
+    message_ = said;
+    told_ = std::move(said);
+    told_of_ = workspace_path();
+    show_state();
 }
 
 void HomeView::plugin_answered(PluginAnswer answer) {
@@ -493,8 +498,13 @@ void HomeView::read_home(std::string_view json) {
     read_home_json(json);
     // A Home made while a game runs (sqIDE left and come back to) says so:
     // follow_play says its line only when it changes.
-    if (message_.empty() && play_now().busy) {
-        message_ = play_now().status;
+    // And what was said last stays said: what square says of the workspace can
+    // come after it (a Play window's reason was wiped off so).
+    if (told_of_ != workspace_path()) {
+        told_.clear();
+    }
+    if (message_.empty()) {
+        message_ = play_now().busy ? play_now().status : told_;
     }
     plugin_buttons();
     show_actions();
@@ -1005,6 +1015,7 @@ void HomeView::run(std::size_t action) {
         return;
     }
     const Action b = buttons_[action];  // a copy: showing again replaces them
+    told_.clear();                      // it was about what was pressed before
     if (b.does == Action::Does::plugin) {
         if (!b.argv.empty()) {
             play_trace(std::format("Home: {} pressed (runs {}) in workspace {}", b.label,
