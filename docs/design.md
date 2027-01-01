@@ -204,7 +204,7 @@ Code → "Vim in the terminal-grid view", off).
   workspace; `:SqRefactor NAME ARGS` runs one of sqedit's recipes, refactors
   written in Lua (`module`, `file`, `import`, and the workspace's own), its
   name completing from what `sqedit call recipe.list` gives. Both plan first,
-  on a thread, and show every change before anything is written. A refactor
+  as a job of the `Refactors` part, and show every change before anything is written. A refactor
   that moves files is made by sqedit (`replace.apply`, every file or none),
   and the open tabs follow the moves. Without arguments, `:SqRefactor` lists
   the recipes. It needs sqedit 0.4 or later.
@@ -245,8 +245,8 @@ Code → "Vim in the terminal-grid view", off).
   tap opens that file's diff as a `.diff` file in Code, coloured by
   `sq::code`'s diff lexer. Commit all asks for a message, saves the open
   files, then `git add -A` and `git commit`. History lists the last 50
-  commits. The model's `Git` part runs git (the prefix's) with
-  `sq::term::run_to_end` on a thread made for each ask, and squared's
+  commits. The model's `Git` part runs git (the prefix's) as a job
+  for each ask, one at a time in a workspace, and squared's
   `read_git_status` and `read_git_log` read its output; no git library.
 - **Debug** (its own section), with lldb-dap (the lldb package; Start
   debugging says to `pkg install lldb` when it is missing), through
@@ -359,21 +359,33 @@ screen, **Names** lists the addresses and the layouts using each (`sqgui
 names`), and an address the model never takes is marked. A name added on
 either side is in names.json, and both see it.
 
-## The model: one, made of parts
+## The models: sqIDE's parts, and the terminal
 
-squared runs one model an app (`App::run`); sqIDE's is
-`sq::messaging::Composite<Shell, Workspaces, Build, Code, Editor, Settings>`
-(squared 1.2.0): each part says the names it `takes`, and each telegram goes
-to its part.
+Two models, each on a thread squared gives it (`App::launch`, squared 1.83.0):
+sqIDE's own, a `sq::messaging::Composite` of parts, and sqterm's `Shell`, apart,
+so the terminal goes on whatever else is under way. Each part says the names
+it `takes`, and each telegram goes to its part.
 
 | Part          | Does                                                                   |
 |---------------|------------------------------------------------------------------------|
-| `Shell`       | sqterm's: the pty, the screen snapshot                                 |
-| `Workspaces`  | the cards (square find), New (sqpg), explode and pack, the one open    |
-| `Build`       | sqmake through its JSON (`sqmake call`): build, plan; the problems     |
-| `Code`        | nvim's RPC socket: open at a line, the buffer shown, save all          |
-| `Editor`      | one layout file: sqgui's edits, undo, the check                        |
-| `Settings`    | theme.json, the font's size, the keyboard; tells the view             |
+| `Workspaces`  | the cards (square find), New (sqpg), clone, explode, kits, export, the one open |
+| `Runner`      | one command in the terminal at a time: its output, how it ended        |
+| `Editor`      | one layout file: sqgui's edits, undo, the check; the docks' places     |
+| `Git`         | status, history, a diff, commit                                        |
+| `Refactors`   | sqedit's recipes and replaces: planned, then made                      |
+| `PluginCalls` | a plugin's command run or stopped, its health, what it can do          |
+| `Play`        | the play window: the game's build, its start, its end                  |
+| `Servers`     | clangd found and started, handed to Code whole                         |
+
+**sqIDE starts no thread.** What takes long is a job (`t.work`, squared's
+workbench), so a part is never busy: it asks, and hears later. Its build stops
+at a `std::thread` (`squared.no_threads`). What goes in and out of a screen is
+a telegram, or a parcel where it is more than a line of text (a plan, a git
+answer, a started clangd): it waits if Android is making the window again.
+A job that must not stop half way (a commit, a refactor being written) uses
+`finish`; one that changes a folder is `in_order` by its path. Programs are
+run one way (`ide/programs.cppm`). Why each was chosen:
+`docs/plans/model-threads-decisions.md`, part 6, in squared.
 
 How they reach the SDK's tools: **square linked** (libsquare,
 `square::call`: JSON in and out), **sqgui linked** (`sqgui.reading`,
