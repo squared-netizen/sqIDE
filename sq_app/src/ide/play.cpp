@@ -269,6 +269,7 @@ void PlayWindow::take_up() {
     }
     port_ = static_cast<std::uint16_t>(port);
     secret_ = std::move(secret);
+    ++runs_;  // a Run like any other: how it ends is said, once
     state_ = PlayState::starting;
     taken_up_ = true;
     looked_ = Clock::now();
