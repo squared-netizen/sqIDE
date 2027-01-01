@@ -758,7 +758,10 @@ void Play::go_on(sq::messaging::Telegraph& t, std::vector<PlayAnswer> answers) {
     now.from_home = from_home_;
     if (now != said_) {
         said_ = now;
-        static_cast<void>(t.send(addresses::play_now, std::move(now)));
+        const sq::messaging::SendResult sent = t.send(addresses::play_now, std::move(now));
+        if (sent == sq::messaging::SendResult::full || sent == sq::messaging::SendResult::blocked) {
+            said_.reset();  // said again at the next look
+        }
     }
     for (PlayAnswer& answer : answers) {
         static_cast<void>(t.send(addresses::play_answered, std::move(answer)));

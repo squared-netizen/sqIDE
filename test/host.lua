@@ -16,7 +16,7 @@ toolchain.cflags = {opt, sanitize.flags}
 toolchain.ldflags = {"-stdlib=libc++", "-pthread", sanitize.flags}
 toolchain.build = mode.debug and (sanitize.on and "build/host-sanitize" or "build/host-debug") or "build/host"
 -- As the APK's build.lua: the model's snapshots and zstd's headers.
-local flags = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=14"}
+local flags = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=8"}
 squared_settings = {root = "squared", platform = "host", graphics = "null", debug = mode.debug,
                     flags = flags}
 local squared = include("squared/build/squared.lua")
