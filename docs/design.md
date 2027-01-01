@@ -451,12 +451,12 @@ files need a way in are added to sqterm first, doing nothing there.
 | Start in                | `~/.config/sqide/settings.json`  | next start          |
 
 Settings is squared's screen (sq.settings) over the app's preferences:
-squared's Look section, sqterm's Terminal section, then sqIDE's Code and GUI
-editor (2026-12-08, Sprint 6; Look from squared since 2026-12-12). sqIDE
-gives sqterm's start_settings its default look, Motif light, which adds
-squared's Look section; sqterm gives none and has no Look section. A pinch on the terminal or Code writes the same key the slider
-does, and a change in Settings is read again at the next frame. The theme
-waits for Sprint 7's look pack.
+sqterm's Terminal card, sqIDE's own after it (Code, Native editor, GUI
+editor), then squared's: Look, Zoom, Plugins and Preferences, the same cards
+and the same starting look (Motif light) in every squared app, sqterm too
+(squared's docs/plans/shared-settings.md; 2027-01-01). Plugins is there
+because sqIDE runs them. A pinch on the terminal or Code writes the same key
+the slider does, and a change in Settings is read again at the next frame.
 
 The colour picker is a swatch row with a field
 for a hex value; Reset puts back cyberpunk dream.

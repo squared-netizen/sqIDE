@@ -149,11 +149,9 @@ void squared_main(sq::App& app) {
     static_cast<void>(app.keep_running({.title = sqterm::app_name, .text = "1 session"}));
 
     // Settings (squared's screen, sqterm's settings.cpp): in every drawer's
-    // screens. squared's Look section (ui.look) too, Motif light until the
-    // person chooses; a look kept before as "Motif" or "Dark" still counts.
-    // And the Plugins section: each plugin's commands in Code (sqide:plugins).
-    sqterm::start_settings(app.stage, "dev.squared.sqide", sqide::default_look,
-                           sq::StandardSettings::plugins);
+    // screens. squared's cards and starting look, as in every app; its Plugins
+    // card comes with the catalog's watch, which is what runs them.
+    sqterm::start_settings(app.stage, "dev.squared.sqide");
     if (sq::Settings* settings = sq::Settings::current()) {
         // The imported plugins' libraries, loaded as the catalog reads them:
         // from the prefix, the safe-start marker in the app's own folder.
@@ -171,12 +169,6 @@ void squared_main(sq::App& app) {
                     "sqIDE: Android made sqIDE's window again (screens shown before are gone)");
             },
             nullptr));
-    }
-    if (sqterm::preferences() == nullptr) {
-        // No preferences, so no Settings to apply one: the default look all the same.
-        if (const sq::gui::BuiltInLook* look = sq::gui::find_built_in_look(sqide::default_look)) {
-            app.stage.set_look(look->tokens());
-        }
     }
     // sqIDE's own cards, after sqterm's Terminal.
     static_cast<void>(sqterm::add_settings(sqide::code_settings()));
@@ -208,13 +200,13 @@ void squared_main(sq::App& app) {
     app.stage.custom("editor_view", &sqide::make_editor);
     app.stage.custom("code_view", &sqide::make_code);
     app.stage.custom("settings_edit_view", &sqide::make_settings_edit);
-    // A surface made again: the terminal's glyphs and the icons come back.
-    app.stage.on_surface(sq::bind_front<&sqide::surface>(&app.stage));
+    // A layout's icons ("icon": "md-pencil"), from the APK's Nerd Font symbols,
+    // room for an editor's many; and a surface made again has them and the
+    // terminal's glyphs back.
+    sqterm::start_icons(app.stage, 1024);
     // Two fingers tapped where no widget takes the pinch (a pinch zooms the
     // UI): the soft keyboard up or away, as on the terminal.
     app.stage.set_on_two_finger_tap(
         [&stage = app.stage](float /*x*/, float /*y*/) { stage.toggle_keyboard(); });
-    // A layout's icons ("icon": "md-pencil"), from the APK's Nerd Font symbols.
-    app.stage.set_icons(sq::bind_front<&sqide::icon_for>(&app.stage));
     app.stage.push<sqide::WorkspacesScreen>();
 }
