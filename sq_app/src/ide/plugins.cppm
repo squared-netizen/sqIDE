@@ -13,11 +13,10 @@
 // by an installed plugin's id patches it. They must declare what they add.
 //
 // A plugin whose cartridge declares nothing is asked what it offers
-// (`describe`) once, on a thread of its own, and the answer kept beside its
-// cartridge (Settings::keep_described): later launches read it. Code takes
-// the answer on the UI thread when it is in (follow()). A thread asked for
-// an answer no longer wanted ends on its own, its answer dropped: nothing
-// waits for it. All else is the UI thread's.
+// (`describe`) once, by the model (sqide:plugin_calls), and the answer kept
+// beside its cartridge (Settings::keep_described): later launches read it.
+// It comes as a parcel, whatever screen is shown; one no longer wanted is
+// known by its round and dropped. All of this is the UI thread's.
 //
 // This file is sqIDE's own (sqterm has none of it).
 
@@ -25,7 +24,9 @@ export module sqide:plugins;
 
 import std;
 import sq.data;
+import sq.messaging;
 import sq.settings;
+import sq.stage;
 import sq.tool;
 
 export namespace sqide {
@@ -61,7 +62,25 @@ struct PluginCommand {
     std::string label;
 };
 
-/// What the imported plugins offer, asked off the UI thread.
+/// Plugins that declare nothing, asked what they offer: each its id and its
+/// program. `round`: which asking.
+struct DescribeAsk {
+    std::uint64_t round = 0;
+    std::vector<std::pair<std::string, std::string>> plugins = {};
+};
+/// What they said, by id, and why some could not.
+struct Described {
+    std::uint64_t round = 0;
+    std::vector<std::pair<std::string, sq::data::JsonValue>> declares = {};
+    std::vector<std::pair<std::string, sq::tool::ToolError>> failed = {};
+};
+
+namespace addresses {
+inline constexpr sq::messaging::ParcelKey<DescribeAsk> describe_ask{"plugin.describe"};
+inline constexpr sq::messaging::ParcelKey<Described> described_plugins{"plugin.described"};
+}  // namespace addresses
+
+/// What the imported plugins offer.
 class PluginCatalog {
 public:
     /// The one for the app.
@@ -74,8 +93,9 @@ public:
     PluginCatalog(PluginCatalog&&) = delete;
     PluginCatalog& operator=(PluginCatalog&&) = delete;
 
-    /// Read again whenever `settings`' plugins change, and now. On the UI thread.
-    void watch(sq::Settings& settings);
+    /// Read again whenever `settings`' plugins change, and now. In
+    /// squared_main, whose `stage` asks the model and hears it.
+    void watch(sq::Settings& settings, sq::Stage& stage);
 
     /// The imported plugins asked again, and their libraries loaded; none
     /// while every plugin is off (:SqPluginsOff). What a change in Settings'
@@ -84,7 +104,7 @@ public:
 
     /// What `plugins` declare, in place of the last answer (one still being
     /// asked for is dropped when it comes); those that declare nothing are
-    /// asked once, off the UI thread, and their answers kept (follow()).
+    /// asked once, and their answers kept.
     void ask(std::vector<sq::PluginName> plugins);
 
     /// The workspace shown: its own plugins (`plugins/<id>/SQ-INF/manifest.json`)
@@ -96,16 +116,14 @@ public:
     /// `failures`); for tests.
     [[nodiscard]] static std::vector<sq::PluginName> workspace_plugins_for(
         const std::string& root, std::vector<std::string>& failures);
-    /// The commands `plugins` declare, as follow() takes them; for tests.
+    /// The commands `plugins` declare, as an answer's are taken; for tests.
     [[nodiscard]] static std::vector<PluginCommand> commands_of(
         const std::vector<sq::PluginName>& plugins, std::vector<std::string>& failures);
 
-    /// The answer taken when it is in: true when it was (version() moved).
-    bool follow();
     /// Moves each time a new answer is taken.
     [[nodiscard]] std::uint64_t version() const noexcept { return version_; }
     /// Whether an answer is still being asked for.
-    [[nodiscard]] bool asking() const noexcept { return pending_ != nullptr; }
+    [[nodiscard]] bool asking() const noexcept { return pending_.has_value(); }
 
     /// The commands of the last answer, by plugin then by name.
     [[nodiscard]] std::vector<PluginCommand> commands() const;
@@ -128,24 +146,22 @@ public:
     [[nodiscard]] std::string made_by(std::string_view path) const;
 
 private:
-    /// An answer being asked for: the worker's until `done`, then the UI thread's.
+    /// An answer being put together: all there but what was asked for.
     struct Answer {
-        std::atomic<bool> done{false};
         std::vector<sq::PluginName> plugins;
-        /// What a plugin that declared nothing described, by its id: kept by follow().
-        std::vector<std::pair<std::string, sq::data::JsonValue>> described;
         std::vector<std::string> failures;
-        /// The plugins that could not describe themselves, by id, and why.
-        std::vector<std::pair<std::string, std::string>> failed;
     };
+    void take(Described said);
 
     sq::Settings* settings_ = nullptr;
+    sq::Stage* stage_ = nullptr;
     std::string workspace_;
     std::vector<PluginCommand> commands_;
     std::vector<sq::PluginName> plugins_;
     std::vector<std::string> failures_;
     std::uint64_t version_ = 0;
-    std::shared_ptr<Answer> pending_;
+    std::optional<Answer> pending_;
+    std::uint64_t round_ = 0;  ///< which asking pending_ is
     /// Plugins that declared nothing and could not describe themselves
     /// (a program that timed out), and why: not asked again until the
     /// plugins change (reload), so opening another workspace reads at once

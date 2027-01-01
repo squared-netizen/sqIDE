@@ -37,13 +37,7 @@ std::uint64_t text_mark(std::string_view text) noexcept {
 
 // ---- to the model's thread ----------------------------------------------------------------------
 
-LayoutSaves& layout_saves() noexcept {
-    static LayoutSaves saves;
-    return saves;
-}
-
 void LayoutSaves::put(LayoutSave save) {
-    const std::scoped_lock held(lock_);
     for (LayoutSave& waiting : waiting_) {
         if (waiting.path == save.path) {
             waiting.text = std::move(save.text);  // its base stays: what the file holds now
@@ -56,7 +50,6 @@ void LayoutSaves::put(LayoutSave save) {
 }
 
 std::optional<LayoutSave> LayoutSaves::take() {
-    const std::scoped_lock held(lock_);
     if (waiting_.empty()) {
         return std::nullopt;
     }
@@ -265,8 +258,8 @@ std::optional<sqgui::History::Turn> LayoutDesk::redo(std::size_t i) {
     return turn;
 }
 
-bool LayoutDesk::save() {
-    bool any = false;
+std::vector<LayoutSave> LayoutDesk::save() {
+    std::vector<LayoutSave> given;
     for (const std::unique_ptr<Document>& d : documents_) {
         const std::optional<std::size_t> i = book_.index_of(d->name);
         if (!d->waiting || !i) {
@@ -279,10 +272,9 @@ bool LayoutDesk::save() {
             one.undo = d->history.saved(d->text);
             one.undo_path = undo_path_of(d->name);
         }
-        layout_saves().put(std::move(one));
-        any = true;
+        given.push_back(std::move(one));
     }
-    return any;
+    return given;
 }
 
 LayoutDesk::News LayoutDesk::saved(std::string_view path, LayoutSaved::How how,

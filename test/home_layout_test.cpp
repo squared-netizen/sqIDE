@@ -102,7 +102,7 @@ std::pair<Areas, Areas> home_at(const fs::path& player, int w, int h, std::strin
     options.pixel_width = w;
     options.pixel_height = h;
     sq::walk::Headless window(options);
-    sq::App app;
+    static sq::App app;  // one for the process, as on a phone: launched again below
     CHECK(window.open(app));
     window.frame(app);
     sqide::set_workspace_path(player.string());
@@ -129,6 +129,8 @@ std::pair<Areas, Areas> home_at(const fs::path& player, int w, int h, std::strin
     if (home != nullptr) {
         after = {home->cards_area(), home->output_area()};
     }
+    app.quit();
+    app.dispose();
     return {before, after};
 }
 

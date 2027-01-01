@@ -15,7 +15,7 @@
 //
 // One desk for the process, kept while sqIDE runs: a screen made again (a
 // turn, another look) or left and come back to finds the same files, undo
-// and place. The UI thread's, but for LayoutSaves.
+// and place. The UI thread's.
 
 export module sqide:layout_desk;
 
@@ -39,19 +39,16 @@ struct LayoutSave {
     std::string undo_path = {};
 };
 
-/// The files waiting to be written, from the UI's thread to the model's (a
-/// telegram says there is one: a layout's text is more than a telegram
-/// carries). A file put in again before it was written is written once.
+/// The files waiting to be written, as the model's part keeps them. A file
+/// put in again before it was written is written once.
 class LayoutSaves final {
 public:
     void put(LayoutSave save);
     [[nodiscard]] std::optional<LayoutSave> take();
 
 private:
-    std::mutex lock_;
     std::vector<LayoutSave> waiting_;
 };
-[[nodiscard]] LayoutSaves& layout_saves() noexcept;
 
 /// How a save went.
 struct LayoutSaved {
@@ -62,6 +59,12 @@ struct LayoutSaved {
     };
     How how = How::failed;
     std::string why;
+};
+/// One written, or not: what the desk is told.
+struct LayoutWritten {
+    std::string path;
+    LayoutSaved saved;
+    std::uint64_t mark = 0;  ///< the text's
 };
 /// `save` written, unless its file holds something else than `base`, than
 /// `last` (what was last written there) or than the text itself.
@@ -103,8 +106,8 @@ public:
     }
     [[nodiscard]] const sqgui::History& history(std::size_t i) { return document(i).history; }
 
-    /// Edits not written yet, given to the model's part. Whether there were.
-    [[nodiscard]] bool save();
+    /// The edits not written yet, for the model's part (ed.save): each given once.
+    [[nodiscard]] std::vector<LayoutSave> save();
     /// A save's answer: `mark`, the text's. What to say, when it is news; the
     /// file whose text is another now, when it is (changed elsewhere).
     struct News {

@@ -72,6 +72,7 @@ void Shell::start(sq::messaging::Telegraph& t) {
     environment();
     static_cast<void>(add());  // the first session: the unpacking is said in it
     install(t);
+    static_cast<void>(t.event(addresses::ready));
     spawn(t, shown(), {});
     publish_list(t);
 }

@@ -113,6 +113,15 @@ Telegram Telegram::data( Verb verb, Address to, ValueType type, DataRef where ) 
     return telegram;
 }
 
+Telegram Telegram::with_data( DataRef where ) const noexcept
+{
+    assert( ( type() == ValueType::text || type() == ValueType::uids ) && "text or uids" );
+    assert( ( type() != ValueType::uids || where.length % 4 == 0 ) && "4 bytes a uid" );
+    Telegram copy = *this;
+    store( copy.value_, where );
+    return copy;
+}
+
 Telegram Telegram::with_correlation( std::uint16_t correlation ) const noexcept
 {
     Telegram copy = *this;
@@ -160,6 +169,32 @@ std::array<float, 4> Telegram::as_floats() const noexcept
 DataRef Telegram::as_data() const noexcept
 {
     return load<DataRef>( value_ );
+}
+
+// The ten bits above the verb and the type: a station (4), a part (5), an answer (1).
+Telegram detail::PostMark::on( const Telegram &telegram ) const noexcept
+{
+    constexpr unsigned first = verb_bits + 4;
+    Telegram marked = without( telegram );
+    const unsigned mark =
+        ( station & 0xFU ) | ( ( part & 0x1FU ) << 4U ) | ( answer ? 0x200U : 0U );
+    marked.kind_ = static_cast<std::uint16_t>( marked.kind_ | ( mark << first ) );
+    return marked;
+}
+
+detail::PostMark detail::PostMark::of( const Telegram &telegram ) noexcept
+{
+    const unsigned mark = static_cast<unsigned>( telegram.kind_ ) >> ( verb_bits + 4 );
+    return { .station = static_cast<std::uint8_t>( mark & 0xFU ),
+             .part = static_cast<std::uint8_t>( ( mark >> 4U ) & 0x1FU ),
+             .answer = ( mark & 0x200U ) != 0 };
+}
+
+Telegram detail::PostMark::without( const Telegram &telegram ) noexcept
+{
+    Telegram plain = telegram;
+    plain.kind_ = static_cast<std::uint16_t>( plain.kind_ & ( ( 1U << ( verb_bits + 4 ) ) - 1 ) );
+    return plain;
 }
 
 bool Telegram::valid() const noexcept

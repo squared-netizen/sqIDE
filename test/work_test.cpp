@@ -1,11 +1,11 @@
 // Work off the frames, and what happens to it when the person moves on: a
 // screen closed, a workspace changed, the window made again by Android,
 // while a program is still answering. No frame waits for it, no answer is
-// lost, and none is shown twice.
+// lost, and none is shown twice. sqIDE starts no thread for any of it: its
+// models have it done as jobs (Telegraph::work), and answer with parcels
+// (squared's docs/programmer/messaging.md; what went wrong before:
+// docs/design/research/background-work.md there).
 //
-// Not fixed yet: each check fails while sqIDE's screens start threads of
-// their own (squared's docs/design/research/background-work.md says how
-// each does). So it is `sqmake -f test/host.lua known`, not `test`.
 // The programs are stand-ins: scripts in the app's own prefix that take
 // their time.
 //
@@ -46,7 +46,7 @@ using Clock = std::chrono::steady_clock;
 using std::chrono::milliseconds;
 
 /// The longest a frame may take here: none waits for a program.
-constexpr milliseconds longest_frame{400};
+constexpr milliseconds longest_frame{100};
 
 fs::path fresh(std::string_view name) {
     const fs::path dir = fs::temp_directory_path() / "sqide-test" / name;
@@ -198,16 +198,16 @@ int main() {
         R"({{"sq": 1, "ok": true, "result": {{"files": [{{"path": "{}", "size": {}, "hash": "{:x}", )"
         R"("changes": [{{"begin": 4, "end": 9, "new": "third"}}]}}]}}}})",
         (one / "a.cpp").string(), stamp.size, stamp.hash);
-    script(bin / "sqedit",
-           "in=$(/bin/cat)\ncase \"$in\" in\n*recipe.plan*) echo '" + plan +
-               "' ;;\n*) exec /bin/sleep 4 ;;\nesac\n");
+    script(bin / "sqedit", "in=$(/bin/cat)\ncase \"$in\" in\n*recipe.plan*) echo '" + plan +
+                               "' ;;\n*) exec /bin/sleep 4 ;;\nesac\n");
     // A plugin that thinks for a moment, then says something, or plays.
-    script(bin / "work-slow",
-           "in=$(/bin/cat)\n/bin/sleep 0.6\ncase \"$in\" in\n"
-           "*'\"play\"'*) echo '{\"sq\": 1, \"ok\": true, \"result\": {\"kind\": \"play\", "
-           "\"action\": \"start\", \"start\": {\"version\": 1, \"build\": {\"argv\": [\"/bin/sleep\", "
-           "\"0.6\"], \"title\": \"Building\"}}}}' ;;\n"
-           "*) echo '{\"sq\": 1, \"ok\": true, \"result\": \"said by the plugin\"}' ;;\nesac\n");
+    script(
+        bin / "work-slow",
+        "in=$(/bin/cat)\n/bin/sleep 0.6\ncase \"$in\" in\n"
+        "*'\"play\"'*) echo '{\"sq\": 1, \"ok\": true, \"result\": {\"kind\": \"play\", "
+        "\"action\": \"start\", \"start\": {\"version\": 1, \"build\": {\"argv\": [\"/bin/sleep\", "
+        "\"0.6\"], \"title\": \"Building\"}}}}' ;;\n"
+        "*) echo '{\"sq\": 1, \"ok\": true, \"result\": \"said by the plugin\"}' ;;\nesac\n");
     // square: slow to look, as a clone or a big folder is.
     script(bin / "square", "/bin/sleep 1.5\necho '{\"workspaces\": []}'\n");
     script(bin / "git", "/bin/sleep 0.3\necho '# branch.head main'\n");
@@ -315,7 +315,10 @@ int main() {
 
     // Stop while Android has not answered the ask for the window.
     std::this_thread::sleep_for(milliseconds(300));
-    phone.timed([] { static_cast<void>(sqide::PlayWindow::the().stop()); });
+    phone.timed(
+        [&] { static_cast<void>(phone.app.stage.telegraph().do_(sqide::addresses::play_stop)); });
+    CHECK(phone.until([] { return sqide::play_now().state == sqide::PlayState::stopped; },
+                      milliseconds(1000)));
     phone.quick(__LINE__);
 
     if (failures != 0) {

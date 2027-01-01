@@ -44,11 +44,24 @@ std::string read(const fs::path& file) {
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
+/// The files given to be written, and not yet.
+sqide::LayoutSaves waiting;
+
+/// The desk's edits given to the model's part: whether there were.
+bool give(sqide::LayoutDesk& desk) {
+    std::vector<sqide::LayoutSave> given = desk.save();
+    const bool any = !given.empty();
+    for (sqide::LayoutSave& one : given) {
+        waiting.put(std::move(one));
+    }
+    return any;
+}
+
 /// The model's part, as it is on the phone: every waiting file written, each answered.
 std::vector<sqide::LayoutDesk::News> deliver(sqide::LayoutDesk& desk,
                                              std::map<std::string, std::uint64_t>& written) {
     std::vector<sqide::LayoutDesk::News> news;
-    while (const auto one = sqide::layout_saves().take()) {
+    while (const auto one = waiting.take()) {
         const auto last = written.find(one->path);
         const auto how = sqide::write_layout(
             *one, last != written.end() ? std::optional(last->second) : std::nullopt);
@@ -83,8 +96,8 @@ int main() {
     CHECK(made && made->select == "rows[1][1]");
     CHECK(desk.book().compile(i)->nodes().size() == 3);
     CHECK(read(file) == home);
-    CHECK(desk.save());
-    CHECK(!desk.save());  // given once
+    CHECK(give(desk));
+    CHECK(!give(desk));  // given once
     for (const auto& n : deliver(desk, written)) {
         CHECK(n.said.empty());
     }
@@ -96,7 +109,7 @@ int main() {
     made = desk.apply(i, sqgui::set_key(kept, "rows[1][0]", "tap", "\"do no.such\""), "");
     CHECK(!made && made.error().contains("no.such"));
     CHECK(desk.text(i) == kept && desk.book().compile(i).has_value());
-    CHECK(!desk.save());
+    CHECK(!give(desk));
 
     // Undo and redo, each saved; letters typed in one run are one step.
     CHECK(desk.undo(i).has_value() && desk.text(i) == home);
@@ -109,9 +122,9 @@ int main() {
     CHECK(desk.redo(i).has_value());
 
     // Two edits given before the first is written: one write, the last text.
-    CHECK(desk.save());
+    CHECK(give(desk));
     CHECK(desk.apply(i, sqgui::nudge(desk.text(i), "rows[1][1]", sqgui::Direction::down), ""));
-    CHECK(desk.save());
+    CHECK(give(desk));
     CHECK(deliver(desk, written).size() == 1);
     CHECK(read(file) == desk.text(i));
 
@@ -120,7 +133,7 @@ int main() {
     const std::string mine = desk.text(i);
     desk.read();
     CHECK(desk.text(i) == mine);
-    CHECK(desk.save());
+    CHECK(give(desk));
     desk.read();
     CHECK(desk.text(i) == mine && desk.book().compile(i)->nodes().size() == 2);
     static_cast<void>(deliver(desk, written));
@@ -131,12 +144,12 @@ int main() {
     write(file, theirs);
     CHECK(desk.apply(i, sqgui::duplicate(desk.text(i), "rows[0][0]"), ""));
     const std::string over = desk.text(i);
-    CHECK(desk.save());
+    CHECK(give(desk));
     const auto news = deliver(desk, written);
     CHECK(news.size() == 1 && news[0].bad && news[0].reread == i);
     CHECK(read(file) == theirs && desk.text(i) == theirs);
     CHECK(desk.undo(i).has_value() && desk.text(i) == over);
-    CHECK(desk.save());
+    CHECK(give(desk));
     static_cast<void>(deliver(desk, written));
     CHECK(read(file) == over);
 
@@ -178,12 +191,12 @@ int main() {
     const fs::path steps = app / "build" / ".undo" / "other.undo";
     const std::size_t other = desk.book().index_of("other").value();
     const std::string first = desk.text(other);
-    CHECK(desk.apply(other, sqgui::duplicate(first, "rows[0][0]"), "").has_value() && desk.save());
+    CHECK(desk.apply(other, sqgui::duplicate(first, "rows[0][0]"), "").has_value() && give(desk));
     static_cast<void>(deliver(desk, written));
     CHECK(!fs::exists(steps));
     desk.keep_undo(true);
     CHECK(desk.apply(other, sqgui::duplicate(desk.text(other), "rows[0][0]"), "").has_value() &&
-          desk.save());
+          give(desk));
     static_cast<void>(deliver(desk, written));
     CHECK(fs::exists(steps));
     {

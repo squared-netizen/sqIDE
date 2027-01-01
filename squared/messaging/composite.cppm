@@ -1,6 +1,6 @@
 export module sq.messaging:composite;
 
-export import :model_runner;
+export import :harness;
 import sq.time;
 import std;
 
@@ -26,6 +26,9 @@ concept PartTakes = requires {
     { P::takes.end() };
     requires std::same_as<std::remove_cvref_t<decltype( *P::takes.begin() )>, Name>;
 };
+
+template<typename P>
+concept PartHears = requires { requires NameList<decltype( P::hears )>; };
 
 template<typename P>
 concept PartReads = requires( P &part, Telegraph &telegraph ) { part.readable( telegraph, 0 ); };
@@ -71,10 +74,127 @@ consteval bool names_taken_once()
                     ids.push_back( name.id );
                 }
             }
+            if constexpr( requires { std::span<const ServiceKind>( Parts::provides ); } ) {
+                for( const ServiceKind &provided : Parts::provides ) {
+                    ids.push_back( provided.name.id );
+                }
+            }
         }(),
         ... );
     std::ranges::sort( ids );
     return std::ranges::adjacent_find( ids ) == ids.end();
+}
+
+/// The names each part says in `List` (its takes, or its hears), each once.
+template<typename List, typename... Parts>
+[[nodiscard]] consteval auto joined_names()
+{
+    constexpr auto gather = [] {
+        std::vector<Name> all;
+        (
+            [&] {
+                if constexpr( List::template said<Parts> ) {
+                    for( const Name name : List::template of<Parts>() ) {
+                        if( std::ranges::find( all, name ) == all.end() ) {
+                            all.push_back( name );
+                        }
+                    }
+                }
+            }(),
+            ... );
+        return all;
+    };
+    constexpr std::size_t count = gather().size();
+    std::array<Name, count> names{};
+    std::ranges::copy( gather(), names.begin() );
+    return names;
+}
+
+struct Takes
+{
+        template<typename P>
+        static constexpr bool said = PartTakes<P>;
+        template<typename P>
+        static constexpr auto of()
+        {
+            return P::takes;
+        }
+};
+struct Hears
+{
+        template<typename P>
+        static constexpr bool said = PartHears<P>;
+        template<typename P>
+        static constexpr auto of()
+        {
+            return P::hears;
+        }
+};
+
+template<typename P>
+concept PartProvides = requires { std::span<const ServiceKind>( P::provides ); };
+
+/// The services the parts provide: each once, as names_taken_once has it.
+template<typename... Parts>
+[[nodiscard]] consteval auto joined_services()
+{
+    constexpr auto gather = [] {
+        std::vector<ServiceKind> all;
+        (
+            [&] {
+                if constexpr( PartProvides<Parts> ) {
+                    all.insert( all.end(), Parts::provides.begin(), Parts::provides.end() );
+                }
+            }(),
+            ... );
+        return all;
+    };
+    constexpr std::size_t count = gather().size();
+    std::array<ServiceKind, count> services{};
+    std::ranges::copy( gather(), services.begin() );
+    return services;
+}
+
+/// Whether `P` says `name` is for it: what it takes, or a service it provides.
+template<typename P>
+[[nodiscard]] constexpr bool part_takes( Name name ) noexcept
+{
+    bool takes = false;
+    if constexpr( PartTakes<P> ) {
+        takes = std::ranges::find( P::takes, name ) != P::takes.end();
+    }
+    if constexpr( PartProvides<P> ) {
+        takes = takes || std::ranges::contains( P::provides, name, &ServiceKind::name );
+    }
+    return takes;
+}
+
+template<typename P>
+concept PartTagged = requires { std::span<const Tag>( P::tags ); };
+
+/// The parts' tags, each once.
+template<typename... Parts>
+[[nodiscard]] consteval auto joined_tags()
+{
+    constexpr auto gather = [] {
+        std::vector<Tag> all;
+        (
+            [&] {
+                if constexpr( PartTagged<Parts> ) {
+                    for( const Tag &tag : Parts::tags ) {
+                        if( std::ranges::find( all, tag ) == all.end() ) {
+                            all.push_back( tag );
+                        }
+                    }
+                }
+            }(),
+            ... );
+        return all;
+    };
+    constexpr std::size_t count = gather().size();
+    return [&]<std::size_t... I>( std::index_sequence<I...> /*each*/ ) {
+        return std::array<Tag, count>{ gather()[I]... };
+    }( std::make_index_sequence<count>{} );
 }
 
 /// One part, made in place (a part need not move: a pty, a thread's handle).
@@ -99,9 +219,8 @@ struct PartSlot
 } // namespace detail
 
 /**
- * @brief One model made of parts: an app runs one model (`App::run`), and a
- * model that does several things (a shell, the workspaces, an editor) is
- * several parts, each a model of its own, each with its own file.
+ * @brief Several models that share a thread: each part is a model of its own,
+ * with its own file, and they take their turns one after another.
  *
  * Each part is a `TelegraphModel` (it has `receive`), and says which names
  * it takes, as a `static constexpr` array of `Name`s:
@@ -117,6 +236,13 @@ struct PartSlot
  * A telegram goes to the part that takes its name. One part may say nothing
  * (no `takes`): it has every name no other part takes (its saved values
  * too), as a single model does. Two parts taking one name does not compile.
+ *
+ * What another model or another part says (`event`, `state`) goes to each
+ * part that hears its name (`hears`), and an answer to the part that asked.
+ * To the rest of the app a Composite is one model: one thread, one line, one
+ * place at the dispatcher. So a part launched on its own instead, on a
+ * thread of its own, is reached by the same names, and no code that talks to
+ * it changes.
  *
  * The other hooks go to each part that has them, in the order the parts are
  * named: `start`, `tick`, `low_memory`, `background`, `foreground`, and
@@ -140,6 +266,9 @@ class Composite final
         static_assert( ( ( !detail::PartTakes<Parts> ? 1 : 0 ) + ... ) <= 1,
                        "at most one part takes what no other does (has no `takes`)" );
         static_assert( detail::names_taken_once<Parts...>(), "two parts take the same name" );
+        static_assert( ( !LoopModel<Parts> && ... ),
+                       "a part has no main_loop: a thread has one loop (launch it on its own)" );
+        static_assert( sizeof...( Parts ) <= 32, "at most 32 parts" );
         static constexpr std::size_t readers = ( ( detail::PartReads<Parts> ? 1 : 0 ) + ... );
         static_assert(
             readers <= 1 || ( ( !detail::PartReads<Parts> || detail::PartWatches<Parts> ) && ... ),
@@ -155,6 +284,19 @@ class Composite final
         };
 
     public:
+        /** @brief What its parts take and hear, together: what the dispatcher knows it by. */
+        static constexpr auto takes = detail::joined_names<detail::Takes, Parts...>();
+        static constexpr auto hears = detail::joined_names<detail::Hears, Parts...>();
+        static constexpr auto provides = detail::joined_services<Parts...>();
+        static constexpr auto tags = detail::joined_tags<Parts...>();
+        /** @brief One part takes what no other does. */
+        static constexpr bool takes_rest = ( !detail::PartTakes<Parts> || ... );
+        static constexpr std::size_t part_count = sizeof...( Parts );
+        /** @brief Each part's type, in order: what the App keeps a part's save by. */
+        static constexpr std::array<std::string_view, part_count> part_types{
+            detail::type_text<Parts>()...
+        };
+
         Composite() = default;
 
         /** @brief Each part from its argument, in order (`no_args`: made with none). */
@@ -179,33 +321,78 @@ class Composite final
         void receive( Telegraph &telegraph, const Received &received ) noexcept
         {
             const Name name = received.telegram.address().name;
+            const Verb verb = received.telegram.verb();
             bool taken = false;
-            (
-                [&] {
-                    if constexpr( detail::PartTakes<Parts> ) {
-                        if( !taken &&
-                            std::ranges::find( Parts::takes, name ) != Parts::takes.end() ) {
-                            part<Parts>().receive( telegraph, received );
-                            taken = true;
+            if( received.answer ) {
+                // For the part that asked, whatever it says it takes or hears.
+                each( telegraph, [&]( auto &p, std::size_t part ) {
+                    if( part == received.part ) {
+                        p.receive( telegraph, received );
+                    }
+                } );
+                return;
+            }
+            if( received.tag != 0 ) {
+                // Each part with the tag, but the one that sent it.
+                const bool ours = received.from == telegraph.station();
+                each( telegraph, [&]( auto &p, std::size_t part ) {
+                    using P = std::remove_cvref_t<decltype( p )>;
+                    if constexpr( detail::PartTagged<P> ) {
+                        const auto same = [&]( const Tag &tag ) {
+                            return tag.brief() == received.tag;
+                        };
+                        if( ( !ours || part != received.part ) &&
+                            std::ranges::any_of( P::tags, same ) ) {
+                            p.receive( telegraph, received );
                         }
                     }
-                }(),
-                ... );
-            if( !taken ) {
-                (
-                    [&] {
-                        if constexpr( !detail::PartTakes<Parts> ) {
-                            part<Parts>().receive( telegraph, received );
-                        }
-                    }(),
-                    ... );
+                } );
+                return;
             }
+            if( const int holder = telegraph.part_taking( name ); holder >= 0 ) {
+                // A name one of them took while running.
+                each( telegraph, [&]( auto &p, std::size_t part ) {
+                    if( std::cmp_equal( part, holder ) ) {
+                        p.receive( telegraph, received );
+                    }
+                } );
+                return;
+            }
+            if( verb == Verb::state || verb == Verb::event ) {
+                // Each part that hears it, but the one that said it.
+                const bool ours = received.from == telegraph.station();
+                each( telegraph, [&]( auto &p, std::size_t part ) {
+                    using P = std::remove_cvref_t<decltype( p )>;
+                    if constexpr( detail::PartHears<P> ) {
+                        if( std::ranges::find( P::hears, name ) != P::hears.end() ) {
+                            taken = true;
+                            if( !ours || part != received.part ) {
+                                p.receive( telegraph, received );
+                            }
+                        }
+                    }
+                } );
+            }
+            each( telegraph, [&]( auto &p, std::size_t /*part*/ ) {
+                using P = std::remove_cvref_t<decltype( p )>;
+                if( !taken && detail::part_takes<P>( name ) ) {
+                    taken = true;
+                    p.receive( telegraph, received );
+                }
+            } );
+            each( telegraph, [&]( auto &p, std::size_t /*part*/ ) {
+                if constexpr( !detail::PartTakes<std::remove_cvref_t<decltype( p )>> ) {
+                    if( !taken ) {
+                        p.receive( telegraph, received );
+                    }
+                }
+            } );
         }
 
         void start( Telegraph &telegraph ) noexcept
             requires( detail::PartStarts<Parts> || ... )
         {
-            each( [&]( auto &p ) {
+            each( telegraph, [&]( auto &p, std::size_t /*part*/ ) {
                 if constexpr( requires { p.start( telegraph ); } ) {
                     p.start( telegraph );
                 }
@@ -215,7 +402,7 @@ class Composite final
         void tick( Telegraph &telegraph, double seconds ) noexcept
             requires( detail::PartTicks<Parts> || ... )
         {
-            each( [&]( auto &p ) {
+            each( telegraph, [&]( auto &p, std::size_t /*part*/ ) {
                 if constexpr( requires { p.tick( telegraph, seconds ); } ) {
                     p.tick( telegraph, seconds );
                 }
@@ -225,7 +412,7 @@ class Composite final
         void low_memory( Telegraph &telegraph ) noexcept
             requires( detail::PartLowMemory<Parts> || ... )
         {
-            each( [&]( auto &p ) {
+            each( telegraph, [&]( auto &p, std::size_t /*part*/ ) {
                 if constexpr( requires { p.low_memory( telegraph ); } ) {
                     p.low_memory( telegraph );
                 }
@@ -235,7 +422,7 @@ class Composite final
         void background( Telegraph &telegraph ) noexcept
             requires( detail::PartBackground<Parts> || ... )
         {
-            each( [&]( auto &p ) {
+            each( telegraph, [&]( auto &p, std::size_t /*part*/ ) {
                 if constexpr( requires { p.background( telegraph ); } ) {
                     p.background( telegraph );
                 }
@@ -245,7 +432,7 @@ class Composite final
         void foreground( Telegraph &telegraph, std::uint64_t elapsed ) noexcept
             requires( detail::PartForeground<Parts> || ... )
         {
-            each( [&]( auto &p ) {
+            each( telegraph, [&]( auto &p, std::size_t /*part*/ ) {
                 if constexpr( requires { p.foreground( telegraph, elapsed ); } ) {
                     p.foreground( telegraph, elapsed );
                 }
@@ -256,7 +443,7 @@ class Composite final
             requires( readers > 0 )
         {
             bool claimed = false;
-            each( [&]( auto &p ) {
+            each( telegraph, [&]( auto &p, std::size_t /*part*/ ) {
                 using P = std::remove_cvref_t<decltype( p )>;
                 if constexpr( detail::PartReads<P> ) {
                     bool mine = true;
@@ -278,7 +465,7 @@ class Composite final
             requires( detail::PartTimed<Parts> || ... )
         {
             std::optional<time::TimePoint> earliest;
-            each( [&]( auto &p ) {
+            visit( [&]( auto &p, std::size_t /*part*/ ) {
                 using P = std::remove_cvref_t<decltype( p )>;
                 if constexpr( detail::PartTimed<P> ) {
                     const std::optional<time::TimePoint> at = p.wake_at();
@@ -293,7 +480,7 @@ class Composite final
         void due( Telegraph &telegraph, time::TimePoint now ) noexcept
             requires( detail::PartDue<Parts> || ... )
         {
-            each( [&]( auto &p ) {
+            each( telegraph, [&]( auto &p, std::size_t /*part*/ ) {
                 using P = std::remove_cvref_t<decltype( p )>;
                 if constexpr( detail::PartTimed<P> && detail::PartDue<P> ) {
                     if( const std::optional<time::TimePoint> at = p.wake_at();
@@ -309,18 +496,33 @@ class Composite final
             requires( detail::PartSaves<Parts, S> || ... )
         void save( S &save ) noexcept
         {
-            each( [&]( auto &p ) {
+            visit( [&]( auto &p, std::size_t /*part*/ ) {
                 if constexpr( detail::PartSaves<std::remove_cvref_t<decltype( p )>, S> ) {
                     p.save( save );
                 }
             } );
         }
 
-    private:
+        /** @brief Each part in turn, and its number, to `f`: for what keeps something for each. */
         template<typename F>
-        void each( const F &f ) noexcept
+        void visit( const F &f ) noexcept
         {
-            ( f( part<Parts>() ), ... );
+            std::size_t part_number = 0;
+            ( f( part<Parts>(), part_number++ ), ... );
+        }
+
+    private:
+        // The same for its hooks, with the telegraph told which part it is.
+        template<typename F>
+        void each( Telegraph &telegraph, const F &f ) noexcept
+        {
+            std::size_t part_number = 0;
+            (
+                [&] {
+                    telegraph.as_part( part_number );
+                    f( part<Parts>(), part_number++ );
+                }(),
+                ... );
         }
 
         Storage parts_;

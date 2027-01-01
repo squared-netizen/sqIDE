@@ -27,6 +27,7 @@ import sqterm;
 import sq.code;
 import :ui;
 import :play;
+import :plugin_calls;
 
 export namespace sqide {
 
@@ -185,8 +186,10 @@ private:
     void import_key();
     void key_chosen(std::string_view path) noexcept;
     /// The play window's Run followed while Home is shown (its build is on
-    /// the Run card): started once the build is done; what came of it said.
+    /// the Run card): what came of it said.
     void follow_play();
+    /// On the message line, until a button is pressed or another is opened.
+    void say(std::string said);
     void read_output(std::string_view json);
     void run(std::size_t action);
     /// argv through the Runner, under the title; what it was kept, for when it ends.
@@ -276,9 +279,15 @@ private:
 
     std::string run_title_;
     std::string run_command_;
-    RunnerNow runner_;       ///< the Runner's last run, for the play window's build
     std::string run_state_;  ///< "" (none yet), running, done, failed, stopped
     int run_status_ = 0;
+    /// What plugins and the play window answer, taken while this Home is.
+    std::array<sq::Taken, 2> takes_;
+    std::string play_said_;                        ///< the last of it, for the message line
+    std::string told_;     ///< what say() said last: still so when ws.home is read again
+    std::string told_of_;  ///< the workspace it is about
+    std::uint64_t play_seen_ = ~std::uint64_t{0};  ///< play_now's version, as last shown
+    void plugin_answered(PluginAnswer answer);
     std::vector<std::string> started_;  ///< what Home started last, while it runs
     bool started_running_ = false;      ///< its output said running (not the last run's end)
     bool console_after_ = false;        ///< the Console, once the console build is in

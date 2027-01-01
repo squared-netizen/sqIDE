@@ -7,6 +7,7 @@ module sqide;
 import sq.function;
 import sqterm;
 import sq.dialogs;
+import sq.tool;
 
 namespace sqide {
 
@@ -202,6 +203,12 @@ const Problem* OutputLines::problem(std::size_t index) const noexcept {
 
 HomeView::HomeView(sq::Stage& stage) noexcept : stage_(stage), drawers_(stage) {
     bring_back_workspace(stage);
+    takes_[0] = stage.take(addresses::plugin_answered,
+                           [this](PluginAnswer answer) { plugin_answered(std::move(answer)); });
+    takes_[1] = stage.take(addresses::play_answered, [this](const PlayAnswer& answer) {
+        play_said_ = answer.title.empty() ? answer.text : answer.title + ": " + answer.text;
+        request_frame();
+    });
     // What it is; what it can do; what the last run said, then its output.
     auto body = std::make_unique<sq::gui::Table>();
     auto title = std::make_unique<sq::gui::Label>("Home");
@@ -409,10 +416,7 @@ void HomeView::act(double delta_seconds) {
     PluginCatalog& catalog = PluginCatalog::the();
     if (have_home_ && !path_.empty()) {
         catalog.set_workspace(path_);
-        static_cast<void>(catalog.follow());
-        if (catalog.asking()) {
-            request_frame_in(0.25);
-        } else if (catalog.version() != plugins_seen_) {
+        if (!catalog.asking() && catalog.version() != plugins_seen_) {
             plugin_buttons();
             show_actions();
             show_state();
@@ -435,8 +439,7 @@ void HomeView::act(double delta_seconds) {
     // Last, after what the model's answer said (read again when Home is made
     // again, which cleared it before it was seen).
     if (std::string said = take_home_said(); !said.empty()) {
-        message_ = std::move(said);  // a button's line Code could not run
-        show_state();
+        say(std::move(said));  // a button's line Code could not run
     }
 }
 
@@ -446,48 +449,62 @@ std::uint64_t home_told_run = 0;
 }  // namespace
 
 void HomeView::follow_play() {
-    // The play window's Run, while Home is shown: its build runs on the Run
-    // card here, and Code, which asked for it, is gone, so Home starts the
-    // window once the build is done and says what came of it. It once
-    // waited for Code, which never came back (Jesse, Dec 29: Play window
-    // "flashed and brought me back to home").
-    PlayWindow& play = PlayWindow::the();
-    if (!play.busy()) {
-        // A Run that ended while no Home followed it (the window closed at
-        // once and Android made sqIDE's window again): how, once.
-        if (play.state() == PlayState::stopped && play.runs() != home_told_run) {
-            home_told_run = play.runs();
-            if (std::string ended = play.status(); !ended.empty()) {
-                message_ = std::move(ended);
-                show_state();
-            }
-        }
+    // The play window's Run, as the model says it stands: its build is on the
+    // Run card here, and what comes of the window is said here, whoever asked
+    // for it (Jesse, Dec 29: Play window "flashed and brought me back to home").
+    if (play_seen_ == play_now_version() && play_said_.empty()) {
         return;
     }
-    // The Runner's last run as read_output read it, when its snapshot
-    // changed: nothing copied or parsed here, each frame.
-    std::vector<PlayAnswer> answers;
-    std::string said = play.follow(runner_, answers);
-    for (const PlayAnswer& answer : answers) {
-        said = answer.title + ": " + answer.text;  // the last says most
+    play_seen_ = play_now_version();
+    const PlayNow& play = play_now();
+    // A Run's end is said once, by the first Home after it (the window closed
+    // at once and Android made sqIDE's window again).
+    const bool ended = play.state == PlayState::stopped && play.runs != home_told_run;
+    if (ended) {
+        home_told_run = play.runs;
+    }
+    std::string said = ended || play.busy ? play.status : std::string();
+    if (!play_said_.empty()) {
+        said = std::exchange(play_said_, {});  // the last answer says most
     }
     if (!said.empty()) {
-        message_ = std::move(said);
-        show_state();
+        say(std::move(said));
     }
-    if (play.busy()) {
-        request_frame_in(0.25);
+}
+
+void HomeView::say(std::string said) {
+    message_ = said;
+    told_ = std::move(said);
+    told_of_ = workspace_path();
+    show_state();
+}
+
+void HomeView::plugin_answered(PluginAnswer answer) {
+    if (!answer.ok) {
+        play_said_ = std::move(answer.text);
+    } else if (answer.answer.kind == sq::tool::AnswerKind::text) {
+        play_said_ = answer.title + ": " +
+                     (answer.answer.text.empty() ? std::string("Done.") : answer.answer.text);
+    } else if (answer.answer.kind == sq::tool::AnswerKind::run && answer.root == path_) {
+        run_argv_on_home(stage_, answer.answer.argv,
+                         answer.answer.title.empty() ? answer.title : answer.answer.title);
     } else {
-        home_told_run = play.runs();  // its end said here
+        keep_for_code(std::move(answer));  // a place, a list, edits: Code's to show
     }
+    request_frame();
 }
 
 void HomeView::read_home(std::string_view json) {
     read_home_json(json);
     // A Home made while a game runs (sqIDE left and come back to) says so:
-    // PlayWindow::follow says its line only when it changes.
-    if (message_.empty() && PlayWindow::the().busy()) {
-        message_ = PlayWindow::the().status();
+    // follow_play says its line only when it changes.
+    // And what was said last stays said: what square says of the workspace can
+    // come after it (a Play window's reason was wiped off so).
+    if (told_of_ != workspace_path()) {
+        told_.clear();
+    }
+    if (message_.empty()) {
+        message_ = play_now().busy ? play_now().status : told_;
     }
     plugin_buttons();
     show_actions();
@@ -860,39 +877,34 @@ void HomeView::key_chosen(std::string_view path) noexcept {
     if (path.empty()) {
         return;  // cancelled
     }
-    try {
-        std::error_code error;
-        const std::filesystem::path to(key_path_);
-        if (std::filesystem::exists(to, error)) {
-            key_said_ = "A key is there already: it is never replaced";
+    std::error_code error;
+    const std::filesystem::path to(key_path_);
+    if (std::filesystem::exists(to, error)) {
+        key_said_ = "A key is there already: it is never replaced";
+    } else {
+        std::ifstream in{std::string(path), std::ios::binary};
+        const std::string text((std::istreambuf_iterator<char>(in)), {});
+        // apkpack's key: the private key and its certificate, as keygen writes them.
+        if (!in.good() && !in.eof()) {
+            key_said_ = "Could not read " + std::string(path);
+        } else if (text.find("PRIVATE KEY-----") == std::string::npos ||
+                   text.find("BEGIN CERTIFICATE-----") == std::string::npos) {
+            key_said_ =
+                std::string(path) + " is not apkpack's key (a PRIVATE KEY and its CERTIFICATE)";
         } else {
-            std::ifstream in{std::string(path), std::ios::binary};
-            const std::string text((std::istreambuf_iterator<char>(in)), {});
-            // apkpack's key: the private key and its certificate, as keygen writes them.
-            if (!in.good() && !in.eof()) {
-                key_said_ = "Could not read " + std::string(path);
-            } else if (text.find("PRIVATE KEY-----") == std::string::npos ||
-                       text.find("BEGIN CERTIFICATE-----") == std::string::npos) {
-                key_said_ =
-                    std::string(path) + " is not apkpack's key (a PRIVATE KEY and its CERTIFICATE)";
-            } else {
-                std::filesystem::create_directories(to.parent_path(), error);
-                std::filesystem::permissions(to.parent_path(), std::filesystem::perms::owner_all,
-                                             error);
-                {
-                    std::ofstream out(to, std::ios::binary | std::ios::trunc);
-                    out << text;
-                }
-                std::filesystem::permissions(
-                    to, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-                    error);
-                key_said_ = std::filesystem::exists(to, error)
-                                ? "Signing key imported: " + key_path_
-                                : "Could not write " + key_path_;
+            std::filesystem::create_directories(to.parent_path(), error);
+            std::filesystem::permissions(to.parent_path(), std::filesystem::perms::owner_all,
+                                         error);
+            {
+                std::ofstream out(to, std::ios::binary | std::ios::trunc);
+                out << text;
             }
+            std::filesystem::permissions(
+                to, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                error);
+            key_said_ = std::filesystem::exists(to, error) ? "Signing key imported: " + key_path_
+                                                           : "Could not write " + key_path_;
         }
-    } catch (...) {
-        key_said_ = "Could not import the key";
     }
     message_ = key_said_;
     key_buttons();
@@ -917,16 +929,6 @@ void HomeView::read_output(std::string_view json) {
             run_status_ = static_cast<int>(*n);
         } else if (const std::uint64_t* u = s->unsigned_integer_if()) {
             run_status_ = static_cast<int>(*u);
-        }
-    }
-    // For the play window's build (follow_play), from this one reading.
-    runner_.state.assign(run_state_);
-    runner_.status = run_status_;
-    if (const sq::data::JsonValue* id = o.find("id"); id != nullptr) {
-        if (const std::uint64_t* u = id->unsigned_integer_if()) {
-            runner_.id = *u;
-        } else if (const std::int64_t* n = id->signed_integer_if(); n != nullptr && *n > 0) {
-            runner_.id = static_cast<std::uint64_t>(*n);
         }
     }
     // A run Home started, ended: what it installed, and the Console after a
@@ -968,10 +970,7 @@ void HomeView::read_output(std::string_view json) {
 void HomeView::output_tapped(sq::gui::SelectableText& /*text*/, std::size_t offset) noexcept {
     if (const Problem* p = output_.problem(output_.line_at(offset))) {
         const Problem at = *p;  // open_code may not keep it
-        try {
-            open_code(at.path, at.line);
-        } catch (...) {
-        }
+        open_code(at.path, at.line);
     }
 }
 
@@ -1016,6 +1015,7 @@ void HomeView::run(std::size_t action) {
         return;
     }
     const Action b = buttons_[action];  // a copy: showing again replaces them
+    told_.clear();                      // it was about what was pressed before
     if (b.does == Action::Does::plugin) {
         if (!b.argv.empty()) {
             play_trace(std::format("Home: {} pressed (runs {}) in workspace {}", b.label,
@@ -1083,13 +1083,7 @@ void HomeView::run(std::size_t action) {
 }
 
 void HomeView::start(const std::vector<std::string>& argv, const std::string& title) {
-    std::string list = "[";
-    for (const std::string& a : argv) {
-        list += (list.size() > 1 ? ", " : "") + json_string(a);
-    }
-    list += "]";
-    const std::string request = "{\"cwd\": " + json_string(path_) + ", \"argv\": " + list +
-                                ", \"title\": " + json_string(title) + "}";
+    const std::string request = run_request(path_, argv, title);
     output_follows_ = true;  // to the end of what it writes
     if (output_shows_ == OutputShows::errors || output_shows_ == OutputShows::warnings) {
         output_shows_ =
@@ -1191,11 +1185,8 @@ void HomeView::run_card_tapped(std::size_t index) noexcept {
     if (output_shows_ != OutputShows::all) {
         output_pane_->set_scroll_y(0.0F);
     }
-    try {
-        show_output();
-        show_state();
-    } catch (...) {
-    }
+    show_output();
+    show_state();
 }
 
 void HomeView::paint(sq::gui::Painter& painter, const sq::gui::Skin& skin, float stage_x,

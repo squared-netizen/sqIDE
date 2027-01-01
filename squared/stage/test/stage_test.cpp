@@ -786,12 +786,84 @@ struct Prefs final
         bool sound_on_ = true;
 };
 
+// --- two models of one app, launched apart -------------------------------
+
+inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::state | sq::messaging::set> tally{
+    "tally.count"
+};
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::state | sq::messaging::set>
+    scribed{ "scribe.text" };
+
+// Counts, on its own thread, and keeps the count.
+struct Tally final
+{
+        static constexpr auto takes = sq::messaging::names_of( tally );
+
+        void start( sq::messaging::Telegraph &t ) noexcept
+        {
+            static_cast<void>( t.state( tally, count_ ) );
+        }
+        void receive( sq::messaging::Telegraph &t, const sq::messaging::Received &r ) noexcept
+        {
+            count_ += r.telegram.as_integer();
+            static_cast<void>( t.state( tally, count_ ) );
+        }
+        void save( sq::Save &save ) noexcept { save.state( tally, count_ ); }
+
+    private:
+        std::int64_t count_ = 0;
+};
+
+// Hears the count, on the UI's thread, and keeps what it wrote.
+struct Scribe final
+{
+        static constexpr auto takes = sq::messaging::names_of( scribed );
+        static constexpr auto hears = sq::messaging::names_of( tally );
+
+        void start( sq::messaging::Telegraph &t ) noexcept
+        {
+            static_cast<void>( t.state( scribed, std::string_view( text_ ) ) );
+        }
+        void receive( sq::messaging::Telegraph &t, const sq::messaging::Received &r ) noexcept
+        {
+            text_ = r.telegram.verb() == sq::messaging::Verb::set
+                        ? std::string( r.as_text() )
+                        : "counted " + std::to_string( r.telegram.as_integer() );
+            static_cast<void>( t.state( scribed, std::string_view( text_ ) ) );
+        }
+        void save( sq::Save &save ) noexcept { save.state( scribed, std::string_view( text_ ) ); }
+
+    private:
+        std::string text_;
+};
+
+// Ends with the app, whatever the others do.
+inline constexpr sq::messaging::Key<std::int64_t, sq::messaging::state | sq::messaging::set> ends{
+    "ends.count"
+};
+struct Ends final
+{
+        static constexpr auto takes = sq::messaging::names_of( ends );
+        static constexpr sq::messaging::HarnessSettings harness{ .ends_with_app = true };
+        Ends() { ++made; }
+        ~Ends() { ++gone; }
+        void receive( sq::messaging::Telegraph &t, const sq::messaging::Received &r ) noexcept
+        {
+            static_cast<void>( t.state( ends, r.telegram.as_integer() ) );
+        }
+        static inline std::atomic<int> made{ 0 };
+        static inline std::atomic<int> gone{ 0 };
+};
+
 // --- squared_main, and how the test tells it what to do -------------------
 
 enum class Start : std::uint8_t {
     inline_model,
     threaded_model,
     no_model,
+    two_models,
+    one_composite,
+    goes_on,
     broken_layout,
 };
 
@@ -812,6 +884,20 @@ void squared_main( sq::App &app )
             break;
         case Start::threaded_model:
             CHECK( app.run<Prefs>( &counts ) );
+            break;
+        case Start::two_models:
+            CHECK( app.launch<Tally>() );
+            CHECK( app.launch<Scribe>( sq::messaging::on_ui_thread ) );
+            CHECK( app.models() == 2 );
+            CHECK( !app.launch<Tally>() ); // another takes its names
+            CHECK( !app.run<Prefs>( &counts ) );
+            break;
+        case Start::one_composite:
+            CHECK( ( app.launch<sq::messaging::Composite<Scribe, Tally>>() ) );
+            break;
+        case Start::goes_on:
+            CHECK( app.launch<Tally>() );
+            CHECK( app.launch<Ends>() );
             break;
         case Start::no_model:
         case Start::broken_layout:
@@ -2546,6 +2632,217 @@ struct Clipboard final : sq::app::ClipboardService
 
 /// The platform's clipboard reaches the Stage (12.4), and goes with the
 /// activity that gave it: a custom widget must not reach a dead one.
+// Frames until the app's value of `key` is `value`.
+template<typename K, typename V>
+bool comes_to_be( Platform &platform, sq::App &app, const K &key, const V &value )
+{
+    for( int i = 0; i < 1000; ++i ) {
+        platform.frame( app );
+        if( app.telegraph().value( key ) == value ) {
+            return true;
+        }
+        std::this_thread::sleep_for( std::chrono::milliseconds( 2 ) );
+    }
+    return false;
+}
+
+void several_models()
+{
+    using namespace std::string_view_literals;
+    start = Start::two_models;
+    reports.clear();
+    const std::string local = private_files( "models" );
+    std::filesystem::create_directories( local + "/squared" );
+    // What the app kept when it ran one model: each takes its own values.
+    write_file( local + "/squared/model.state", "set tally.count 40\nset scribe.text \"old\"\n" );
+    Platform platform( assets_directory(), local );
+    sq::App &app = the_app;
+    platform.open( app );
+    const auto said = [&]( std::string_view words ) {
+        return std::ranges::any_of(
+            reports, [&]( const std::string &line ) { return line.contains( words ); } );
+    };
+    CHECK( said( "Tally: another model takes one of its names" ) && said( "Scribe" ) );
+    CHECK( said( "a model runs already; launch() starts another" ) );
+    CHECK( comes_to_be( platform, app, tally, 40 ) );
+    CHECK( app.idle_wait() == std::chrono::nanoseconds::zero() ); // Scribe's turns are here
+
+    CHECK( app.telegraph().set( tally, std::int64_t{ 2 } ) == sq::messaging::SendResult::sent );
+    CHECK( comes_to_be( platform, app, scribed, "counted 42"sv ) ); // it heard Tally
+    app.quit();
+    app.dispose(); // both save
+    CHECK( app.models() == 0 );
+    std::vector<std::string> files;
+    for( const auto &entry : std::filesystem::directory_iterator( local + "/squared" ) ) {
+        files.push_back( entry.path().filename().string() );
+        std::printf( "  kept: %s\n", files.back().c_str() );
+    }
+    CHECK( files.size() == 3 ); // one each, beside the old one
+
+    // The next launch, from their own.
+    platform.open( app );
+    CHECK( comes_to_be( platform, app, scribed, "counted 42"sv ) );
+    CHECK( comes_to_be( platform, app, tally, 42 ) ); // Tally's thread may start after Scribe
+    app.quit();
+    app.dispose();
+
+    // The two in one Composite: each part still has what it kept, and the
+    // same files, though the model is another.
+    start = Start::one_composite;
+    platform.open( app );
+    CHECK( comes_to_be( platform, app, tally, 42 ) );
+    CHECK( app.telegraph().value( scribed ) == "counted 42"sv && app.models() == 1 );
+    CHECK( app.telegraph().set( tally, std::int64_t{ 1 } ) == sq::messaging::SendResult::sent );
+    CHECK( comes_to_be( platform, app, scribed, "counted 43"sv ) );
+    app.quit();
+    app.dispose();
+    const auto directory = std::filesystem::directory_iterator( local + "/squared" );
+    CHECK( std::distance( begin( directory ), end( directory ) ) == 3 );
+}
+
+// A widget takes a name while it is there, and a screen's part of an app
+// provides a service; a model talks to both and knows neither.
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> flash{ "code.flash" };
+inline constexpr sq::messaging::Service page{ "test.page" };
+inline constexpr sq::messaging::Key<std::string_view, sq::messaging::event> paged{ "test.paged" };
+std::string flashed;
+
+// A parcel: what no text says, here something that can only be moved.
+struct Plan
+{
+        std::unique_ptr<std::string> text;
+};
+inline constexpr sq::messaging::ParcelKey<Plan> planned{ "code.planned" };
+std::string plans;
+
+class Flasher final : public sq::gui::Widget
+{
+    public:
+        explicit Flasher( sq::Stage &stage )
+            : flash_( stage.take( flash, [&stage]( std::string_view text ) {
+                flashed = text;
+                if( text == "leave" ) {
+                    CHECK( stage.back() ); // its own screen: it goes after the call
+                }
+                flashed += '.';
+            } ) )
+        {
+            CHECK( flash_ );
+            CHECK( !stage.take( flash, [] {} ) ); // it has it
+            plan_ = stage.take( planned, []( Plan plan ) { plans += *plan.text + '.'; } );
+            CHECK( plan_ );
+        }
+
+        [[nodiscard]] sq::gui::Size preferred_size( sq::gui::Painter & /*painter*/,
+                                                    const sq::gui::Skin & /*skin*/ ) const override
+        {
+            return { 100.0F, 60.0F };
+        }
+
+    private:
+        sq::Taken flash_;
+        sq::Taken plan_;
+};
+
+struct Flashing final
+{
+        static constexpr std::string_view name = "flashing";
+        static void build( sq::gui::LayoutWriter &root ) { root.add_custom( "flasher" ); }
+};
+
+// Sends `flash`, or asks for a page: what the screen asks it with `tally`.
+struct Asker final
+{
+        static constexpr auto takes = sq::messaging::names_of( tally );
+
+        void receive( sq::messaging::Telegraph &t, const sq::messaging::Received &r )
+        {
+            if( r.answer ) {
+                static_cast<void>( t.state( scribed, r.as_text() ) );
+                return;
+            }
+            switch( r.telegram.as_integer() ) {
+                case 1:
+                    result = t.do_( flash, std::string_view( "hello" ) ).result;
+                    break;
+                case 2:
+                    result = t.do_( flash, std::string_view( "leave" ) ).result;
+                    break;
+                case 4:
+                    result = t.send( planned, Plan{ std::make_unique<std::string>( "plan" ) } );
+                    break;
+                default:
+                    result = t.request( page, ".md", "/a" ).result;
+            }
+        }
+        static inline sq::messaging::SendResult result = sq::messaging::SendResult::sent;
+};
+
+void names_of_screens_and_services()
+{
+    using sq::messaging::SendResult;
+    using namespace std::string_view_literals;
+    start = Start::no_model;
+    reports.clear();
+    Platform platform( assets_directory() );
+    sq::App &app = the_app;
+    platform.open( app );
+    CHECK( app.stage.add<Flashing>() );
+    CHECK( app.stage.custom( "flasher", []( sq::Stage &stage ) -> std::unique_ptr<sq::gui::Widget> {
+        return std::make_unique<Flasher>( stage );
+    } ) );
+    CHECK( app.launch<Asker>( sq::messaging::on_ui_thread ) );
+    const auto ask = [&]( std::int64_t what ) {
+        CHECK( app.telegraph().set( tally, what ) == SendResult::sent );
+        for( int i = 0; i < 4; ++i ) {
+            platform.frame( app );
+        }
+        return Asker::result;
+    };
+    platform.frame( app );
+    CHECK( ask( 1 ) == SendResult::nobody ); // no such widget yet
+    // A parcel waits for the widget: twice while it is not there, then at once.
+    CHECK( ask( 4 ) == SendResult::pending && ask( 4 ) == SendResult::pending && plans.empty() );
+    CHECK( app.stage.push<Flashing>() );
+    platform.frame( app );
+    platform.frame( app );
+    CHECK( plans == "plan.plan." );
+    CHECK( ask( 4 ) == SendResult::sent && plans == "plan.plan.plan." );
+    CHECK( ask( 1 ) == SendResult::sent && flashed == "hello." );
+    CHECK( ask( 2 ) == SendResult::sent && flashed == "leave." );
+    CHECK( app.stage.top_name() == "landing" );
+    CHECK( ask( 1 ) == SendResult::nobody ); // it went, and gave the name back
+
+    // A service no one provides, asked for because of a tap: a pane says so.
+    CHECK( ask( 3 ) == SendResult::nobody );
+    CHECK( app.stage.panes() == 1 && app.stage.pane_open( "nobody_does" ) );
+    CHECK( ask( 3 ) == SendResult::nobody && app.stage.panes() == 1 ); // one is enough
+    CHECK( app.stage.back() );
+    platform.frame( app );
+
+    // Provided, and answered a frame later.
+    std::optional<sq::messaging::Received> asked;
+    {
+        sq::Taken taken =
+            app.stage.provide( page, ".md",
+                               [&]( const sq::messaging::Received &received,
+                                    const sq::messaging::ServiceRequest &request ) {
+                                   CHECK( request.kind == ".md" && request.what == "/a" );
+                                   asked = received.to_answer();
+                               } );
+        CHECK( taken );
+        CHECK( ask( 3 ) == SendResult::sent && asked );
+        CHECK( app.telegraph().answer( *asked, paged, "page one"sv ) == SendResult::sent );
+        CHECK( comes_to_be( platform, app, scribed, "page one"sv ) );
+        taken.keep();
+    }
+    CHECK( ask( 3 ) == SendResult::sent ); // kept
+    CHECK( app.dispatcher().providers().size() == 1 );
+    app.quit();
+    app.dispose();
+    CHECK( app.dispatcher().providers().empty() ); // for its launch
+}
+
 void the_clipboard_comes_and_goes()
 {
     start = Start::no_model;
@@ -2624,7 +2921,14 @@ struct Background final : sq::app::BackgroundService
         int stopped = 0;
         std::string title;
         std::string text;
+        sq::app::NotificationState state = sq::app::NotificationState::on;
+        int questions = 0;
+        int settings = 0;
         [[nodiscard]] bool available() const noexcept override { return declared; }
+        [[nodiscard]] sq::app::NotificationState notification() noexcept override { return state; }
+        void ask_for_notification() noexcept override { ++questions; }
+        void open_notification_settings() noexcept override { ++settings; }
+        [[nodiscard]] std::string_view app_name() const noexcept override { return "Demo"; }
         bool keep_running( std::string_view t, std::string_view x ) override
         {
             ++asked;
@@ -2708,6 +3012,150 @@ void keeps_running_in_the_background()
     CHECK( app.quit_requested() );
     app.dispose();
     CHECK( !background.running && background.stopped == 2 && !app.keeps_running() );
+    app.set_background_service( nullptr );
+}
+
+/// Models go on by themselves, with squared's notification and no word of the
+/// app's: through a closed window, and the Console's `app stop`.
+void models_go_on()
+{
+    using State = sq::app::NotificationState;
+    start = Start::goes_on;
+    reports.clear();
+    const std::string local = private_files( "goes_on" );
+    Background background;
+    sq::App &app = the_app;
+    app.set_background_service( &background );
+    const int made = Ends::made;
+    const int gone = Ends::gone;
+    const int mains_before = mains;
+    {
+        Platform platform( assets_directory(), local );
+        platform.open( app );
+        CHECK( app.models() == 2 && app.keeps_running() );
+        CHECK( background.asked == 1 && background.title == "Demo" &&
+               background.text == "Working in the background" );
+        CHECK( app.telegraph().set( tally, std::int64_t{ 5 } ) == sq::messaging::SendResult::sent );
+        CHECK( comes_to_be( platform, app, tally, 5 ) );
+        app.background();
+        app.closing(); // swiped from the recent apps
+        app.dispose();
+    }
+    CHECK( app.models() == 1 && Ends::gone == gone + 1 && background.running );
+    {
+        // Opened again: squared_main runs, and its launch hands back Tally,
+        // which still has its count; the other is a new one.
+        app.set_background_service( &background );
+        Platform platform( assets_directory(), local );
+        platform.open( app );
+        CHECK( mains == mains_before + 2 && app.models() == 2 );
+        platform.frame( app );
+        CHECK( app.telegraph().value( tally ) == 5 ); // known at once, and not from a save
+        CHECK( app.telegraph().set( tally, std::int64_t{ 1 } ) == sq::messaging::SendResult::sent );
+        CHECK( comes_to_be( platform, app, tally, 6 ) );
+        CHECK( app.telegraph().set( ends, std::int64_t{ 1 } ) == sq::messaging::SendResult::sent );
+        CHECK( comes_to_be( platform, app, ends, 1 ) ); // its thread has made it by now
+        CHECK( Ends::made == made + 2 );
+
+        // The Console's `app stop` and `app start`.
+        app.stop();
+        CHECK( app.models() == 1 && app.stage.depth() == 0 && background.running );
+        platform.open( app );
+        CHECK( mains == mains_before + 3 && app.models() == 2 );
+        platform.frame( app );
+        CHECK( app.telegraph().value( tally ) == 6 );
+        CHECK( std::ranges::none_of( reports, []( const std::string &line ) {
+            return line.starts_with( "app: launch" );
+        } ) );
+
+        // `models stop`: they save and end, and so does the notification.
+        app.stop_models();
+        CHECK( app.models() == 0 && !background.running && !app.keeps_running() );
+        CHECK( app.stage.depth() == 1 );
+        app.quit();
+        app.dispose();
+    }
+    CHECK( Ends::made == Ends::gone + made - gone );
+
+    // Exit with no window: what was not saved yet is, before they end.
+    {
+        app.set_background_service( &background );
+        Platform platform( assets_directory(), local );
+        platform.open( app );
+        CHECK( comes_to_be( platform, app, tally, 6 ) ); // what `models stop` kept
+        app.background();
+        app.closing();
+        app.dispose();
+        app.exit();
+        CHECK( app.models() == 0 && !background.running );
+        CHECK( std::filesystem::exists( local + "/squared/notification.told" ) == false );
+    }
+
+    // Android has not asked yet: squared says why first, and the models go on
+    // once the answer is yes.
+    background.state = State::not_asked;
+    {
+        app.set_background_service( &background );
+        Platform platform( assets_directory(), local );
+        platform.open( app );
+        CHECK( !app.keeps_running() && !background.running && background.questions == 0 );
+        platform.frame( app );
+        platform.frame( app );
+        CHECK( app.stage.panes() == 1 && app.stage.pane_open( "squared_notification_ask" ) );
+        tap( app, "Continue" );
+        platform.frame( app );
+        CHECK( background.questions == 1 && app.stage.panes() == 0 );
+        background.state = State::on;
+        app.resume(); // Android's question went away
+        CHECK( app.keeps_running() && background.running );
+        app.quit();
+        app.dispose();
+    }
+
+    // Said no: told once what that means, and nothing goes on unseen.
+    background.state = State::off;
+    background.asked = 0;
+    for( const int opening_number : { 1, 2 } ) {
+        app.set_background_service( &background );
+        Platform platform( assets_directory(), local );
+        platform.open( app );
+        platform.frame( app );
+        platform.frame( app );
+        CHECK( app.models() == 2 && !app.keeps_running() );
+        CHECK( app.stage.panes() == ( opening_number == 1 ? 1U : 0U ) );
+        if( opening_number == 1 ) {
+            tap( app, "Open settings" );
+            platform.frame( app );
+            CHECK( background.settings == 1 && app.stage.panes() == 0 );
+        }
+        app.background();
+        app.closing();
+        CHECK( app.models() == 0 ); // with the window
+        app.dispose();
+    }
+    CHECK( background.asked == 0 );
+
+    // Turned on again in the settings: they go on, and a later no is told again.
+    {
+        app.set_background_service( &background );
+        Platform platform( assets_directory(), local );
+        platform.open( app );
+        background.state = State::on;
+        app.resume();
+        CHECK( app.keeps_running() && background.running );
+        background.state = State::off;
+        app.resume();
+        CHECK( !app.keeps_running() && !background.running );
+        platform.frame( app );
+        CHECK( app.stage.pane_open( "squared_notification_off" ) );
+        // The app says that nothing goes on: no notification, no word of it.
+        app.stop_running();
+        background.state = State::on;
+        app.resume();
+        CHECK( !app.keeps_running() );
+        app.quit();
+        app.dispose();
+    }
     app.set_background_service( nullptr );
 }
 
@@ -3319,12 +3767,15 @@ int main()
     drawer_tags_stand_clear_of_gestures();
     kept_beneath_the_top();
     kept_after_the_process();
+    several_models();
+    names_of_screens_and_services();
     the_clipboard_comes_and_goes();
     a_new_activity_forgets_the_old_one();
     back_tap_at_the_root_goes_to_the_background();
     a_swipe_starts_fresh();
     ends_are_told();
     keeps_running_in_the_background();
+    models_go_on();
     a_pinch_zooms_the_ui();
     frames_after_a_build_allocate_nothing();
     navigation_from_act_waits();
@@ -3332,6 +3783,7 @@ int main()
     reduced_motion_reaches_the_skin();
     no_skin_draws_red();
     a_bad_layout_is_said();
-    std::printf( "stage_test: ok (%zu lines reported)\n", reports.size() );
+    std::printf( "stage_test: ok (%zu lines reported; sizeof(App) %zu)\n", reports.size(),
+                 sizeof( sq::App ) );
     return 0;
 }

@@ -26,6 +26,81 @@ constexpr std::string_view old_screens_file = "squared/screens";
 /// with no screens to keep, so a kept activity is told from a new launch.
 constexpr std::string_view state_header = "squared app 1\n";
 
+// The notification, asked for and warned about (the platform's part is
+// app::BackgroundService; the words and when are here, the same everywhere).
+constexpr messaging::Key<std::int64_t, messaging::do_> notification_answer{
+    "squared.notification"
+};
+constexpr std::int64_t ask_android = 1;
+constexpr std::int64_t open_settings = 2;
+constexpr std::int64_t only_close = 3;
+
+/// For the panes, whose tables are written by functions of their own.
+std::string the_app_name;
+
+/// Before Android asks: it asks once, so the person should know for what.
+struct AskPane final
+{
+        static constexpr std::string_view name = "squared_notification_ask";
+        static constexpr std::string_view title = "Working in the background";
+        static constexpr bool modal = true;
+        static constexpr bool fit = true;
+        static void build( gui::LayoutWriter &root )
+        {
+            root.add<gui::Label>( the_app_name + " goes on working" );
+            root.row().add<gui::Label>( "after you close it." );
+            root.row().add<gui::Label>( "Its notification shows that, and" );
+            root.row().add<gui::Label>( "can end it. Android asks you next." );
+            root.row().add<gui::Button>( "Continue" ).tap( notification_answer, ask_android );
+        }
+};
+
+/// It is off: said once, until it is on again.
+struct OffPane final
+{
+        static constexpr std::string_view name = "squared_notification_off";
+        static constexpr std::string_view title = "Work stops when you close this";
+        static constexpr bool modal = true;
+        static constexpr bool fit = true;
+        static void build( gui::LayoutWriter &root )
+        {
+            root.add<gui::Label>( the_app_name + " cannot show its" );
+            root.row().add<gui::Label>( "notification, so nothing it does" );
+            root.row().add<gui::Label>( "goes on after you close it." );
+            root.row()
+                .add<gui::Button>( "Open settings" )
+                .tap( notification_answer, open_settings );
+            root.row().add<gui::Button>( "OK" ).tap( notification_answer, only_close );
+        }
+};
+
+/// A file beside the models' saves: the person was told that it is off.
+[[nodiscard]] std::filesystem::path warning_file( const std::string &model_path )
+{
+    return std::filesystem::path( model_path ).replace_filename( "notification.told" );
+}
+
+[[nodiscard]] bool warned( const std::string &model_path )
+{
+    std::error_code none;
+    return !model_path.empty() && std::filesystem::exists( warning_file( model_path ), none );
+}
+
+void remember_warning( const std::string &model_path )
+{
+    if( !model_path.empty() ) {
+        std::ofstream( warning_file( model_path ), std::ios::trunc ) << '\n';
+    }
+}
+
+void forget_warning( const std::string &model_path )
+{
+    std::error_code none;
+    if( !model_path.empty() ) {
+        std::filesystem::remove( warning_file( model_path ), none );
+    }
+}
+
 /// The platform's paths, written and read with no roots: the activity's file
 /// system may be gone (a save from the model's thread, after it).
 [[nodiscard]] files::PosixFileSystem paths_only()
@@ -36,14 +111,23 @@ constexpr std::string_view state_header = "squared app 1\n";
 } // namespace
 
 App::App() noexcept
-    : stage( line_.ui() )
+    : stage( dispatcher_.ui() )
 {}
 
 App::~App()
 {
-    // The model first: it saves, and its thread is joined while the
-    // Telegraph it uses still exists.
-    model_.reset();
+    // The models first: they save, and their threads are joined while the
+    // dispatcher they use still exists.
+    end_models();
+}
+
+void App::end_models() noexcept
+{
+    // Each is asked before any is waited for, so they save at the same time.
+    dispatcher_.ui().quit();
+    while( !models_.empty() ) {
+        models_.pop_back(); // the last launched first
+    }
 }
 
 void App::set_text_input_service( app::TextInputService *service ) noexcept
@@ -71,16 +155,98 @@ bool App::keep_running( const RunningNotice &notice ) noexcept
     if( background_ == nullptr || !background_->available() ) {
         return false;
     }
-    keeping_ = background_->keep_running( notice.title, notice.text );
-    return keeping_;
+    notice_title_ = notice.title;
+    notice_text_ = notice.text;
+    keep_ = Keep::asked;
+    if( keeping_ ) {
+        keeping_ = background_->keep_running( notice_title_, notice_text_ ); // the new words
+    } else {
+        settle_notification();
+    }
+    return background_->notification() != app::NotificationState::off;
 }
 
 void App::stop_running() noexcept
 {
-    if( keeping_ && background_ != nullptr ) {
-        background_->stop_running();
+    keep_ = Keep::declined;
+    settle_notification();
+}
+
+// The notification and what the app's models do, brought together: after
+// squared_main, a launch, keep_running, and each return to the screen.
+void App::settle_notification() noexcept
+{
+    if( starting_ || background_ == nullptr || !background_->available() ) {
+        return;
+    }
+    const auto goes_on = []( const detail::HeldModel &model ) {
+        return !model->on_ui_thread() && !model->ends_with_app;
+    };
+    const bool wanted = keep_ == Keep::asked ||
+                        ( keep_ == Keep::by_models && std::ranges::any_of( models_, goes_on ) );
+    const app::NotificationState state =
+        wanted ? background_->notification() : app::NotificationState::off;
+    if( state == app::NotificationState::on ) {
+        say_ = Say::nothing;
+        forget_warning( model_path_ );
+        if( !keeping_ ) {
+            const std::string_view title =
+                notice_title_.empty() ? background_->app_name() : notice_title_;
+            const std::string_view text = notice_text_.empty()
+                                              ? std::string_view( "Working in the background" )
+                                              : notice_text_;
+            keeping_ = background_->keep_running( title, text );
+        }
+        return;
+    }
+    if( keeping_ ) {
+        background_->stop_running(); // hidden counts as none: nothing goes on unseen
     }
     keeping_ = false;
+    if( !wanted ) {
+        say_ = Say::nothing;
+    } else if( state == app::NotificationState::not_asked ) {
+        say_ = Say::why;
+    } else if( !warned( model_path_ ) ) {
+        say_ = Say::off; // once, until it is on again
+    }
+}
+
+void App::say_notification()
+{
+    if( stage.depth() == 0 || stage.pane_open( AskPane::name ) ||
+        stage.pane_open( OffPane::name ) ) {
+        return;
+    }
+    if( !notice_answer_ ) {
+        notice_answer_ =
+            stage.take( notification_answer, [this]( std::int64_t what ) { answered( what ); } );
+    }
+    the_app_name = background_->app_name().empty() ? "This app" : background_->app_name();
+    if( std::exchange( say_, Say::nothing ) == Say::why ) {
+        static_cast<void>( stage.open<AskPane>() );
+    } else {
+        remember_warning( model_path_ );
+        static_cast<void>( stage.open<OffPane>() );
+    }
+}
+
+void App::answered( std::int64_t what ) noexcept
+{
+    static_cast<void>( stage.close() );
+    if( background_ == nullptr ) {
+        return;
+    }
+    if( what == ask_android ) {
+        background_->ask_for_notification(); // resume() looks at what was answered
+    } else if( what == open_settings ) {
+        background_->open_notification_settings();
+    }
+}
+
+void App::resume()
+{
+    settle_notification();
 }
 
 void App::set_report( app::Report report ) noexcept
@@ -101,15 +267,22 @@ bool App::create( app::Runtime &runtime )
     if( started_ && saved.empty() && !keeping_ ) {
         shut_down();
     }
+    // Made again in the same process, its start came before the App had it:
+    // the models that run hear that the app is back, and save when it next
+    // leaves. Before any other is launched.
+    dispatcher_.ui().away( false );
+    foreground();
     stage.attach( runtime );
     if( !started_ ) {
         // The first window of the process, or the first since a quit.
         started_ = true;
         quit_ = false;
-        visible_ = true;
         to_background_ = false;
         find_saves( runtime.files );
+        starting_ = true;
         squared_main( *this );
+        starting_ = false;
+        settle_notification();
         // Every C++ screen names.json lists should be added by now.
         stage.check_screens();
         const std::string_view text( reinterpret_cast<const char *>( saved.data() ), saved.size() );
@@ -156,20 +329,109 @@ void App::find_saves( files::FileSystem &files )
     static_cast<void>( files.remove( files::FileType::Local, old_screens_file ) );
 }
 
-detail::ModelFile App::model_file()
+messaging::detail::Lane *App::place_for( const messaging::ModelNames &names,
+                                         const messaging::HarnessSettings &settings )
+{
+    const auto lane = dispatcher_.open( names, settings );
+    if( lane.has_value() ) {
+        return *lane;
+    }
+    using Why = messaging::LaunchRefusal::Why;
+    std::string line = "app: launch " + std::string( names.type ) + ": ";
+    switch( lane.error().why ) {
+        case Why::name_taken: {
+            const messaging::NameTable *names_known = dispatcher_.ui().names();
+            const std::string_view text = names_known != nullptr
+                                              ? names_known->text( lane.error().name )
+                                              : std::string_view{};
+            line += "another model takes ";
+            line += text.empty() ? "one of its names" : text;
+            line += "; what is sent to it can go to one alone";
+            break;
+        }
+        case Why::rest_taken:
+            line += "it says no `takes`, and another model has what no other takes already";
+            break;
+        case Why::too_many_models:
+            line += std::to_string( messaging::Dispatcher::most_models ) + " models run already";
+            break;
+        case Why::too_many_names:
+            line += "the table of names is full: raise SQUARED_TELEGRAPH_ROUTES";
+            break;
+    }
+    line += " (running:";
+    for( std::size_t i = 0; i < dispatcher_.models(); ++i ) {
+        line += ' ';
+        line += dispatcher_.ui().model_stats( i ).type;
+    }
+    line += ')';
+    report_( line );
+    return nullptr;
+}
+
+namespace
+{
+
+/// squared/model.state for the type `sqide::Git`: squared/model.sqide_Git.state.
+std::string file_of( const std::string &one, std::string_view type )
+{
+    std::string name; // what is not a letter or a digit is one `_`
+    for( const char c : type ) {
+        const bool word =
+            ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' );
+        if( word || ( !name.empty() && name.back() != '_' ) ) {
+            name += word ? c : '_';
+        }
+    }
+    constexpr std::size_t most = 120; // a file's name holds 255
+    if( name.size() > most ) {
+        // A template's: its start, and the whole text's hash.
+        const std::uint64_t whole = messaging::name_hash( type );
+        name = std::format( "{}_{:016x}", std::string_view( name ).substr( 0, most ), whole );
+    }
+    std::string path = one;
+    path.insert( path.size() - std::string_view( "state" ).size(), name + "." );
+    return path;
+}
+
+} // namespace
+
+detail::ModelFile App::model_file( std::span<const std::string_view> types )
 {
     detail::ModelFile file;
     file.failed = &save_failed_;
     if( model_path_.empty() ) {
         return file;
     }
-    file.path = model_path_;
-    files::FileReadResult read = paths_only().read( files::FileType::Absolute, model_path_ );
-    if( read.has_value() ) {
-        file.saved = std::move( *read );
-    } else if( read.error().code != files::FileErrorCode::NotFound ) {
-        report_( std::string( "app: the model's last save could not be read: " ) +
-                 read.error().what() );
+    const auto read = [&]( const std::string &path ) {
+        const files::FileReadResult got = paths_only().read( files::FileType::Absolute, path );
+        if( got.has_value() ) {
+            file.saved.insert( file.saved.end(), got->begin(), got->end() );
+            return true;
+        }
+        if( got.error().code != files::FileErrorCode::NotFound ) {
+            report_( "app: the model's save " + path +
+                     " could not be read: " + got.error().what() );
+        }
+        return false;
+    };
+    if( types.empty() ) {
+        file.paths.push_back( model_path_ );
+        read( model_path_ );
+        return file;
+    }
+    bool missed = false;
+    for( const std::string_view type : types ) {
+        file.paths.push_back( file_of( model_path_, type ) );
+        missed = !read( file.paths.back() ) || missed;
+    }
+    if( missed ) {
+        // The first launch since the app ran one model: what that one kept,
+        // before the rest, so a part's own save has the last word.
+        std::vector<std::byte> own = std::move( file.saved );
+        file.saved.clear();
+        read( model_path_ );
+        file.saved.insert( file.saved.end(), own.begin(), own.end() );
     }
     return file;
 }
@@ -210,10 +472,18 @@ void App::update( std::chrono::nanoseconds delta )
     // A frame starts: what the last one made in sq::scratch() is taken
     // back. A model on this thread shares it for its turn.
     reset_scratch();
-    if( model_ != nullptr ) {
-        static_cast<void>( model_->turn() );
-    }
+    turn_models();
     stage.update( delta );
+    if( say_ != Say::nothing ) {
+        say_notification();
+    }
+}
+
+void App::turn_models() noexcept
+{
+    for( const detail::HeldModel &model : models_ ) {
+        static_cast<void>( model->turn() );
+    }
 }
 
 void App::render( graphics::Context &graphics )
@@ -225,26 +495,27 @@ std::chrono::nanoseconds App::idle_wait() noexcept
 {
     using std::chrono::nanoseconds;
     // A model on this thread runs in the frames: no frame, no turn.
-    if( model_ != nullptr && model_->on_ui_thread() ) {
+    const auto here = []( const detail::HeldModel &model ) { return model->on_ui_thread(); };
+    if( std::ranges::any_of( models_, here ) ) {
         return nanoseconds::zero();
     }
     const nanoseconds wait = stage.idle_wait();
     if( wait <= nanoseconds::zero() ) {
         return nanoseconds::zero();
     }
-    // The model on its own thread wakes the UI when it sends; unless it has
+    // A model on its own thread wakes the UI when it sends; unless it has
     // sent already, then the next frame takes it.
-    return line_.ui().ready_to_sleep() ? wait : nanoseconds::zero();
+    return dispatcher_.ui().ready_to_sleep() ? wait : nanoseconds::zero();
 }
 
 int App::wake_fd() const noexcept
 {
-    return line_.ui().wake_fd();
+    return dispatcher_.ui().wake_fd();
 }
 
 void App::woke() noexcept
 {
-    line_.ui().woke();
+    dispatcher_.ui().woke();
 }
 
 void App::foreground()
@@ -255,7 +526,8 @@ void App::foreground()
     visible_ = true;
     const time::TimePoint away = time::since_boot() - left_at_;
     const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>( away );
-    line_.ui().foreground( static_cast<std::uint64_t>( milliseconds.count() ) );
+    dispatcher_.ui().away( false );
+    dispatcher_.ui().foreground( static_cast<std::uint64_t>( milliseconds.count() ) );
     if( save_failed_.exchange( false, std::memory_order_relaxed ) ) {
         report_( "app: the model's save could not be written; the one before it stays" );
     }
@@ -270,12 +542,53 @@ void App::background()
     left_at_ = time::since_boot();
     // Off the screen: the scratch's pages go back at the next reset.
     trim_scratch();
-    line_.ui().background();
+    dispatcher_.ui().background();
     // A model on this thread takes its turn now, so it saves before the app
     // stops: it may not run again. On its own thread it wakes for it.
-    if( model_ != nullptr ) {
-        static_cast<void>( model_->turn() );
+    turn_models();
+    // No frame takes what they say from here: none waits for one.
+    dispatcher_.ui().away( true );
+}
+
+void App::closing()
+{
+    if( quit_requested() ) {
+        return; // dispose ends it all
     }
+    if( !keeping_ ) {
+        shut_down(); // nothing shows that it goes on, so nothing does
+    } else if( std::ranges::any_of( models_, []( const detail::HeldModel &model ) {
+                   return model->ends_with_app;
+               } ) ) {
+        end_launch(); // squared_main launches those again
+    }
+}
+
+void App::stop() noexcept
+{
+    if( keeping_ ) {
+        end_launch();
+    } else {
+        shut_down();
+    }
+}
+
+void App::stop_models() noexcept
+{
+    end_models();
+    keep_ = Keep::by_models; // and there is none: the notification goes
+    settle_notification();
+}
+
+bool App::still_runs( std::string_view type ) noexcept
+{
+    for( const detail::HeldModel &model : models_ ) {
+        if( model->kept && model->type == type ) {
+            model->kept = false; // a second launch of it is a second model, and refused
+            return true;
+        }
+    }
+    return false;
 }
 
 void App::low_memory()
@@ -284,7 +597,7 @@ void App::low_memory()
     // what it keeps warm, and the model hears of it.
     stage.low_memory();
     trim_scratch(); // every thread's scratch, at its next reset
-    line_.ui().low_memory();
+    dispatcher_.ui().low_memory();
 }
 
 void App::resize( int width, int height )
@@ -325,6 +638,7 @@ void App::dispose()
     stage.set_clipboard( nullptr );
     stage.set_system_gestures( nullptr );
     set_report( {} );
+    dispatcher_.ui().away( true ); // no frame until the next one
 }
 
 bool App::quit_requested() const noexcept
@@ -381,15 +695,37 @@ void App::shut_down() noexcept
     // What modules keep for a launch goes first, while its screens are there.
     tell_end( Ending::launch );
     stop_running(); // the notification goes with the model
-    model_.reset();
-    // The screens before the line: their bindings are in its cache, and what
+    end_models();
+    // The screens before the dispatcher: their bindings are in its cache, and what
     // their widgets say as they go is this launch's, not the next one's.
+    forget_launch();
+    keep_ = Keep::by_models;
+    notice_title_.clear();
+    notice_text_.clear();
+    // The dispatcher keeps this launch's values and names. The next start gets
+    // a new one, in the same storage, so the Stage's reference to its
+    // telegraph stays good.
+    std::destroy_at( &dispatcher_ );
+    std::construct_at( &dispatcher_ );
+}
+
+// The screens go and the models stay, those that end with the app aside. The
+// dispatcher stays with them, and with the last value of all they stated.
+void App::end_launch() noexcept
+{
+    tell_end( Ending::launch );
+    std::erase_if( models_, []( const detail::HeldModel &model ) { return model->ends_with_app; } );
+    for( const detail::HeldModel &model : models_ ) {
+        model->kept = true;
+    }
+    forget_launch();
+}
+
+void App::forget_launch() noexcept
+{
+    say_ = Say::nothing;
+    notice_answer_ = {};
     stage.clear();
-    // A line is made for one model: it keeps that model's quit, its values
-    // and its rings. The next start gets a new one, in the same storage, so
-    // the Stage's reference to its UI end stays good.
-    std::destroy_at( &line_ );
-    std::construct_at( &line_ );
     started_ = false;
     quit_ = false;
     to_background_ = false;

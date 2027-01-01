@@ -29,10 +29,10 @@ app = {
   -- zstd, for the packages (12.5): squared's (squared.zstd, which sq.data
   -- links), the one copy the app has.
   flags = {"-Isquared/third_party/zstd"},
-  -- The model's snapshots: the Shell's 3 (sessions), Workspaces' 4, the Runner's 1,
-  -- the Editor's 3 (edited, described, saved) and Git's 1
-  -- (sq_app/src/ide); squared's default is 4, and past it one is not published.
-  shared = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=14"},
+  -- A model's snapshots: the Shell has 4, and the tools' 7 (Workspaces' 4,
+  -- the Runner's 1, the Editor's 2: sq_app/src/ide); squared's default is 4,
+  -- and past it one is not published.
+  shared = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=8"},
   -- The Settings screen (sq_app/src/settings.cpp, sqterm's).
   -- And sq.icons (the GUI editor's icons and its icon picker), and sq.nvim
   -- (Code: nvim embedded, sq_app/src/ide/code_editor.cpp), and sq.code

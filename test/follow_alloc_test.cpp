@@ -89,28 +89,21 @@ int main() {
     }
     // A build with 16 KB of output (all the Runner keeps), then a wait: the
     // play window follows it from Home.
-    sqide::PlayWindow& play = sqide::PlayWindow::the();
     sq::data::JsonValue::Object build{
         {"argv", sq::data::JsonValue(sq::data::JsonValue::Array{
                      sq::data::JsonValue("/bin/sh"), sq::data::JsonValue("-c"),
                      sq::data::JsonValue("i=0; while [ $i -lt 300 ]; do echo 'cxx some/long/path/of/a/source/file.cpp into its object'; i=$((i+1)); done; /bin/sleep 3")})}};
     sq::data::JsonValue start(sq::data::JsonValue::Object{{"version", sq::data::JsonValue(std::uint64_t{1})},
                                                          {"build", sq::data::JsonValue(std::move(build))}});
-    sq::Stage* stage = &app.stage;
-    const std::string why = play.start(
-        start, 0,
-        [stage](std::vector<std::string> argv, std::string title) {
-            sqide::run_argv_on_home(*stage, std::move(argv), std::move(title));
-        },
-        0);
-    CHECK(why.empty());
-    CHECK(play.state() == sqide::PlayState::building);
+    static_cast<void>(app.stage.telegraph().send(
+        sqide::addresses::play_ask,
+        sqide::PlayAsk{.start = std::move(start), .title = ":Run", .root = player.string()}));
     // The output written; then frames while nothing changes.
     for (int i = 0; i < 100; ++i) {
         window.frame(app);
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    CHECK(play.state() == sqide::PlayState::building);
+    CHECK(sqide::play_now().state == sqide::PlayState::building);
     constexpr int frames = 40;
     std::uint64_t made = 0;
     for (int i = 0; i < frames; ++i) {
@@ -121,7 +114,8 @@ int main() {
     std::fprintf(stderr, "following a build: %llu allocations in %d frames\n",
                  static_cast<unsigned long long>(made), frames);
     CHECK(made < static_cast<std::uint64_t>(frames));  // not one (or more) a frame
-    static_cast<void>(play.stop());
+    CHECK(made == 0);
+    static_cast<void>(app.stage.telegraph().do_(sqide::addresses::play_stop));
 
     if (failures != 0) {
         std::fprintf(stderr, "follow_alloc_test: %d failed\n", failures);

@@ -16,7 +16,7 @@ toolchain.cflags = {opt, sanitize.flags}
 toolchain.ldflags = {"-stdlib=libc++", "-pthread", sanitize.flags}
 toolchain.build = mode.debug and (sanitize.on and "build/host-sanitize" or "build/host-debug") or "build/host"
 -- As the APK's build.lua: the model's snapshots and zstd's headers.
-local flags = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=14"}
+local flags = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=8"}
 squared_settings = {root = "squared", platform = "host", graphics = "null", debug = mode.debug,
                     flags = flags}
 local squared = include("squared/build/squared.lua")
@@ -29,6 +29,8 @@ end
 for _, f in ipairs(glob("sq_app/src/*.cppm")) do srcs[#srcs + 1] = f end
 for _, f in ipairs(glob("sq_app/src/ide/*.cpp")) do srcs[#srcs + 1] = f end
 for _, f in ipairs(glob("sq_app/src/ide/*.cppm")) do srcs[#srcs + 1] = f end
+
+squared.no_threads(srcs)  -- what takes time is a model's job (Telegraph::work)
 
 local app = library{name = "sqide_app", srcs = srcs,
                     deps = {squared.all, squared.settings, squared.icons, squared.nvim, squared.code,

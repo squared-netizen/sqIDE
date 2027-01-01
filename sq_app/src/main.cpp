@@ -7,11 +7,15 @@
 //
 // squared_main runs once, when the first window is up:
 //
-//   - the model: one, made of parts (sq::messaging::Composite, squared
-//     1.2.0): sqterm's Shell (the shell in a pty), sqIDE's Workspaces
-//     (square's and sqpg's answers: the cards, opening one, making one), its
-//     Runner (a build, its output watched as the pty is) and its Git (status,
-//     a diff, a commit, the log for Code), each on the model's thread;
+//   - two models, each on a thread of its own (sq::messaging::Harness):
+//     sqterm's Shell (the shells, each in a pty), so that typing goes on
+//     whatever the rest does; and what works for the screens, made of parts
+//     (sq::messaging::Composite): Workspaces (square's and sqpg's answers:
+//     the cards, opening one, making one, a clone), the Runner (a build, its
+//     output watched as a pty is), the GUI editor's Editor, Git, Refactors
+//     (sqedit), PluginCalls, Play (the play window) and Servers (clangd).
+//     What takes time in them is a job (Telegraph::work), on squared's
+//     workbench: no part waits for a program, and sqIDE starts no thread;
 //   - the screens: Workspaces, the root (the cards; a tap has the model open
 //     one), New (the wizard) or the open workspace's Home over it, and
 //     sqterm's terminal over that, when asked for (the terminal is optional:
@@ -62,10 +66,12 @@ std::unique_ptr<sq::gui::Widget> make_terminal(sq::Stage& stage) {
 
 namespace {
 
-/// sqIDE's model: the shell, what knows the workspaces, what runs a build,
-/// what edits a layout (sqgui), and what asks git for Code.
-using Model = sq::messaging::Composite<sqterm::Shell, sqide::Workspaces, sqide::Runner,
-                                       sqide::Editor, sqide::Git>;
+/// What works for sqIDE's screens: what knows the workspaces, what runs a
+/// build, what edits a layout (sqgui), what asks git, sqedit and the plugins
+/// for Code, what has the play window, and what starts clangd.
+using Tools =
+    sq::messaging::Composite<sqide::Workspaces, sqide::Runner, sqide::Editor, sqide::Git,
+                             sqide::Refactors, sqide::PluginCalls, sqide::Play, sqide::Servers>;
 
 /// The app's own programs, for what it starts itself: plugins' programs
 /// (sqgame's, which `sqmake install-tool` puts in files/usr/bin), their
@@ -125,13 +131,21 @@ void squared_main(sq::App& app) {
         app_folder = std::filesystem::path(places.home).parent_path();
         sqterm::stage_packages(*files, places);
     }
-    sqterm::Places for_workspaces = places;
-    for_workspaces.staged.clear();  // the Shell unpacks them; the cards need only where
-    sqterm::Places for_runner = for_workspaces;
-    sqterm::Places for_editor = for_workspaces;
-    sqterm::Places for_git = for_workspaces;
-    app.run<Model>(std::move(places), std::move(for_workspaces), std::move(for_runner),
-                   std::move(for_editor), std::move(for_git));
+    sqterm::Places tools = places;
+    tools.staged.clear();  // the Shell unpacks them; the rest need only where
+    sqide::Play::Folders play;
+    if (!app_folder.empty()) {
+        // sqgame's test play: the play window's files, and the prefix
+        // where its tool API's socket is (sqide:play).
+        play = {.play = app_folder / "play", .prefix = library_prefix};
+        sqide::set_play_trace(play.play);
+    }
+    // Before the Shell, which says when the prefix's programs are all there.
+    app.launch<Tools>(tools, tools, tools, tools, sq::messaging::no_args, sq::messaging::no_args,
+                      std::move(play), tools);
+    app.launch<sqterm::Shell>(std::move(places));
+    sqide::start_play(app.stage);
+    sqide::start_code(app.stage);
     static_cast<void>(app.keep_running({.title = sqterm::app_name, .text = "1 session"}));
 
     // Settings (squared's screen, sqterm's settings.cpp): in every drawer's
@@ -146,12 +160,9 @@ void squared_main(sq::App& app) {
         if (!library_prefix.empty()) {
             sqide::PluginLibraries::the().start(app.stage, library_prefix, app_folder);
         }
-        sqide::PluginCatalog::the().watch(*settings);
+        sqide::PluginCatalog::the().watch(*settings, app.stage);
     }
     if (!app_folder.empty()) {
-        // sqgame's test play: the play window's files, and the prefix
-        // where its tool API's socket is (sqide:play).
-        sqide::PlayWindow::the().set_places(app_folder / "play", library_prefix);
         // Android making sqIDE's window again drops the screens shown,
         // a plugin call Code had out among them: the trace says when.
         static_cast<void>(app.stage.on_files_moved(

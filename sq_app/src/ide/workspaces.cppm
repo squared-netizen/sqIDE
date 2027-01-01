@@ -23,13 +23,17 @@
 //                   this screen's: New, Refresh.
 //   WorkspacesScreen  the screen: the root of sqIDE's stack.
 //
-// The terminal is not needed for any of it: the model runs square and sqpg
-// itself, as programs from the prefix (they are packages); the design
-// links libsquare later, when sqIDE's build builds it.
+// The terminal is not needed for any of it: the model has square and sqpg run
+// themselves, as programs from the prefix (they are packages), each by a job
+// (Telegraph::work, workspaces_model.cpp): a clone or a big folder holds up
+// nothing, and another workspace can be opened meanwhile. Only the last one
+// asked for is shown by Home; what became of the others is said over the
+// cards. The design links libsquare later, when sqIDE's build builds it.
 
 export module sqide:workspaces;
 
 import sqterm;
+import :programs;
 import :ui;
 import :scroller;
 
@@ -76,42 +80,41 @@ inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> clone{
 /// The model's part that knows the workspaces (sq::messaging::Composite).
 class Workspaces final {
 public:
-    static constexpr std::array takes{addresses::refresh.name(),   addresses::open.name(),
-                                      addresses::templates.name(), addresses::create.name(),
-                                      addresses::add_kit.name(),   addresses::export_.name(),
-                                      addresses::remove.name(),    addresses::clone.name()};
+    static constexpr auto takes = sq::messaging::names_of(
+        addresses::refresh, addresses::open, addresses::templates, addresses::create,
+        addresses::add_kit, addresses::export_, addresses::remove, addresses::clone);
+    static constexpr auto hears = sq::messaging::names_of(sqterm::addresses::ready);
 
     explicit Workspaces(sqterm::Places places);
 
-    void start(sq::messaging::Telegraph& t);
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
 
+    /// What a change came to (workspaces_model.cpp).
+    struct Made;
+
 private:
-    /// `said`: what a change to the cards said, shown over them.
+    void asked(sq::messaging::Telegraph& t, sq::messaging::Name to, std::string_view text);
+    /// The cards looked for again. `said`: what a change to them said, shown over them.
     void find(sq::messaging::Telegraph& t, std::string_view said = {});
-    void export_workspace(sq::messaging::Telegraph& t, const std::string& path);
-    void remove(sq::messaging::Telegraph& t, const std::string& path);
-    /// `note`: a line for Home (what a change said), when there is one;
-    /// `ask`: a question for Home, as JSON (an Add kit's conflicts).
-    void open(sq::messaging::Telegraph& t, std::string path, std::string note = {},
-              std::string ask = {});
+    /// The workspace at `path`, shown by Home. `ran`: what was run to have it
+    /// (JSON strings); `note`: a line for Home; `ask`: a question, as JSON.
+    void open(sq::messaging::Telegraph& t, std::string path, std::string ran = {},
+              std::string note = {}, std::string ask = {});
+    /// A change asked in `turn` is done: opened, if nothing was since.
+    void made(sq::messaging::Telegraph& t, std::uint64_t turn, Made made);
     void add_kit(sq::messaging::Telegraph& t, std::string_view request);
     void templates(sq::messaging::Telegraph& t);
     void create(sq::messaging::Telegraph& t, std::string_view request);
-    void clone(sq::messaging::Telegraph& t, std::string_view url);
-    /// A program from the prefix's bin/ with `arguments` (each quoted): its
-    /// exit status and what it wrote: stderr too, so its error says why,
-    /// unless it answers in JSON on stdout alone (sqpg --json). `also`:
-    /// more of the environment, as NAME=value words, each quoted.
-    [[nodiscard]] std::pair<int, std::string> run(std::string_view program,
-                                                  std::string_view arguments,
-                                                  bool with_stderr = true,
-                                                  std::string_view also = {}) const;
-    [[nodiscard]] std::pair<int, std::string> square(std::string_view arguments) const {
-        return run("square", arguments);
-    }
+    void clone(sq::messaging::Telegraph& t, std::string_view asked);
 
     sqterm::Places places_;
+    UntilReady ready_;
+    std::string said_;        ///< what changes said, for the next cards
+    std::uint64_t turn_ = 0;  ///< what Home was last asked to show
+    sq::messaging::Job looking_;
+    sq::messaging::Job opening_;
+    sq::messaging::Job listing_;
+    Jobs cloning_;
 };
 
 /// The cards, as squared's widgets: a title, then a list that scrolls, each

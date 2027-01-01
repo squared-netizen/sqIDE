@@ -15,7 +15,7 @@ toolchain.cflags = {opt}
 toolchain.ldflags = {"-stdlib=libc++", "-pthread"}
 toolchain.build = mode.debug and "build/picture-debug" or "build/picture"
 -- As the APK's build.lua: the model's snapshots and zstd's headers.
-local flags = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=14"}
+local flags = {"-DSQUARED_TELEGRAPH_SNAPSHOTS=8"}
 squared_settings = {root = os.getenv("SQUARED") or "squared", platform = "host", graphics = "gles", debug = mode.debug,
                     flags = flags}
 local squared = include((os.getenv("SQUARED") or "squared") .. "/build/squared.lua")

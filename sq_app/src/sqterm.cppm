@@ -90,6 +90,9 @@ inline constexpr sq::messaging::SnapshotKey copied{"term.copied"};
 /// sqterm itself asks nothing of it. The Shell's fourth snapshot: squared's
 /// default of 4 is enough for sqterm; an app with more parts says more.
 inline constexpr sq::messaging::SnapshotKey app_message{"term.app_message"};
+/// The prefix's programs are all there: what the APK carries is unpacked. Said
+/// once, as the Shell starts: a model that runs them (sqIDE's) waits for it.
+inline constexpr sq::messaging::Key<void, sq::messaging::event> ready{"term.ready"};
 
 }  // namespace addresses
 

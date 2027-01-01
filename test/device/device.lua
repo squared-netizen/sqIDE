@@ -224,6 +224,14 @@ local function check(ok, why)
       :format(step, why, held))
     os.exit(75)
   end
+  -- "Process system isn't responding", over sqIDE and in the way of each tap
+  -- (CI, 2027-01-01, Android 36): the emulator's own system, and never said of
+  -- an app's process, whose name the window's title would have.
+  if shell("dumpsys window windows"):find("Application Not Responding: system[%s}]") then
+    print(("::warning::%s: %s: the emulator's own system is not responding, not sqIDE's fault; start over"):format(step, why))
+    shell("input keyevent KEYCODE_BACK")
+    os.exit(75)
+  end
   failures = failures + 1
   print(("::error::%s: %s"):format(step, why))
   local words, no = read()
@@ -265,7 +273,10 @@ end
 local function held_by_dump(process)
   local stack = shell("su 0 debuggerd -b " .. process)
   if not stack:find("sysTid=") then return nil end -- the dump can time out
-  if stack:find("MutexLock") and stack:find("ndk_translation::") then return true end
+  -- Its own lock, asked for by its own code: ndk_translation:: to Android 15,
+  -- berberis:: (the same library) since 16.
+  if stack:find("MutexLock") and (stack:find("ndk_translation::") or
+      stack:find("libndk_translation%.so %(berberis::")) then return true end
   print(("  process %s, a program not begun, by its dump:\n%s"):format(process, stack:sub(1, 6000)))
   return false
 end

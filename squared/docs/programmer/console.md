@@ -50,6 +50,7 @@ With `CONSOLE=app` the Android template draws the Console over the upper half of
 | copy | `copy`, `copy errors` or `copy 20` |
 | close it | `[x]`, Back, or `close` |
 | stop, start or restart your app | `app stop`, `app start`, `app restart` (`app` says which it is) |
+| see or end the models that go on without it | `models`, `models stop` |
 | quit, app and Console together | `quit` |
 | see how the last run ended (a `quit`, a swipe away) | `log previous` |
 | use it from Termux instead | `sqmake console` in the project (below) |
@@ -60,7 +61,7 @@ With `CONSOLE=app` the Android template draws the Console over the upper half of
 | see what it loaded | `libs` |
 | run a group of commands | `dump sys` (every system command), `dump memory`, `dump crash` (the last crash, the last run's log, the system log), `dump state` (every value the UI holds), `dump telegraph`; several at once: `dump sys state`; everything: `dump all`; `dump` lists them; `dump stop` |
 
-`app stop` disposes your `App` and leaves a fresh one, not yet created, in its place; `app start` creates it and gives it the surface, as at launch. It all happens in this process, so it recovers from a stuck screen or bad state, not from a crash (a crash ends the process, Console included: the next launch shows its report, and `sqmake console` waits for the app to come back). If your `App::create()` fails in a Console build, the Console opens instead of a black window, and `app start` tries again.
+`app stop` takes down your app's screens; its models go on if the notification shows (`models` says whether they do, and `models stop` has them save and end). `app start` runs `squared_main` and gives it the surface, as at launch, and a model that went on is there with what it did in between. It all happens in this process, so it recovers from a stuck screen or bad state, not from a crash (a crash ends the process, Console included: the next launch shows its report, and `sqmake console` waits for the app to come back). If your `App::create()` fails in a Console build, the Console opens instead of a black window, and `app start` tries again.
 
 **Which build has it.** The debug build does: `sqmake --debug install` (and `--debug run`), each time, and a plain `sqmake install` builds without it. What the debug build carries is the project's `build.lua` to say:
 
@@ -268,8 +269,8 @@ The groups that come with squared:
 | `memory` | `mem`, `heap`, `smaps`; `alloc` with `DEV_LOG` | `add_system_commands`; the Android template |
 | `crash` | `crash`, `log previous`, `logcat 100` | the Android template |
 | `app` | `screens` | the Android template |
-| `telegraph` | `telegraph` | `TelegraphTools::add_commands` |
-| `state` | `telegraph state` | `TelegraphTools::add_commands` |
+| `telegraph` | `telegraph`, `dispatcher` | `TelegraphTools::add_commands`; squared's Android entry |
+| `state` | `telegraph state` | `TelegraphTools::add_commands`; squared's Android entry |
 
 Nothing is allocated: the groups and the queue are fixed tables in the Console (about 3 KB). Group names and lines are kept as pointers: pass string literals.
 
@@ -306,6 +307,12 @@ if (sq::console::add_system_commands(console) != 0) { /* the table was too small
 | `telegraph tap [on \| off]` | every telegram as a line, both ways: `ui>model set settings.sound false`, `model>ui state settings.sound false` |
 | `telegraph record [file] \| record stop` | what the UI sends, to `files/replay.txt` (or `file`), each line with its milliseconds since the start |
 | `telegraph replay [file] [fast] \| replay stop` | send a recording again, at its pace or as fast as the ring takes it |
+| `dispatcher` | the models that run, and every service with who provides it |
+| `dispatcher dump` | every name: who takes it, who hears it, and whether it is express, blocked or logged |
+| `dispatcher find <tag>` | the models with that tag |
+| `dispatcher log <name \| tag:t>`, `dispatcher quiet ...` | each telegram sent with it, a line with who sent it; or no longer |
+| `dispatcher block <name \| tag:t>`, `dispatcher allow ...` | nothing is sent with it, or again |
+| `dispatcher express <name> [off]` | it passes what waits at its model |
 
 | `copy` | `copy`: every line; `copy errors`: the error lines; `copy 20`: the last 20. The command's own echo is left out. `add_copy_command(console, writer)`, from `copy_command.cppm`; the Android template's writer is the system clipboard |
 
@@ -316,10 +323,10 @@ const char* const argv[] = {"/system/bin/logcat", "-d", "-t", "200", "-v", "brie
 sq::console::run_program(console, argv, 208);
 ```
 
-**The Telegraph's tools** (`squared/console/telegraph_tools.cppm`): the commands above, the name table the text form uses, the tap, and recording and replaying. One per line, beside the Console, in Console builds (about 15 KB, the name table most of it):
+**The Telegraph's tools** (`squared/console/telegraph_tools.cppm`): the commands above, the name table the text form uses, the tap, and recording and replaying. One per line, beside the Console, in Console builds (about 15 KB, the name table most of it). On Android squared's own entry has one for the app (1.85.0): nothing to write.
 
 ```cpp
-sq::console::TelegraphTools tools(line->ui(), files_directory);   // files_directory may be nullptr
+sq::console::TelegraphTools tools(app.dispatcher(), files_directory);   // files_directory may be nullptr
 static_cast<void>(tools.add_commands(console));
 tools.set_sink(to_dev_log, nullptr);   // with DEV_LOG: tap lines to the dev log; else into the Console
 // each frame:
@@ -328,10 +335,11 @@ tools.update(sq::time::now());          // a replay's next telegrams, as their t
 
 | Call | Does |
 |---|---|
-| `TelegraphTools(ui, directory)` | the tools for `ui`; from now on the UI names each key it uses (`set`, `do_`, `view`, `value`) in their table. `directory` is where `record` writes and `replay` reads (the app's `files/`); nullptr: neither is offered |
-| `add_commands(console)` | `telegraph` and its words, and the groups `telegraph` and `state`; how many did not fit |
+| `TelegraphTools(dispatcher, directory)` | the tools for the whole app, with the `dispatcher` words |
+| `TelegraphTools(ui, directory)` | the tools for one line, `ui`, without them; from now on the UI names each key it uses (`set`, `do_`, `view`, `value`) in their table. `directory` is where `record` writes and `replay` reads (the app's `files/`); nullptr: neither is offered |
+| `add_commands(console)` | `telegraph` and `dispatcher` with their words, and the groups `telegraph` and `state`; how many did not fit |
 | `set_sink(sink, context)` | where the tap's lines go: `sink(context, line)`; nullptr, the default: the Console's scrollback |
-| `update(now)` | once a frame: replays what is due, at most 64 a frame; a full ring waits for the next frame |
+| `update(now)` | once a frame: prints what was logged, and replays what is due, at most 64 a frame; a full ring waits for the next frame |
 | `tap(on)`, `record(file)`, `stop_recording()`, `replay(file, fast)`, `stop_replay()` | what the words do, for code; `record` and `replay` are false when the file cannot be opened or its name holds a directory |
 | `names()`, `tapping()`, `recording()`, `replaying()` | |
 
