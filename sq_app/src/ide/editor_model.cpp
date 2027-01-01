@@ -73,32 +73,6 @@ void app_message(sq::Stage& stage, std::string_view session, std::string_view te
                    std::string(text.substr(show.size())));
 }
 
-sq::icons::IconFont& app_icons(sq::Stage& stage) {
-    static sq::icons::IconFont icons;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        constexpr std::string_view path = "fonts/SymbolsNerdFontMono-Regular.ttf";
-        if (sq::files::FileSystem* files = stage.files()) {
-            const sq::files::MapResult font = files->map(sq::files::FileType::Internal, path);
-            if (!font.has_value() || !icons.open(font->bytes()).has_value()) {
-                std::fprintf(stderr, "sqide: %.*s does not open: no icons\n",
-                             static_cast<int>(path.size()), path.data());
-            }
-        }
-    }
-    return icons;
-}
-
-sq::gui::DrawablePtr icon_for(void* stage, std::string_view name) {
-    return app_icons(*static_cast<sq::Stage*>(stage)).icon(name);
-}
-
-void surface(void* stage, sq::graphics::Context& graphics) noexcept {
-    sqterm::Glyphs::restore(&sqterm::glyphs(), graphics);
-    static_cast<void>(app_icons(*static_cast<sq::Stage*>(stage)).restore(graphics));
-}
-
 bool has_layouts(const std::string& workspace) {
     std::error_code error;
     return !workspace.empty() &&

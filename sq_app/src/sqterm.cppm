@@ -25,6 +25,7 @@ export import sq.term;
 export import sq.preferences;
 export import sq.settings;
 import sq.function;
+import sq.icons;
 import std;
 
 export namespace sqterm {
@@ -160,12 +161,8 @@ void set_drawer(Drawer drawer);
 /// The app's Settings (settings.cpp): its preferences (`app_id`'s, in its
 /// private files) opened, squared's Settings screen made over them and its
 /// sections applied (the zoom's range, pinch to zoom). In squared_main, once.
-/// `default_look`, a built-in look's id (squared's Settings::set_default_look:
-/// "look.motif-light"), adds squared's Look section (`ui.look`) with that
-/// look until the person chooses one; empty (sqterm's), no Look section.
-/// `more`: squared's sections an app adds besides (sqIDE's Plugins).
-void start_settings(sq::Stage& stage, std::string_view app_id, std::string_view default_look = {},
-                    sq::StandardSettings more = sq::StandardSettings::none);
+/// squared's cards and starting look are every app's: nothing here says them.
+void start_settings(sq::Stage& stage, std::string_view app_id);
 /// The Settings screen shown: a drawer button's tap.
 void show_settings(sq::Stage& stage);
 /// The app's preferences (start_settings opened them); nullptr before, or
@@ -343,6 +340,16 @@ private:
 
 /// The process's glyphs, made on first use (on the UI thread).
 Glyphs& glyphs();
+
+/// The app's icons by name (sq.icons, icons.cpp), given to the Stage for its
+/// layouts and Settings' cards, and the surface hook that brings their texture
+/// and the glyphs' back. In squared_main, once. `side`: their atlas's, room
+/// for the icons shown at once (256 a dozen, 1024 about 250: sqIDE's).
+void start_icons(sq::Stage& stage, std::uint16_t side = 256);
+/// The icons themselves, opened the first time they are asked for.
+sq::icons::IconFont& app_icons(sq::Stage& stage);
+/// One of them, `stage` a sq::Stage's (sq::gui::IconFor); nullptr for no such name.
+sq::gui::DrawablePtr icon_for(void* stage, std::string_view name);
 
 /// A grid of cells to paint (cell_painter.cpp): a terminal's screen
 /// (ScreenView), or nvim's (sq.nvim's NvimGrid, sqIDE's CodeEditor). The

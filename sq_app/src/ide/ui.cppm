@@ -151,10 +151,6 @@ struct Item {
 /// The left drawer of sqIDE's own screens: Workspaces, Home, Terminal.
 [[nodiscard]] std::vector<Item> screen_items(sq::Stage& stage);
 
-/// The look sqIDE is drawn in before the person chooses one in Settings'
-/// Look (squared's section, `ui.look`): Motif light, with its bevels.
-inline constexpr std::string_view default_look = "look.motif-light";
-
 /// What every left drawer holds after the screens: the Commands panel (the
 /// pins, only once there are some, then Commands), made for `drawer` on
 /// `stage`; nullptr while no workspace is open, as Code runs them. Set once,

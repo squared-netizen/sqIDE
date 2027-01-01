@@ -89,14 +89,9 @@ private:
     sq::messaging::Job describing_;
 };
 
-/// The app's icons: the APK's fonts/SymbolsNerdFontMono-Regular.ttf (Nerd
-/// Fonts 3.4.0, the names sq.icons has), opened the first time one is
-/// asked for. UI thread.
-sq::icons::IconFont& app_icons(sq::Stage& stage);
-/// Stage::set_icons' source (a layout's "icon"): `stage` is the Stage.
-sq::gui::DrawablePtr icon_for(void* stage, std::string_view name);
-/// The drawing surface made again: the terminal's glyphs and the icons.
-void surface(void* stage, sq::graphics::Context& graphics) noexcept;
+/// The app's icons (sqterm's icons.cpp: the APK's Nerd Font symbols).
+using sqterm::app_icons;
+using sqterm::icon_for;
 
 /// The workspace the editor opens (Home's path). UI thread.
 void set_editor_workspace(std::string path);
