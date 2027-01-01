@@ -411,16 +411,15 @@ hot path"): the four suggestions below.
 `telegraph.cpp`. Decided 2026-10-20 ("no change. implement as two
 packages"); the thread, its wakes and the bounded waits are 6.6c.
 
-- **One object, two ends.** `TelegraphLine` holds every array (rings,
-  cache, pending table, list windows) as members sized by the knobs in
-  `src/telegraph_config.cppm` (`SQUARED_TELEGRAPH_*`, with defaults and
-  `static_assert`s), and the two ends as members. The model is handed
-  `model()` (a `Telegraph&`), the Stage `ui()`: each end holds only the line,
-  and neither exposes the other, so nothing points across (the app model's
-  rule 5). Their constructors are private to the line. 88,000 bytes at the
-  defaults (87,936 until 6.7b's tap and names pointer took it past a 64-byte
-  boundary); made once at start, with `make_unique` (it is 64-byte aligned:
-  the rings' counters). Priority 1: known before `main` runs, nothing after.
+- **Two ends, nothing across.** The model is handed a `Telegraph&`, the
+  Stage a `TelegraphUi&`: each end holds only what joins them, and neither
+  exposes the other (the app model's rule 5). Their constructors are private.
+  The sizes are the knobs in `src/telegraph_config.cppm`
+  (`SQUARED_TELEGRAPH_*`, with defaults and `static_assert`s). Until 1.83.0
+  one object, `TelegraphLine`, held every array for an app's one model
+  (88,576 bytes); since then the `Dispatcher` holds what there is one of, and
+  a `Lane` what each model has
+  ([Several models](#several-models-and-the-dispatcher-1830)).
 - **Sending by key.** Every send is a template constrained by `sendable`
   (6.1b) and the key's uid flag, so a mistake is a compile error, then
   `detail::pack` (in `src/pack.cppm` since 7.0, so the gui's `LayoutWriter`
@@ -508,10 +507,10 @@ packages"); the thread, its wakes and the bounded waits are 6.6c.
 
 ## The model's thread (6.6c)
 
-`ModelRunner<M>` (`model_runner.cppm`, `src/model_runner.cpp`), the wakes
-(`src/wake.cppm`, `src/wake.cpp`) and the bounded waits (`telegraph.cpp`).
+`Harness<M>` (`harness.cppm`, `src/model_runner.cpp`; `ModelRunner` until
+1.83.0, and still by that name), the wakes (`src/wake.cppm`, `src/wake.cpp`) and the bounded waits (`telegraph.cpp`).
 Decided 2026-10-21 ("we go with these changes"): the model waits 100 ms for
-room, then `full`, counted; a `std::thread` named `model`, default stack; the
+room, then `full`, counted; a `std::thread`, default stack; the
 eventfd logic tested with plain `poll` on two threads under ThreadSanitizer,
 the looper's wiring left to Sprint 7.
 
@@ -570,7 +569,7 @@ the looper's wiring left to Sprint 7.
   (`full_`); inline `full`s are counted too. Both counters are atomics
   written by the model, read by `wait_stats()`. An event still never
   overtakes held states: its attempt is the whole guarded try.
-- **`ModelRunner<M>`.** On its own thread: it claims the line (one runner
+- **`Harness<M>`.** On its own thread: it claims the line (one harness
   to a line, asserted), sets `threaded_` before the thread starts (the
   thread's start orders it), and the thread's body names the thread, makes
   `M` in the runner's `std::optional<M>` from copies of the arguments (an
@@ -703,6 +702,152 @@ sleeper can wait on other file descriptors in the same `poll`").
   refused, inline and on its own thread; the inline runner reading in the
   turn after bytes arrive, and not before. Under ThreadSanitizer too.
 
+## Several models and the dispatcher (1.83.0)
+
+`Dispatcher` (`telegraph.cppm`, `src/telegraph.cpp`), what it knows
+(`src/directory.cppm`), each model's line and its address (`src/lane.cppm`).
+Planned in the repository's `docs/plans/model-threads.md`; Jesse's answers
+are in `model-threads-decisions.md` beside it.
+
+- **No thread of its own** ("No thread", 2026-12-31). Who sends looks the
+  name up and leaves the telegram with who takes it. Measured, a thread in
+  between about doubles an ask and its answer, and costs 35 KB.
+- **The directory** is 256 slots of 16 bytes, open addressing: a name and one
+  word that says all a sender needs (bits 0 to 15: who hears it, by station;
+  16 to 19: who takes it). A slot is never given to another name, so a
+  reader takes no lock; a change is one store. Writers (a launch, an end, a
+  list declared) share a mutex. At most three quarters full, so a look stays
+  one or two slots. Chosen over a map under a reader's lock (a contended
+  cache line on every send) and over a copy swapped on change (an allocation
+  and the question of when to free the old one).
+- **A `Lane` is one model's line to the UI**, what `TelegraphLine` was, less
+  the cache, which the UI has one of. Its rings are one block, sized by the
+  model's settings; what held states and lists need is made when first
+  needed, which is why an app with one model holds about 22 KB less than
+  before.
+- **A `Station` is where other models leave telegrams.** There are 16, in the
+  dispatcher, and they stay when a model ends, so a sender that has just
+  looked up a model that is ending finds nobody there, not freed memory. One
+  ring, and a mutex among the senders alone: the model reads without it.
+  Chosen over a ring for each pair of models (15 of them, most empty) and
+  over a queue with no lock for many senders (no faster at the rates models
+  talk, and its text would need a second one).
+- **A full queue** says `full` at once: a wait there could hold two models
+  against each other. A `state` waits beside it, one for each address, at
+  most 256, and nothing is let past while any waits, so what a model sees
+  from one sender is always in the order it was sent.
+- **Who said it** travels in the ten bits a telegram has to spare
+  (`PostMark`): the sender's station, its part, and whether it is an answer.
+  Taken out again before the model sees the telegram, and given as
+  `Received`'s `from`, `part` and `answer`. A telegram is 32 bytes still.
+- **Lists of several models.** A model that declares a list takes its `view`.
+  A view of a list no model has declared yet goes to each, marked, and a
+  model that has no such list drops it; so a widget shown before its model
+  has started still gets its rows.
+- **The `Composite` as a small dispatcher.** The same rules inside it: one
+  taker, any number of hearers, an answer to the part that asked, nothing
+  back to the part that said it. The telegraph is told which part runs
+  (`as_part`) before each of its hooks.
+- **`main_loop`**: `next()` calls back into the harness between two
+  telegrams (`between_`, a function pointer: the telegraph cannot name the
+  model), so the hooks, the ticks and the scratch work as in a turn.
+- **Patterns:** the dispatcher is a Mediator that has no thread; each harness
+  an Active Object.
+- **Tested** (`test/dispatcher_test.cpp`): one scene of three models as three
+  threads, one `Composite`, a `Composite` and a model, and with no threads,
+  the log the same each time; a second taker, a second model with no `takes`,
+  a sixteenth model and too many names, each refused with nothing changed;
+  `nobody`; a full queue; a model held up for the whole test while another
+  that asks it answers 192 times; 60,000 telegrams from three threads to a
+  fourth, none lost, each sender's in order; views to the model that has the
+  list; a `main_loop`; 200 models launched and ended while another sends to
+  them. Clean under ThreadSanitizer, AddressSanitizer and
+  UndefinedBehaviorSanitizer; with the senders' mutex taken out on purpose
+  the first reports it and the test fails.
+
+### Tags, services, and what the dispatcher is told (1.85.0)
+
+`tag.cppm`, `service.cppm`, and more bits in the directory's word.
+
+- **One word more to read, none to send.** A sender reads one word for a
+  name already; bits 20 to 23 say `express`, `blocked`, `logged`, and that
+  the stage takes it. A name with none of them set takes one test more.
+- **A tag is a name in the same table**, hashed from another seed, whose
+  hearers are the models that have it. `to_all` sends the event to those,
+  with 16 bits of the tag where an answer would have its number, so a
+  `Composite` knows which of its parts it is for. No answer can be asked of
+  all, so the place is free.
+- **The express line** is a ring of its own at the station: 32 telegrams and
+  1 KB of text, made when first used. The model looks at it before each other
+  telegram. Chosen over a place at the front of the one ring (its reader
+  would have to move what waits).
+- **A service is a name too**: a hash of the service, or of it and the kind.
+  Who provides one takes that name, so "one provider", "refused, nothing
+  changed" and "given back when the model ends" are the directory's own, and
+  finding one is one look, or two when only the one for any kind is there.
+  The request is text, `kind`, a line end, `what`: the provider of any kind
+  has to be told which.
+- **A screen's names** are the stage's (bit 23): a model's `do` to one goes
+  down its line to the UI and is handed over in `drain`, in its order among
+  what that model says. The stage keeps the functions
+  (`Stage::Takes`, made with the first), the widget a `Taken`. A name
+  dropped between the send and the drain is dropped quietly.
+- **"Nothing here can do that".** The telegraph knows whether what a model is
+  handling came from the stage (`Lane::person`). A request that finds no one
+  then is kept for the stage (`Dispatcher::no_provider`), which opens a pane.
+  A timer's or another model's is only told `nobody`.
+- **Found on the way (fixed in 1.84.0):** the ring wrote a text's telegram
+  anew and lost its `PostMark`, so an answer of text was not known as one.
+- **Tested** (`dispatcher_test.cpp`, `composite_test.cpp`, `stage_test.cpp`,
+  `file_dialog_test.cpp`): an express telegram behind 200, taken first; 16,
+  then another; full said; blocked, logged, by name and by tag; a tag to
+  models and to parts, not to who said it; the very kind before any, a second
+  provider refused, services back as a model ends; three threads that ask a
+  fourth 6,000 times while the UI logs, blocks and hurries the name; a widget
+  that leaves its screen from its own call; one dialog for two requests.
+  Clean under the same sanitizers.
+
+## The workbench (1.84.0)
+
+`Telegraph::work` (`telegraph.cppm`), `Job` and `detail::Helpers` (`job.cppm`,
+`src/job.cpp`). Four at once is Jesse's pick ("Four, app can change it",
+2026-12-31).
+
+- **A job is one object** (`detail::TaskOf`): the work, `told`, the answer
+  and a `std::stop_source`, shared (`std::shared_ptr`) by whoever still needs
+  it: the model's `Job`, the workbench, the model's station. Two allocations
+  a job, which is made a few times a minute and not each frame. The work is
+  destroyed as it is done, on the thread that did it, so what it holds is not
+  kept until the model has its answer.
+- **`Helpers` is the threads**: a deque, a mutex and a condition variable.
+  Jobs take milliseconds to minutes, so nothing finer pays. A thread is made
+  when more wait than are idle, up to `most`, and goes after 250 ms with
+  nothing to do: a thread costs 27 &micro;s to start and 13 KB to keep.
+  `in_order` is a look through the running ones before a job is taken.
+- **The answer goes to the model's `Station`**, as another model's telegram
+  would, and wakes it. The station counts who has had it (`launch`), so an
+  answer for a model that has ended is not told to the next one there.
+- **Dropped** is a flag and a stop asked for: never a wait. One that has not
+  started is taken off the line, with what it holds.
+- **The end.** `~Helpers` asks every job to stop, waits for those that
+  `finish`, 3 seconds at most, and for no other: its threads are detached and
+  share its state, so one stuck in a program that does not heed SIGTERM holds
+  up nothing, and leaves no answer anywhere, since it takes the same mutex
+  the end took first. The Dispatcher's is its last member, so the first to go.
+- **No threads** (`workbench( 0 )`): each job is done inside `work`, and told
+  in the same turn or the next. For a test that gives one result.
+- **Not `std::async` or `std::jthread` in the API:** the first blocks in its
+  future's destructor, the second in its own (it joins), and either is what
+  froze sqIDE's screen when a job was replaced
+  (the repository's `docs/design/research/background-work.md`).
+- **Tested** (`test/workbench_test.cpp`): 5 MB answered whole; a job dropped
+  in under 1 ms (12 to 30 &micro;s here) while its program runs, and the
+  program then ended; four at once and never five, in order where asked, and
+  no thread left a second later; six that `finish` done though the model and
+  the dispatcher have ended; a part of a `Composite` told as itself; 300
+  models ended with work under way; no threads. Under ThreadSanitizer and
+  AddressSanitizer too.
+
 ## For the Console (6.7a)
 
 - **`ValueCache::entry_from(from)`**: the walk `bound_from` is, over every
@@ -789,12 +934,16 @@ and the reader share (for the terminal: `term/src/screen_layout.cppm`).
 | `ValueCache` | 88, plus the storage it is given |
 | `ModelList` | 96, plus 4 bytes a row of its window (and a shared scratch as large) |
 | `ListWindow` | 24 |
-| `TelegraphLine` | 88,576 at the default knobs, every array inside (the two ends are a reference each); 6.6c's flags, counters and descriptors fit its padding, 6.7b's tap and names pointers took it one 64-byte step further (88,000), 12.3c's four snapshot channels and names 576 more; 12.3d's watched descriptors (20 bytes) fit its padding |
+| `Dispatcher` | 29,440 at the default knobs, 26 KB of it the UI's cache; 4 KB of names (`detail::Directory`) with the first model |
+| `detail::Lane` | 1,280, plus its two rings: 32 KB at the default knobs, or what the model's `HarnessSettings` say. When first needed: 17,496 for states held back, and 624 plus a window for each list |
+| `detail::Station` | 144, 16 of them in the dispatcher; 2.2 KB for its express line, when first used; its queue of 64 telegrams and 8 KB of text when another model first sends there |
+| `TelegraphLine` | 29,512: a dispatcher with one line open |
+| `Job` | 24; a job itself is one allocation, about 150 bytes and what it holds, and its stop state another |
 | `SnapshotChannel` | 120, plus its three buffers (the heap's, as large as the largest snapshot written into each) |
 | `SnapshotKey` | 16 (a constant) |
 | `Wake` | 4 (a descriptor) |
 | `WaitStats` | 8 |
-| `ModelRunner<M>` | 56 plus `std::optional<M>` (`M` and a flag, rounded to `M`'s alignment): the line's reference, the tick clock (40, a `Timepiece` inside), the thread; 64 for an empty model |
+| `Harness<M>` | 144 for an empty model: the model's telegraph (64), the tick clock (40, a `Timepiece` inside), the thread, two references, and `std::optional<M>` |
 
 Nothing allocates. At the spec's defaults a ring's storage is 8 KB of slots
 (`TELEGRAPH_RING`, 256) and 8 KB of data (`TELEGRAPH_DATA`), 16 KB a

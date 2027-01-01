@@ -204,6 +204,21 @@ module("plugin", {"errors", "version"})
 module("lua", {"errors", "data", lua_c})
 libs.zstd = zstd
 module("time", {})
+-- Cryptography (docs/developer/crypto.md): hashes, AES, RSA, the curves.
+-- Ed25519, X25519 and Argon2 are Monocypher's, the copy sqcart carries,
+-- compiled here once more: sqcart's build keeps its library to itself.
+-- `import sq.crypto;` (not in the umbrella). Optimised in a debug build too:
+-- it is ten times slower without, and what keeps its timing even is to be
+-- tested as it ships.
+local mono = tp .. "/sqcart/third_party/monocypher-4.0.3"
+local monocypher = library{name = "squared_monocypher",
+                           srcs = {mono .. "/monocypher.c", mono .. "/optional/monocypher-ed25519.c"},
+                           flags = {c, "-O2", "-I" .. mono, "-I" .. mono .. "/optional"},
+                           public = {flags = {"-I" .. mono, "-I" .. mono .. "/optional"}}}
+module("crypto", {"errors", monocypher}, {}, {flags = {"-O2"}})
+-- Keys, signatures and messages as gpg has them (docs/developer/openpgp.md):
+-- what sqgpg is made of. `import sq.openpgp;` (not in the umbrella).
+module("openpgp", {"errors", "crypto", "function"})
 -- Memory for things that go together: sq::Arena, and the scratch each frame
 -- and model turn gets, sq::scratch() (docs/plans/frame-memory.md).
 module("memory", {})
@@ -283,6 +298,44 @@ if platform == "android" then module("android", {"errors", "data"}) end
 libs.modules = listed
 libs.add_module = function(name, dir, deps) return module(name, deps, {}, {dir = dir}) end
 
+-- What in a C++ source starts a thread, and its line; nil: nothing does. Its
+-- comments and its text in quotes do not count, nor std::thread::id and the
+-- like, nor std::this_thread.
+libs.starts_thread = function(text)
+  local bare = text:gsub("//[^\n]*", ""):gsub('"[^"\n]*"', '""')
+  bare = bare:gsub("/%*.-%*/", function(comment) return (comment:gsub("[^\n]", "")) end)
+  for _, what in ipairs{"std::jthread", "std::thread", "std::async", "pthread_create"} do
+    local at = 1
+    while true do
+      local first, last = bare:find(what, at, true)
+      if not first then break end
+      local before, after = bare:sub(first - 1, first - 1), bare:sub(last + 1, last + 2)
+      if not before:match("[%w_:]") and not after:match("^[%w_]") and after ~= "::" then
+        return what, select(2, bare:sub(1, first):gsub("\n", "")) + 1
+      end
+      at = last + 1
+    end
+  end
+end
+
+-- An app has no thread of its own making: squared gives each model one, and
+-- does what takes long on the workbench (Telegraph::work), where a job can be
+-- stopped and its answer comes back to the model with no lock. A thread made
+-- beside them shares the model's things with no rule. So the build stops at
+-- one (docs/programmer/messaging.md, Work that takes long):
+--
+--   squared.no_threads(glob("sq_app/src/**/*.cpp"))
+libs.no_threads = function(files)
+  if not read_file then return end -- sqmake before 0.13
+  for _, file in ipairs(files) do
+    local what, line = libs.starts_thread(read_file(file) or "")
+    if what then
+      error(file .. ":" .. line .. ": " .. what .. ": an app starts no thread. Launch a model (app.launch), " ..
+            "or have it done with Telegraph::work (squared/docs/programmer/messaging.md)", 0)
+    end
+  end
+end
+
 -- A plugin library (docs/programmer/plugin.md): the author's own sources and
 -- the function that makes its object, named as `plugin = "sqtile::make"`.
 -- squared writes the library's one exported C function, sq_plugin_entry,
@@ -354,6 +407,16 @@ libs.plugin_library = function(p)
     link = {"-Wl,--version-script=" .. exports, "-Wl,--exclude-libs,ALL", "-Wl,--no-undefined",
             "-Wl,--build-id=sha1", p.link or {}},
   }
+end
+
+-- sqgpg, the program (tools/sqgpg). Here once, for squared's own build and
+-- for sqterm's bundle of it. `p.flags`, `p.link`: more, as exe takes them.
+libs.sqgpg = function(p)
+  local tool = root .. "/tools/sqgpg/"
+  local parts = library{name = "sqgpg_parts", deps = {libs.openpgp, libs.text}, flags = {cxx, p.flags or {}},
+                        srcs = {tool .. "options.cppm", tool .. "options.cpp", tool .. "terminal.cppm",
+                                tool .. "terminal.cpp", tool .. "files.cppm", tool .. "files.cpp"}}
+  return exe{name = "sqgpg", srcs = {tool .. "sqgpg.cpp"}, deps = {parts}, flags = p.flags, link = p.link}
 end
 
 -- The umbrella: `import squared;`, and every library in one dependency.

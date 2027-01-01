@@ -36,6 +36,12 @@ first few errors and where its log is (`build/release/docs/clang-doc.log`).
 `docs: clang-doc cannot compile #include <cstdint>` means it cannot see the
 C++ standard library at all; the lines under it are where it looked.
 
+## sqgpg
+
+Keys, signatures and encrypted files, with gpg's keys and everyone else's:
+[openpgp.md](openpgp.md). In sqterm, `pkg install sqgpg`; here `sqmake` builds
+it from `tools/sqgpg/`.
+
 ## sqgen
 
 Compiles an app's `sq/names.json` and `sq/layouts/*.json` into C++:
@@ -78,8 +84,7 @@ The archive leaves out Obsidian state (`.obsidian/`, `.trash/`), editor scratch 
 ## dexgen.sh
 
 Maintainer tool: checks, rewrites or prints the shim dex: squared's classes
-Android calls into (`dev.squared.ModelService`, which `BACKGROUND=1` packs
-into an app; the Console's monitor activity). You do not need it to build an
+Android calls into (`dev.squared.ModelService`, which every app carries; the Console's monitor activity). You do not need it to build an
 app. It builds `dexgen` through the framework's make (`tools/dexgen.sh`, as the
 tests are built: it imports `std`).
 

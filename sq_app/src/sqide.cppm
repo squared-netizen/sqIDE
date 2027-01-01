@@ -23,6 +23,9 @@
 //   :native_code Code without Vim keys: squared's own code view (sq.code)
 //   :plugins     the plugins imported in Settings, and the commands each offers
 //   :play        the play window: a plugin's game run in a process of its own
+//   :plugin_calls, :refactors, :servers, :programs
+//                the model's parts that call plugins and sqedit and start
+//                clangd, and how a program of the prefix's is run by a job
 //
 // This file is sqIDE's own (sqterm has none of it).
 
@@ -34,6 +37,7 @@ export import :home;
 export import :wizard;
 export import :runner;
 export import :git;
+export import :programs;
 export import :palette;
 export import :outline;
 export import :inspector;
@@ -46,6 +50,9 @@ export import :editor;
 export import :file_tree;
 export import :commands;
 export import :plugins;
+export import :plugin_calls;
+export import :refactors;
+export import :servers;
 export import :play;
 export import :libraries;
 export import :native_code;

@@ -284,12 +284,22 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
     }
     // Its answer taken: the play window asked to start (its build first,
     // on Home's Run card), and nothing said to have failed.
-    sqide::PlayWindow& play = sqide::PlayWindow::the();
-    for (int i = 0; i < 200 && !play.busy(); ++i) {
+    const auto state = [] { return sqide::play_now().state; };
+    const auto busy = [] { return sqide::play_now().busy; };
+    const auto stop = [&] {
+        static_cast<void>(app.stage.telegraph().do_(sqide::addresses::play_stop));
+        window.frame(app);
+        for (int i = 0; i < 300 && busy(); ++i) {
+            window.frame(app);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(!busy());
+    };
+    for (int i = 0; i < 200 && !busy(); ++i) {
         window.frame(app);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    CHECK(play.state() == sqide::PlayState::building);
+    CHECK(sqide::play_now().runs == 1);  // building, or past it: /bin/true is quick
     for (int i = 0; i < 20 && !app.stage.showing<sqide::HomeScreen>(); ++i) {
         window.frame(app);
     }
@@ -299,21 +309,17 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
     // with no Android to open it, it says why it did not open. It once
     // stayed at the build for good, Code that asked for it being gone
     // (Jesse, Dec 29: Play window "flashed and brought me back to home").
-    for (int i = 0; i < 600 && play.state() == sqide::PlayState::building; ++i) {
+    for (int i = 0; i < 600 && state() == sqide::PlayState::building; ++i) {
         window.frame(app);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    CHECK(play.state() != sqide::PlayState::building);
+    CHECK(state() != sqide::PlayState::building);
     for (int i = 0; i < 300 && !shows(app.stage, "play window did not open"); ++i) {
         window.frame(app);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     CHECK(shows(app.stage, "play window did not open"));
-    static_cast<void>(play.stop());
-    for (int i = 0; i < 100 && play.busy(); ++i) {
-        window.frame(app);
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    stop();
 
     // A game that cannot start: Home again, with the game's reason.
     std::filesystem::remove(asked);
@@ -335,26 +341,22 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
     }
     CHECK(app.stage.showing<sqide::HomeScreen>());
     CHECK(shows(app.stage, "play window did not open"));
-    static_cast<void>(play.stop());
-    for (int i = 0; i < 100 && play.busy(); ++i) {
-        window.frame(app);
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    stop();
 
     // A Run that ended while no Home followed it (on the phone: the window
     // closed at once and Android made sqIDE's window again): the next Home
     // says how, once.
     sqide::run_in_code(app.stage, ":SqideTestGameNow");
-    for (int i = 0; i < 50 && !play.busy(); ++i) {
+    for (int i = 0; i < 50 && !busy(); ++i) {
         window.frame(app);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    for (int i = 0; i < 400 && play.busy(); ++i) {
+    for (int i = 0; i < 400 && busy(); ++i) {
         window.frame(app);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     CHECK(app.stage.showing<sqide::CodeScreen>());
-    CHECK(play.state() == sqide::PlayState::stopped);
+    CHECK(state() == sqide::PlayState::stopped);
     sqide::go_home(app.stage);
     for (int i = 0; i < 10; ++i) {
         window.frame(app);
@@ -404,7 +406,7 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
             CHECK(next.state() == sqide::PlayState::starting);
             std::vector<sqide::PlayAnswer> answers;
             for (int i = 0; i < 300 && next.status() != "sqgame: running, 3 March 2184, 08:00"; ++i) {
-                static_cast<void>(next.follow({}, answers));
+                next.follow(answers);
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
             CHECK(next.status() == "sqgame: running, 3 March 2184, 08:00");
@@ -424,14 +426,14 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
             next.set_places(frozen, bin.parent_path());
             std::vector<sqide::PlayAnswer> answers;
             for (int i = 0; i < 300; ++i) {
-                static_cast<void>(next.follow({}, answers));
+                next.follow(answers);
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
             CHECK(next.status() == "sqgame: running");
             ::kill(game_process, SIGKILL);
             ::waitpid(game_process, nullptr, 0);
             for (int i = 0; i < 300 && next.busy(); ++i) {
-                static_cast<void>(next.follow({}, answers));
+                next.follow(answers);
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
             CHECK(next.status() == "sqgame: stopped");
@@ -442,37 +444,27 @@ echo '{"sq": 1, "ok": true, "result": {"kind": "play", "action": "start", "start
             next.set_places(local / "play", bin.parent_path());
             CHECK(next.state() == sqide::PlayState::idle);
         }
-        static_cast<void>(play.stop());
-    }
-    for (int i = 0; i < 100 && play.busy(); ++i) {
-        window.frame(app);
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        stop();
     }
 
-    // Played for longer than a start may take, sqIDE behind it drawing no
-    // frame: back in sqIDE the game is running, not stopped.
+    // Played for a while, sqIDE behind it drawing no frame: back in sqIDE the
+    // game is running, not stopped.
     {
         const Phone phone(bin.parent_path() / "var" / "run" / "sqterm.sock",
                           local / "play" / "start.json");
-        play.set_start_limit(std::chrono::milliseconds(1000));
         sqide::run_from_home(app.stage, ":SqideTestGameNow");
-        for (int i = 0; i < 300 && play.state() != sqide::PlayState::starting; ++i) {
+        for (int i = 0; i < 300 && state() != sqide::PlayState::starting; ++i) {
             window.frame(app);
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        CHECK(play.state() == sqide::PlayState::starting);
+        CHECK(state() == sqide::PlayState::starting);
         std::this_thread::sleep_for(std::chrono::milliseconds(1500));
         for (int i = 0; i < 90 && !shows(app.stage, "sqgame: running"); ++i) {
             window.frame(app);
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         CHECK(shows(app.stage, "sqgame: running"));
-        static_cast<void>(play.stop());
-        play.set_start_limit(std::chrono::seconds(10));
-    }
-    for (int i = 0; i < 100 && play.busy(); ++i) {
-        window.frame(app);
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        stop();
     }
 
     // A line no one has: back to Home, which says why.

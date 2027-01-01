@@ -232,7 +232,8 @@ EditorView::EditorView(sq::Stage& stage)
     };
     from_now(addresses::edited, edited_sequence_, have_edited_);
     from_now(addresses::described, described_sequence_, have_described_);
-    from_now(addresses::saved, saved_sequence_, have_saved_);
+    saved_ = stage_.take(addresses::saved,
+                         [this](const LayoutWritten& written) { saved(written); });
 
     desk_.keep_undo(undo_kept());
     build_bar();
@@ -731,7 +732,6 @@ void EditorView::act(double delta_seconds) {
     };
     heard(addresses::edited, edited_sequence_, have_edited_, &EditorView::edited);
     heard(addresses::described, described_sequence_, have_described_, &EditorView::described);
-    heard(addresses::saved, saved_sequence_, have_saved_, &EditorView::saved);
     if (std::string address = take_editor_show(); !address.empty()) {
         show_address(address);
     }
@@ -1621,30 +1621,14 @@ void EditorView::turned(const std::optional<sqgui::History::Turn>& turn, bool ba
 }
 
 void EditorView::save_layouts() {
-    if (desk_.save()) {
-        static_cast<void>(stage_.telegraph().do_(addresses::save));
+    for (LayoutSave& one : desk_.save()) {
+        static_cast<void>(stage_.telegraph().send(addresses::save, std::move(one)));
     }
 }
 
-void EditorView::saved(std::string_view json) {
-    const auto parsed = sq::data::parse_json(json);
-    if (!parsed.has_value()) {
-        return;
-    }
-    const std::string mark = text_of(parsed->find("mark"));
-    std::uint64_t written = 0;
-    static_cast<void>(std::from_chars(mark.data(), mark.data() + mark.size(), written));
-    std::uint64_t how = 2;
-    if (const sq::data::JsonValue* h = parsed->find("how"); h != nullptr) {
-        if (const std::uint64_t* n = h->unsigned_integer_if()) {
-            how = *n;
-        } else if (const std::int64_t* m = h->signed_integer_if()) {
-            how = static_cast<std::uint64_t>(*m);
-        }
-    }
+void EditorView::saved(const LayoutWritten& written) {
     const LayoutDesk::News news =
-        desk_.saved(text_of(parsed->find("path")), static_cast<LayoutSaved::How>(how),
-                    text_of(parsed->find("why")), written);
+        desk_.saved(written.path, written.saved.how, written.saved.why, written.mark);
     if (news.said.empty()) {
         return;
     }

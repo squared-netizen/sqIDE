@@ -24,25 +24,22 @@ constexpr std::size_t output_kept = 12U * 1024U;
 
 }  // namespace
 
-std::vector<std::string> environment(const sqterm::Places& places) {
-    const std::string bin = places.prefix.empty() ? std::string() : places.prefix + "/bin:";
-    // As the Shell's (shell.cpp), but no terminal: TERM=dumb, so a tool
-    // that colours for a terminal does not.
-    const char* certificates = ::access("/apex/com.android.conscrypt/cacerts", R_OK) == 0
-                                   ? "/apex/com.android.conscrypt/cacerts"
-                                   : "/system/etc/security/cacerts";
-    return {
-        "TERM=dumb",
-        "LANG=en_US.UTF-8",
-        "HOME=" + places.home,
-        "TMPDIR=" + places.tmp,
-        "PREFIX=" + places.prefix,
-        "PATH=" + bin + "/system/bin:/system/xbin",
-        "SQTERM=1",
-        "ANDROID_DATA=/data",
-        "ANDROID_ROOT=/system",
-        std::string("SSL_CERT_DIR=") + certificates,
-    };
+std::string run_request(std::string_view cwd, std::span<const std::string> argv,
+                        std::string_view title, std::string_view asker) {
+    std::string list = "[";
+    for (const std::string& a : argv) {
+        list += (list.size() > 1 ? ", " : "") + json_string(a);
+    }
+    return "{\"cwd\": " + json_string(cwd) + ", \"argv\": " + list +
+           "], \"title\": " + json_string(title) + ", \"for\": " + json_string(asker) + "}";
+}
+
+std::optional<RunEnded> read_run_ended(std::string_view text) {
+    const auto parsed = sq::data::parse_json(text);
+    if (!parsed.has_value()) {
+        return std::nullopt;
+    }
+    return RunEnded{.asker = text_of(parsed->find("for")), .state = text_of(parsed->find("state"))};
 }
 
 Runner::Runner(sqterm::Places places) : places_(std::move(places)) {}
@@ -59,8 +56,12 @@ Runner::~Runner() {
 
 void Runner::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received) {
     const sq::messaging::Name to = received.telegram.address().name;
-    if (to == addresses::run.name()) {
-        start(t, {reinterpret_cast<const char*>(received.data.data()), received.data.size()});
+    if (to == sqterm::addresses::ready.name()) {
+        ready_.now([&](sq::messaging::Name /*name*/, std::string_view text) { start(t, text); });
+    } else if (to == addresses::run.name()) {
+        if (!ready_.hold(to, words_of(received))) {
+            start(t, words_of(received));
+        }
     } else if (to == addresses::stop.name() && child_ > 0) {
         stopped_ = true;
         ::kill(-child_, SIGTERM);  // its group: sqmake's compilers too
@@ -68,10 +69,13 @@ void Runner::receive(sq::messaging::Telegraph& t, const sq::messaging::Received&
 }
 
 void Runner::start(sq::messaging::Telegraph& t, std::string_view request) {
+    const auto parsed = sq::data::parse_json(request);
+    std::string asker = parsed.has_value() ? text_of(parsed->find("for")) : std::string();
     if (child_ > 0) {
+        say_ended(t, asker, "busy");
         return;  // one at a time: the UI offers Stop meanwhile
     }
-    const auto parsed = sq::data::parse_json(request);
+    asker_ = std::move(asker);
     const sq::data::JsonValue* list = parsed.has_value() ? parsed->find("argv") : nullptr;
     std::vector<std::string> argv;
     if (list != nullptr && list->array_if() != nullptr) {
@@ -242,18 +246,25 @@ void Runner::take(std::string_view bytes) {
     }
 }
 
+void Runner::say_ended(sq::messaging::Telegraph& t, std::string_view asker,
+                       std::string_view state) {
+    if (!asker.empty()) {
+        static_cast<void>(t.event(
+            addresses::run_ended, std::string_view("{\"for\": " + json_string(asker) +
+                                                   ", \"state\": " + json_string(state) + "}")));
+    }
+}
+
 void Runner::publish(sq::messaging::Telegraph& t) {
     const std::string text =
         "{\"id\": " + std::to_string(id_) + ", \"title\": " + json_string(title_) +
         ", \"command\": " + json_string(command_) + ", \"cwd\": " + json_string(cwd_) +
         ", \"state\": " + json_string(state_) + ", \"status\": " + std::to_string(status_) +
         ", \"output\": " + json_string(output_) + "}";
-    const std::span<std::byte> room = t.snapshot(addresses::output, text.size());
-    if (room.size() < text.size()) {
-        return;
+    publish_text(t, addresses::output, text);
+    if (state_ != "running") {
+        say_ended(t, std::exchange(asker_, {}), state_);
     }
-    std::memcpy(room.data(), text.data(), text.size());
-    static_cast<void>(t.publish(addresses::output, text.size()));
 }
 
 }  // namespace sqide

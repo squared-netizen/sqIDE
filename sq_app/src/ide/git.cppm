@@ -1,20 +1,13 @@
 // sqIDE: Git, the model's part that runs git for Code's drawer (status, a
-// file's diff, a commit, the log) without holding the model up: each ask
-// runs on a thread of its own, made for it and joined when it is done (no
-// thread waits between asks), and its end is a byte on a pipe the model's
-// loop watches (Telegraph::watch), as the Runner's output is.
+// file's diff, a commit, the log) without holding the model up: each ask is
+// a job (Telegraph::work), one workspace's done in the order they were asked,
+// and each is answered.
 //
 // This file is sqIDE's own (sqterm has none of it).
 //
-//   git.ask    {"cwd": PATH, "what": "status" | "log" | "diff" | "commit",
-//              "path": a file, for diff (relative to cwd),
-//              "message": for commit}: one at a time, another asked
-//              meanwhile is kept and runs next (the last one asked)
-//   git.state  {"id", "cwd", "what", "state": "running" | "done" |
-//              "failed", "status": git's exit code, "said": git's stderr
-//              (or why it did not run), "output": its stdout (status and
-//              log in squared's forms for sq.code to read; commit's
-//              summary), "file": for diff, where the diff was written}
+//   git.ask       a GitAsk, from Code
+//   git.answered  its GitAnswer, to Code: kept for it while Android makes
+//                 the window again
 //
 // git is the prefix's, run with the environment the Shell gives zsh
 // (environment()) and no prompt for a password (GIT_TERMINAL_PROMPT=0).
@@ -24,44 +17,52 @@
 export module sqide:git;
 
 import sqterm;
+import :programs;
 
 export namespace sqide {
 
+enum class GitWhat : std::uint8_t { status, log, diff, commit };
+
+/// What git is asked, in the workspace at `cwd`.
+struct GitAsk {
+    std::string cwd;
+    GitWhat what = GitWhat::status;
+    std::string path = {};     ///< for diff: a file, relative to the repository's top
+    bool untracked = false;    ///< it is a new file, which git does not know yet
+    std::string message = {};  ///< for commit
+};
+
+struct GitAnswer {
+    std::string cwd;  ///< the ask's
+    GitWhat what = GitWhat::status;
+    bool done = false;
+    std::string said = {};    ///< git's stderr, or why it did not run
+    std::string output = {};  ///< its stdout: status and log for sq.code to read
+    std::string file = {};    ///< for diff: where it was written
+};
+
+/// "status", "log": as git's own commands are called.
+[[nodiscard]] std::string_view name_of(GitWhat what) noexcept;
+
 namespace addresses {
-/// Ask git something: {"cwd", "what", "path", "message"}.
-inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> git{"git.ask"};
-/// git's last answer.
-inline constexpr sq::messaging::SnapshotKey git_state{"git.state"};
+/// Ask git something.
+inline constexpr sq::messaging::ParcelKey<GitAsk> git_ask{"git.ask"};
+/// What came of it.
+inline constexpr sq::messaging::ParcelKey<GitAnswer> git_answered{"git.answered"};
 }  // namespace addresses
 
-/// The model's part that runs git, one ask at a time.
+/// The model's part that runs git.
 class Git final {
 public:
-    static constexpr std::array takes{addresses::git.name()};
+    static constexpr auto takes = sq::messaging::names_of(addresses::git_ask);
 
-    explicit Git(sqterm::Places places);
-    ~Git();
-    Git(const Git&) = delete;
-    Git& operator=(const Git&) = delete;
-    Git(Git&&) = delete;
-    Git& operator=(Git&&) = delete;
+    explicit Git(sqterm::Places places) : places_(std::move(places)) {}
 
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
-    void readable(sq::messaging::Telegraph& t, int fd);
-    [[nodiscard]] bool watches(int fd) const noexcept { return fd >= 0 && fd == done_in_; }
 
 private:
-    /// `request` started on a thread of its own; its state published as running.
-    void start(sq::messaging::Telegraph& t, std::string request);
-
     sqterm::Places places_;
-    std::vector<std::string> environment_;
-    std::jthread worker_;
-    std::string answer_;  ///< the worker's git.state, read once it has ended
-    std::string next_;    ///< an ask that came while one ran: the last one
-    std::uint64_t id_ = 0;
-    int done_in_ = -1;  ///< the pipe the worker's end is said on: ours
-    int done_out_ = -1;
+    Jobs asked_;
 };
 
 }  // namespace sqide

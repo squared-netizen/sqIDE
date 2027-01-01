@@ -148,6 +148,9 @@ local warn = {"-Wall", "-Wextra", "-Wpedantic"}
 local sqconsole = exe{name = "sqconsole", srcs = {root .. "/console/client/sqconsole.cpp"},
                       deps = {squared.console}, flags = warn}
 
+-- sqgpg, squared's gpg (tools/sqgpg; docs/plans/openpgp.md).
+local sqgpg = squared.sqgpg{flags = warn}
+
 -- dap_test's program: debug information, no optimisation (code/test).
 local dap_debuggee = exe{name = "code/dap_debuggee", srcs = {root .. "/code/test/dap_debuggee.cpp"},
                          flags = {warn, "-g", "-O0"}}
@@ -188,6 +191,13 @@ local arena_bench = exe{name = "arena_bench", srcs = {root .. "/tools/bench/aren
 action{name = "arena-bench", needs = {arena_bench}, desc = "sq::Arena against new and std::pmr",
        cmd = {arena_bench}}
 
+-- Several models and their dispatcher, on this machine: `sqmake
+-- dispatch-bench` (docs/design/research/model-threads.md, Measured).
+local dispatch_bench = exe{name = "dispatch_bench", srcs = {root .. "/tools/bench/dispatch_bench.cpp"},
+                           deps = {squared.messaging}, flags = {warn, "-O2"}, default = false}
+action{name = "dispatch-bench", needs = {dispatch_bench}, desc = "what several models cost",
+       cmd = {dispatch_bench}}
+
 -- Every test: {module, name, deps (squared's libraries by name), and what
 -- else it compiles (its stubs, a source the host's library leaves out) or
 -- says}. The source is <module>/test/<name>.cpp unless `src` says.
@@ -221,6 +231,11 @@ local tests = {
   {"text", "change_test", {"text"}},
   {"text", "search_test", {"text"}},
   {"text", "query_test", {"text"}},
+  {"crypto", "hash_test", {"crypto"}},
+  {"crypto", "aes_test", {"crypto"}},
+  {"crypto", "public_key_test", {"crypto"}},
+  {"openpgp", "openpgp_test", {"openpgp"}},
+  {"openpgp", "gnupg_test", {}, needs = {sqgpg}, flags = {"-DSQGPG_PATH=\"" .. here .. "/" .. sqgpg .. "\""}},
   {"tool", "call_test", {"tool"}},
   {"declare", "declarations_test", {"declare"}},
   {"plugin", "loader_test", {"plugin"}, link = version_stamp.link,
@@ -251,6 +266,7 @@ local tests = {
 
   {"messaging", "address_test", {"messaging"}},
   {"messaging", "composite_test", {"messaging"}},
+  {"messaging", "dispatcher_test", {"messaging"}},
   {"messaging", "list_test", {"messaging"}},
   {"messaging", "snapshot_test", {"messaging"}},
   {"messaging", "telegram_ring_test", {"messaging"}},
@@ -259,6 +275,8 @@ local tests = {
   {"messaging", "telegraph_thread_test", {"messaging"}},
   {"messaging", "value_cache_test", {"messaging"}},
   {"messaging", "watch_test", {"messaging"}},
+  {"messaging", "workbench_test", {"messaging", "term"}},
+  {"messaging", "parcel_test", {"messaging"}},
 
   {"data", "zstd_test", {"data"}},
   {"data", "json_test", {"data"}},
@@ -397,8 +415,27 @@ for _, r in ipairs(runs) do
   if r.needs then for _, n in ipairs(r.needs) do programs[#programs + 1] = n end end
 end
 
+-- What stops an app's build at a thread of its own (squared.no_threads):
+-- each source, and what in it starts one, on which line.
+local thread_cases = {
+  {"int main() {}\nstd::jthread worker;", "std::jthread", 2},
+  {"/* a\n b */ std::thread( [] {} ).detach();", "std::thread", 2},
+  {"auto f = std::async( work );", "std::async", 1},
+  {"pthread_create( &t, nullptr, run, nullptr );", "pthread_create", 1},
+  {"// std::thread is not for an app\nlog( \"std::thread\" ); /* std::jthread */", nil},
+  {"std::this_thread::sleep_for( 1ms ); std::thread::id me; std::threadlike x;", nil},
+}
+
 verb("test", {needs = {programs, dexgen, dexgen_self_test}, call = function()
   local failed = {}
+  print("  test build/no_threads")
+  for i, case in ipairs(thread_cases) do
+    local what, line = squared.starts_thread(case[1])
+    if what ~= case[2] or line ~= case[3] then
+      print("    case " .. i .. ": " .. tostring(what) .. " on line " .. tostring(line))
+      failed[#failed + 1] = "build/no_threads"
+    end
+  end
   for _, r in ipairs(runs) do
     if sanitize.on and r.unsanitized then
       print("  not under the sanitizers: " .. r.mod .. "/" .. r.name .. " (" .. r.unsanitized .. ")")

@@ -14,9 +14,6 @@ namespace sqide {
 
 namespace {
 
-/// How long a plugin may take to say what it offers.
-constexpr std::chrono::milliseconds describe_most_time{10'000};
-
 /// Why a plugin could not be asked, in a line: "sqgame: <why>".
 std::string failed(std::string_view title, const sq::tool::ToolError& error) {
     if (error.code == sq::tool::ToolErrorCode::NotFound) {
@@ -173,31 +170,24 @@ PluginCatalog& PluginCatalog::the() {
     return catalog;
 }
 
-void PluginCatalog::watch(sq::Settings& settings) {
+void PluginCatalog::watch(sq::Settings& settings, sq::Stage& stage) {
     settings_ = &settings;
-    settings.set_plugins_changed([] {
-        try {
-            the().reload();
-        } catch (...) {
-            // No memory or no thread: the plugins as they were offered.
-        }
-    });
+    stage_ = &stage;
+    stage.take(addresses::described_plugins, [](Described said) { the().take(std::move(said)); })
+        .keep();
+    settings.set_plugins_changed([] { the().reload(); });
     // Remove leaves nothing: pins to its commands, its off-list line and
     // its library go with it (told before the plugins changed, while its
     // commands are still in the catalog).
     settings.set_plugin_removed([](const sq::RemovedPlugin& removed) {
-        try {
-            std::vector<std::string> gone;
-            for (const PluginCommand& command : the().commands()) {
-                if (command.id == removed.id) {
-                    gone.push_back(command.ex);
-                }
+        std::vector<std::string> gone;
+        for (const PluginCommand& command : the().commands()) {
+            if (command.id == removed.id) {
+                gone.push_back(command.ex);
             }
-            unpin_commands(gone);
-            PluginLibraries::the().removed(removed);
-        } catch (...) {
-            // No memory: what it left stays, as before Remove did this.
         }
+        unpin_commands(gone);
+        PluginLibraries::the().removed(removed);
     });
     reload();
 }
@@ -333,7 +323,7 @@ std::vector<sq::PluginName> PluginCatalog::workspace_plugins_for(
 std::vector<PluginCommand> PluginCatalog::commands_of(const std::vector<sq::PluginName>& plugins,
                                                       std::vector<std::string>& failures) {
     std::vector<PluginCommand> out;
-    take(plugins, out, failures);
+    sqide::take(plugins, out, failures);
     return out;
 }
 
@@ -348,9 +338,8 @@ void PluginCatalog::set_workspace(std::string_view root) {
 }
 
 void PluginCatalog::ask(std::vector<sq::PluginName> plugins) {
-    auto answer = std::make_shared<Answer>();
-    pending_ = answer;
-    std::vector<std::pair<std::string, std::string>> undeclared;  // id, program
+    pending_.emplace();
+    DescribeAsk undeclared{.round = ++round_};
     for (const sq::PluginName& plugin : plugins) {
         if (!plugin.declares.is_null()) {
             continue;
@@ -359,64 +348,55 @@ void PluginCatalog::ask(std::vector<sq::PluginName> plugins) {
         if (const auto failed = std::ranges::find(describe_failed_, plugin.id,
                                                   &std::pair<std::string, std::string>::first);
             failed != describe_failed_.end()) {
-            answer->failures.push_back(failed->second);
+            pending_->failures.push_back(failed->second);
             continue;
         }
-        undeclared.emplace_back(plugin.id, plugin.program);
+        undeclared.plugins.emplace_back(plugin.id, plugin.program);
     }
-    answer->plugins = std::move(plugins);
+    pending_->plugins = std::move(plugins);
     // The workspace's own, after: read here, as they are small (none while
     // every plugin is off).
     for (sq::PluginName& own : PluginLibraries::the().all_off()
                                    ? std::vector<sq::PluginName>{}
-                                   : plugins_for(workspace_, answer->failures)) {
-        answer->plugins.push_back(std::move(own));
+                                   : plugins_for(workspace_, pending_->failures)) {
+        pending_->plugins.push_back(std::move(own));
     }
-    if (undeclared.empty()) {
-        answer->done = true;  // all read: taken at the next follow()
+    if (undeclared.plugins.empty() || stage_ == nullptr) {
+        take(Described{.round = round_});  // all read
         return;
     }
-    std::thread([answer, undeclared = std::move(undeclared)] {
-        for (const auto& [id, program] : undeclared) {
-            const auto described =
-                sq::tool::describe_tool({.program = program, .most_time = describe_most_time});
-            if (!described.has_value()) {
-                const auto at = std::ranges::find(answer->plugins, id, &sq::PluginName::id);
-                answer->failures.push_back(failed(at->title, described.error()));
-                answer->failed.emplace_back(id, answer->failures.back());
-                continue;
-            }
-            answer->described.emplace_back(id, sq::tool::declared(*described));
-        }
-        answer->done = true;
-    }).detach();
+    static_cast<void>(stage_->telegraph().send(addresses::describe_ask, std::move(undeclared)));
 }
 
-bool PluginCatalog::follow() {
-    if (pending_ == nullptr || !pending_->done.load()) {
-        return false;
+void PluginCatalog::take(Described said) {
+    if (!pending_ || said.round != round_) {
+        return;  // another asking was made since
     }
-    const std::shared_ptr<Answer> answer = std::exchange(pending_, nullptr);
-    for (auto& failed : answer->failed) {
-        describe_failed_.push_back(std::move(failed));
+    Answer answer = std::move(*pending_);
+    pending_.reset();
+    const auto plugin = [&answer](const std::string& id) {
+        return std::ranges::find(answer.plugins, id, &sq::PluginName::id);
+    };
+    for (const auto& [id, error] : said.failed) {
+        const auto at = plugin(id);
+        answer.failures.push_back(failed(at != answer.plugins.end() ? at->title : id, error));
+        describe_failed_.emplace_back(id, answer.failures.back());
     }
     // What the programs that declared nothing said: kept, so later launches
     // ask nothing, and taken now.
-    for (auto& [id, declares] : answer->described) {
+    for (auto& [id, declares] : said.declares) {
         if (settings_ != nullptr) {
             static_cast<void>(settings_->keep_described(id, declares));
         }
-        const auto at = std::ranges::find(answer->plugins, id, &sq::PluginName::id);
-        if (at != answer->plugins.end()) {
+        if (const auto at = plugin(id); at != answer.plugins.end()) {
             at->declares = std::move(declares);
         }
     }
     commands_.clear();
-    failures_ = std::move(answer->failures);
-    take(answer->plugins, commands_, failures_);
-    plugins_ = std::move(answer->plugins);
+    failures_ = std::move(answer.failures);
+    sqide::take(answer.plugins, commands_, failures_);
+    plugins_ = std::move(answer.plugins);
     ++version_;
-    return true;
 }
 
 sq::data::JsonValue PluginCatalog::settings_of(std::string_view id) const {

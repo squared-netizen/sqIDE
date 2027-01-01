@@ -30,6 +30,8 @@ for _, f in ipairs(glob("sq_app/src/*.cppm")) do srcs[#srcs + 1] = f end
 for _, f in ipairs(glob("sq_app/src/ide/*.cpp")) do srcs[#srcs + 1] = f end
 for _, f in ipairs(glob("sq_app/src/ide/*.cppm")) do srcs[#srcs + 1] = f end
 
+squared.no_threads(srcs)  -- what takes time is a model's job (Telegraph::work)
+
 local app = library{name = "sqide_app", srcs = srcs,
                     deps = {squared.all, squared.settings, squared.icons, squared.nvim, squared.code,
                             squared.text, squared.tool, squared.declare, squared.plugin, squared.term},

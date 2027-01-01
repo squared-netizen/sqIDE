@@ -29,8 +29,6 @@ constexpr double autosave_after = 2.0;
 constexpr double complete_after = 0.3;
 /// The server's completions shown at most, best first.
 constexpr std::size_t most_completions = 30;
-/// While git answers, looked at this often.
-constexpr double git_poll = 0.1;
 
 /// What a file's edits are followed by: its workspace's language server
 /// (none: a file it does not take), and its breakpoints, which move with them.
@@ -368,6 +366,16 @@ sq::gui::ToggleButton* native_ctrl = nullptr;
 /// focused widget alone), so the sink tells it.
 NativeCode* native_awake = nullptr;
 
+/// What was asked of the model and is not answered yet: for which
+/// workspace, and the line that says so. The process's: Code made again
+/// (the window, Home and back) still waits.
+struct Waiting {
+    std::string what;  ///< "git", a plugin's command: one of each
+    std::string root;
+    std::string line;
+};
+std::vector<Waiting> waiting_for;
+
 /// What the Commands panel asked of Code, for its next act (ask_code).
 struct PendingAsk {
     CodeAsk ask = CodeAsk::run;
@@ -444,21 +452,12 @@ private:
     std::uint32_t keys_ = 0;
 };
 
-/// clangd being started on a thread of its own (language_server): what it
-/// made, read by the UI thread only once `done` says it is all there.
-struct ServerStart {
-    std::atomic<bool> done{false};
-    std::unique_ptr<sq::code::LspClient> lsp;  ///< none: not installed, or it did not start
-    sq::code::BraceStyle braces = sq::code::BraceStyle::attach;
-    std::string snippets_folder;
-};
-
 /// A workspace's open files, and the one shown. The process's.
 struct OpenFiles {
     /// Its language server (clangd), started with its first C or C++ file.
     std::unique_ptr<sq::code::LspClient> lsp;
-    /// Its start, while it runs on its thread (language_server, adopt_server).
-    std::shared_ptr<ServerStart> starting;
+    /// Which asking for it is waited for (language_server, server_started).
+    std::uint64_t server_turn = 0;
     /// Vim keys: its nvim, the view's text edited by it (over its RPC channel).
     std::unique_ptr<sq::code::NvimMode> vim;
     /// What the view sends `vim` (the view's key sink while Vim keys have it).
@@ -513,59 +512,19 @@ constexpr int most_server_restarts = 3;
 /// The largest file given to the language server whole (bigger: colours by the lexer only).
 constexpr std::size_t most_lsp_bytes = std::size_t{8} << 20U;
 
-/// clangd, from the packages' prefix (llvm-tools), started for a workspace
-/// on a thread of its own: started in the frame it took up to 174 ms (a
-/// fork, its reader thread, its first messages, the brace style read;
-/// Jesse's log, 2026-12-29). Until it is ready its files are kept without
-/// it; adopt_server takes it at the frame after it is done.
+/// The workspace's clangd, asked for with its first C or C++ file (Servers,
+/// in the model): until it is ready its files are kept without it;
+/// server_started takes it.
 [[nodiscard]] sq::code::LspClient* language_server(sq::Stage& stage, const std::string& workspace,
                                                    OpenFiles& open) {
-    if (open.lsp != nullptr || open.lsp_tried) {
-        return open.lsp.get();
+    if (open.lsp == nullptr && !open.lsp_tried) {
+        open.lsp_tried = true;
+        static std::uint64_t turns = 0;
+        open.server_turn = ++turns;
+        static_cast<void>(stage.telegraph().send(
+            addresses::server_ask, ServerAsk{.workspace = workspace, .turn = open.server_turn}));
     }
-    open.lsp_tried = true;
-    sq::files::FileSystem* files = stage.files();
-    if (files == nullptr) {
-        return nullptr;
-    }
-    using sq::files::FileType;
-    sqterm::Places places;
-    places.home = files->resolve_platform_path(FileType::Local, "home");
-    places.tmp = files->resolve_platform_path(FileType::Local, "usr/tmp");
-    places.prefix = files->resolve_platform_path(FileType::Local, "usr");
-    auto start = std::make_shared<ServerStart>();
-    open.starting = start;
-    // Detached, holding its own share: dropped meanwhile (a restart, the
-    // workspace closed), the server it made goes with the thread's share.
-    std::thread([start, places = std::move(places), workspace] {
-        const std::string clangd = places.prefix + "/bin/clangd";
-        std::error_code error;
-        if (std::filesystem::exists(clangd, error)) {  // else llvm-tools is not installed
-            auto lsp = std::make_unique<sq::code::LspClient>();
-            sq::code::LspClient::Options options;
-            options.program = clangd;
-            options.root = workspace;
-            options.environment = environment(places);
-            // compile_commands.json is the build's (sqmake's, or square intel's).
-            options.arguments = {"--compile-commands-dir=build", "--header-insertion=never"};
-            // Forms (a for loop, a call's arguments) as snippets, with their stops.
-            options.snippets = true;
-            if (lsp->start(options).has_value()) {
-                // The project's brace style, for the forms put in (Settings may override).
-                if (std::ifstream in(std::filesystem::path(workspace) / ".clang-format",
-                                     std::ios::binary);
-                    in) {
-                    const std::string text{std::istreambuf_iterator<char>(in),
-                                           std::istreambuf_iterator<char>()};
-                    start->braces = sq::code::brace_style_of(text);
-                }
-                start->snippets_folder = places.home + "/.config/sqide/snippets";
-                start->lsp = std::move(lsp);
-            }
-        }
-        start->done.store(true, std::memory_order_release);
-    }).detach();
-    return nullptr;
+    return open.lsp.get();
 }
 
 /// `file` given to its workspace's language server, and its edits after:
@@ -890,26 +849,36 @@ void drop_server(OpenFiles& open, bool again) {
     }
     // Ended on a thread of its own: a server slow to go never holds a frame.
     sq::code::LspClient::stop_later(std::move(open.lsp));
-    open.starting.reset();  // one being started goes when its thread ends
+    open.server_turn = 0;  // one being started is let go when it comes
     open.lsp_tried = !again;
 }
 
-/// The language server, once its thread has started it: taken, and the
-/// files kept without it given to it (their sync made again this frame).
-void adopt_server(OpenFiles& open) {
-    if (open.starting == nullptr || !open.starting->done.load(std::memory_order_acquire)) {
+/// A language server started: taken, and the files kept without it given to
+/// it (their sync made again this frame). One no longer waited for goes.
+void server_started(ServerStarted started) {
+    const auto at = opened.find(started.workspace);
+    if (at == opened.end() || at->second.server_turn != started.turn) {
+        sq::code::LspClient::stop_later(std::move(started.lsp));
         return;
     }
-    const std::shared_ptr<ServerStart> start = std::exchange(open.starting, nullptr);
-    if (start->lsp == nullptr) {
+    OpenFiles& open = at->second;
+    open.server_turn = 0;
+    if (started.lsp == nullptr) {
         return;  // not installed, or it did not start: the lexer's colours only
     }
-    open.braces = start->braces;
-    open.snippets_folder = std::move(start->snippets_folder);
-    open.lsp = std::move(start->lsp);
+    open.braces = started.braces;
+    open.snippets_folder = std::move(started.snippets_folder);
+    open.lsp = std::move(started.lsp);
     for (OpenFile& file : open.files) {
         unsync_file(file);
     }
+}
+
+void start_code(sq::Stage& stage) {
+    waiting_for.clear();  // the launch before's, if any
+    stage.take(addresses::server_started, [](ServerStarted started) {
+        server_started(std::move(started));
+    }).keep();
 }
 
 void stop_native_helpers(const std::string& workspace) {
@@ -1094,19 +1063,28 @@ NativeCode::NativeCode(sq::Stage& stage, float font_units, int percent, GridNvim
     });
     drawers_.attach(*this);
     native_awake = this;
+    // What it asked of the model, answered here: an answer that came while
+    // no Code was (Android making the window again, Home over it) too.
+    takes_[0] = stage_.take(addresses::git_answered,
+                            [this](const GitAnswer& answer) { git_answered(answer); });
+    takes_[1] = stage_.take(addresses::recipes,
+                            [this](RecipeList list) { take_recipes(std::move(list)); });
+    takes_[2] =
+        stage_.take(addresses::planned, [this](ReplacePlan plan) { planned(std::move(plan)); });
+    takes_[3] =
+        stage_.take(addresses::refactor_made, [this](const RefactorMade& done) { made(done); });
+    takes_[4] = stage_.take(addresses::plugin_answered,
+                            [this](PluginAnswer answer) { plugin_answered(std::move(answer)); });
+    takes_[5] = stage_.take(addresses::health_answered,
+                            [this](HealthAnswer answer) { health_answered(std::move(answer)); });
+    takes_[6] =
+        stage_.take(addresses::play_answered, [this](const PlayAnswer& answer) { play_said(answer); });
+    play_runs_ = play_now().runs;
+    play_seen_ = play_now_version();
 }
 
 NativeCode::~NativeCode() {
     stage_.take_back(nullptr);
-    if (!plugin_runs_.empty()) {
-        // Code went while a plugin's call was out: its answer is not acted on.
-        play_trace(
-            std::format("Code: closed with {} plugin call(s) still out; their answers are lost",
-                        plugin_runs_.size()));
-    }
-    for (auto& [ask, worker] : health_asks_) {
-        worker.request_stop();  // their programs stopped: the joins are short
-    }
     native_ctrl = nullptr;  // the key row goes with this widget
     if (native_awake == this) {
         native_awake = nullptr;
@@ -1269,10 +1247,6 @@ void NativeCode::follow_server(double delta_seconds) {
     OpenFiles* files = current();
     if (files == nullptr) {
         return;
-    }
-    if (files->starting != nullptr) {
-        adopt_server(*files);
-        request_frame_in(0.1);  // looked at again until it is ready
     }
     for (OpenFile& file : files->files) {
         sync_file(stage_, shown_workspace, *files, file);
@@ -2134,13 +2108,13 @@ void NativeCode::sheet_ran(sq::gui::Sheet& sheet, std::uint32_t id) {
                 return;
             }
             save_all();  // what is shown is committed
-            ask_git("commit", {}, false, typed);
+            ask_git(GitWhat::commit, {}, false, typed);
             return;
         case commit_all_action:
             ask_commit();
             return;
         case history_action:
-            ask_git("log");
+            ask_git(GitWhat::log);
             return;
         case breakpoint_action:
             toggle_breakpoint(problems_line_);
@@ -2154,69 +2128,65 @@ void NativeCode::sheet_ran(sq::gui::Sheet& sheet, std::uint32_t id) {
     }
 }
 
-void NativeCode::ask_git(std::string_view what, std::string_view path, bool untracked,
-                         std::string_view message) {
+void NativeCode::ask_git(GitWhat what, std::string path, bool untracked, std::string message) {
     if (shown_workspace.empty()) {
         return;
     }
     drawers_.close();
-    auto& t = stage_.telegraph();
-    const auto shot = t.snapshot(addresses::git_state);
-    git_seen_ = shot ? shot->sequence : 0;
-    git_asked_ = std::string(what);
-    const std::string request = "{\"cwd\": " + json_string(shown_workspace) +
-                                ", \"what\": " + json_string(what) +
-                                ", \"path\": " + json_string(path) +
-                                ", \"untracked\": " + json_string(untracked ? "yes" : "no") +
-                                ", \"message\": " + json_string(message) + "}";
-    static_cast<void>(t.do_(addresses::git, std::string_view(request)));
-    request_frame_in(git_poll);
+    wait_for("git", "git: " + std::string(name_of(what)) + "...");
+    static_cast<void>(stage_.telegraph().send(addresses::git_ask,
+                                              GitAsk{.cwd = shown_workspace,
+                                                     .what = what,
+                                                     .path = std::move(path),
+                                                     .untracked = untracked,
+                                                     .message = std::move(message)}));
 }
 
-void NativeCode::follow_git() {
-    if (git_asked_.empty()) {
+void NativeCode::wait_for(std::string what, std::string line) {
+    std::erase_if(waiting_for, [&](const Waiting& one) { return one.what == what; });
+    waiting_for.push_back(
+        {.what = std::move(what), .root = shown_workspace, .line = std::move(line)});
+    request_frame();
+}
+
+bool NativeCode::waited_for(std::string_view what, std::string_view root) {
+    return std::erase_if(waiting_for, [&](const Waiting& one) {
+               return one.what == what && one.root == root;
+           }) != 0;
+}
+
+void NativeCode::follow_waiting() {
+    const auto last = std::ranges::find_last(waiting_for, shown_workspace, &Waiting::root);
+    if (!last.empty()) {
+        show_status(last.begin()->line);  // over nvim's line while it lasts
+        status_waits_ = true;
+    } else if (std::exchange(status_waits_, false)) {
+        show_status(said_);  // answered, or another workspace is shown
+    }
+}
+
+void NativeCode::git_answered(const GitAnswer& answer) {
+    if (!waited_for("git", answer.cwd) || answer.cwd != shown_workspace) {
+        return;  // another workspace was opened since
+    }
+    if (!answer.done) {
+        show_note(answer.what == GitWhat::commit ? "Not committed" : "Git",
+                  answer.said.empty() ? "git stopped without saying why." : answer.said);
         return;
     }
-    const auto wait = [this] {
-        show_status("git: " + git_asked_ + "...");  // over nvim's line while it lasts
-        request_frame_in(git_poll);
-    };
-    auto& t = stage_.telegraph();
-    const auto shot = t.snapshot(addresses::git_state);
-    if (!shot || shot->sequence == git_seen_) {
-        wait();
-        return;
-    }
-    git_seen_ = shot->sequence;
-    const auto parsed = sq::data::parse_json(
-        {reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()});
-    if (!parsed.has_value() || text_of(parsed->find("cwd")) != shown_workspace ||
-        text_of(parsed->find("what")) != git_asked_ ||
-        text_of(parsed->find("state")) == "running") {
-        wait();  // another's, or ours not yet
-        return;
-    }
-    const std::string state = text_of(parsed->find("state"));
-    const std::string what = std::exchange(git_asked_, std::string());
-    show_status(said_);  // the git line away: a save's failure stays
-    if (state != "done") {
-        std::string said = text_of(parsed->find("said"));
-        if (said.empty()) {
-            said = "git stopped without saying why.";
-        }
-        show_note(what == "commit" ? "Not committed" : "Git", said);
-        return;
-    }
-    const std::string output = text_of(parsed->find("output"));
-    if (what == "status") {
-        show_changes(sq::code::read_git_status(output));
-    } else if (what == "log") {
-        show_history(sq::code::read_git_log(output));
-    } else if (what == "diff") {
-        static_cast<void>(
-            open_native_file(stage_, shown_workspace, text_of(parsed->find("file")), 1));
-    } else if (what == "commit") {
-        show_note("Committed", output);
+    switch (answer.what) {
+        case GitWhat::status:
+            show_changes(sq::code::read_git_status(answer.output));
+            break;
+        case GitWhat::log:
+            show_history(sq::code::read_git_log(answer.output));
+            break;
+        case GitWhat::diff:
+            static_cast<void>(open_native_file(stage_, shown_workspace, answer.file, 1));
+            break;
+        case GitWhat::commit:
+            show_note("Committed", answer.output);
+            break;
     }
 }
 
@@ -2273,7 +2243,7 @@ void NativeCode::show_changes(const sq::code::GitStatus& status) {
                 c.path + "  " + change_name(c),
                 [this, path = c.path, untracked = c.kind == sq::code::GitChangeKind::untracked] {
                     close_sheet();  // gone once this tap is done
-                    ask_git("diff", path, untracked);
+                    ask_git(GitWhat::diff, path, untracked);
                 }))
             .fill_x()
             .grow_x()
@@ -2420,7 +2390,7 @@ void NativeCode::follow_vim() {
             files->vim_quit_asked = true;
             quit_nvim_if_saved(files->vim->client());
         }
-        show_status(said_);  // a save that failed, else nothing
+        plain_status();
         return;
     }
     if (sq::code::NvimMode::no_file(file->path) &&
@@ -2430,7 +2400,7 @@ void NativeCode::follow_vim() {
     }
     sq::code::NvimMode* vim = vim_for(stage_, shown_workspace, *files, *file);
     if (vim == nullptr) {
-        show_status(said_);
+        plain_status();
         return;  // its lines not all found yet, or nvim would not start
     }
     if (VimSink* sink = files->vim_sink.get(); view_->key_sink() != sink) {
@@ -2601,6 +2571,15 @@ vim.keymap.set({ 'i', 's' }, '<M-h>', jump(-1, '<M-h>'), { expr = true })
     }
     show_status(said);
     status_vim_ = vim;  // after show_status, which forgets it
+}
+
+void NativeCode::plain_status() {
+    // No nvim to say anything: a line said stays until the next touch or key
+    // (input_capture); a save that failed comes back after it.
+    if (status_vim_ != nullptr || status_said_ != said_) {
+        status_said_ = said_;
+        show_status(said_);
+    }
 }
 
 void NativeCode::cmdline_pasted(sq::gui::TextField& /*field*/, std::string_view text) {
@@ -3478,9 +3457,9 @@ void NativeCode::make_commands() {
         {"SqVariables", [this] { show_variables(); }},
         {"SqDebugOutput", [this] { show_debug_output(); }},
         {"SqDebugStop", [this] { stop_debugging(); }},
-        {"SqGitChanges", [this] { ask_git("status"); }},
+        {"SqGitChanges", [this] { ask_git(GitWhat::status); }},
         {"SqGitCommit", [this] { ask_commit(); }},
-        {"SqGitHistory", [this] { ask_git("log"); }},
+        {"SqGitHistory", [this] { ask_git(GitWhat::log); }},
         {"SqLine", [this] { go_to_line(); }},
         // The workspace's files in the code's place; again, back to the code.
         {"SqFiles", [this] { show_tree(!tree_shown_); }},
@@ -3546,10 +3525,6 @@ void NativeCode::follow_plugins() {
         }
     }
     catalog.set_workspace(shown_workspace);  // its own plugins/, read when it changes
-    static_cast<void>(catalog.follow());
-    if (catalog.asking()) {
-        request_frame_in(0.25);
-    }
     if (plugins_seen_ == catalog.version()) {
         return;
     }
@@ -3593,14 +3568,34 @@ void NativeCode::follow_plugins() {
     }
 }
 
+namespace {
+
+/// A plugin's own `link_port` setting: the game's editor link; 0 (or none): any free one.
+[[nodiscard]] std::uint16_t link_port_of(const sq::data::JsonValue& settings) {
+    const sq::data::JsonValue* p = settings.find("link_port");
+    double port = 0.0;
+    if (p == nullptr) {
+        return 0;
+    }
+    if (const auto* n = p->unsigned_integer_if()) {
+        port = static_cast<double>(*n);
+    } else if (const auto* i = p->signed_integer_if()) {
+        port = static_cast<double>(*i);
+    } else if (const auto* d = p->real_if()) {
+        port = *d;
+    }
+    return port >= 1.0 && port <= 65535.0 ? static_cast<std::uint16_t>(port) : std::uint16_t{0};
+}
+
+}  // namespace
+
 void NativeCode::run_plugin(const PluginCommand& command, std::string_view line) {
     drawers_.close();
     std::string why;
     if (command.runs_in == "play") {
         // A game command: the line as the game's console takes it, over the
         // editor link (sqgame's editor-link.md, section 3).
-        PlayWindow& play = PlayWindow::the();
-        const std::vector<std::string>& offered = play.game_commands();
+        const std::vector<std::string>& offered = play_now().game_commands;
         if (!offered.empty() && std::ranges::find(offered, command.console) == offered.end()) {
             show_status(std::format("The running game does not offer {}; it is not sent.",
                                     command.console));
@@ -3612,12 +3607,13 @@ void NativeCode::run_plugin(const PluginCommand& command, std::string_view line)
             sent += ' ';
             sent += line.substr(start);
         }
-        if (!play.send(":" + command.ex, sent, why)) {
-            show_status(why);
+        if (play_now().state != PlayState::running) {
+            show_status("No game is running; Run starts one.");
             return;
         }
         show_status(":" + command.ex + "...");
-        request_frame_in(0.1);
+        static_cast<void>(stage_.telegraph().do_(
+            addresses::play_send, std::string_view(":" + command.ex + "\t" + sent)));
         return;
     }
     std::optional<sq::data::JsonValue> args = plugin_arguments(command, line, why);
@@ -3660,57 +3656,19 @@ void NativeCode::run_plugin(const PluginCommand& command, std::string_view line)
     }
     play_trace(std::format("Code: calling `{} call` command {} for workspace {}", command.program,
                            command.command, shown_workspace));
-    auto run = std::make_shared<PluginRun>();
-    run->title = ":" + command.ex;
-    run->plugin_id = command.id;
-    run->from_home = running_from_home_;
-    show_status(run->title + "... (:SqPluginStop stops it)");
-    std::jthread worker([run, command, args = std::move(*args),
-                         context = sq::data::JsonValue(std::move(context)),
-                         root = shown_workspace](const std::stop_token& stop) {
-        const auto got = sq::tool::call({.program = command.program,
-                                         .command = command.command,
-                                         .args = args,
-                                         .context = context,
-                                         .stop = stop});
-        if (!got.has_value()) {
-            run->text = got.error().code == sq::tool::ToolErrorCode::NotFound
-                            ? command.plugin + "'s program is not installed (Packages has it)."
-                        : got.error().code == sq::tool::ToolErrorCode::Cancelled
-                            ? run->title + " stopped"
-                            : command.plugin + ": " + got.error().what();
-        } else if (!command.versions.empty() && !got->version.empty() &&
-                   !sq::tool::version_in(got->version, command.versions)) {
-            // Its cartridge was made for other versions of the program: act on nothing.
-            run->text =
-                std::format("{}: its program is {}, and it was made for {}. Update it in Packages.",
-                            command.plugin, got->version, command.versions);
-        } else if (!got->ok) {
-            run->text = got->message.empty() ? command.plugin + ": " + got->code : got->message;
-        } else {
-            run->ok = true;
-            run->answer = sq::tool::answer_of(got->result);
-            if (run->answer.kind == sq::tool::AnswerKind::edits) {
-                // Read here, off the UI thread; shown for a yes as a refactor's is.
-                run->plan = std::make_shared<ReplacePlan>();
-                run->plan->nothing = run->title + " changes nothing.";
-                read_plan(run->answer.plan, root, *run->plan, stop);
-                run->plan->done = true;
-            }
-        }
-        run->done = true;
-    });
-    plugin_runs_.emplace_back(std::move(run), std::move(worker));
-    request_frame_in(0.1);
+    wait_for(":" + command.ex, ":" + command.ex + "... (:SqPluginStop stops it)");
+    static_cast<void>(stage_.telegraph().send(
+        addresses::plugin_call,
+        PluginCall{.command = command,
+                   .args = std::move(*args),
+                   .context = sq::data::JsonValue(std::move(context)),
+                   .root = shown_workspace,
+                   .link_port = link_port_of(PluginCatalog::the().settings_of(command.id)),
+                   .from_home = running_from_home_}));
 }
 
 void NativeCode::stop_plugins() {
-    for (auto& [run, worker] : plugin_runs_) {
-        worker.request_stop();
-    }
-    if (plugin_runs_.empty()) {
-        show_status("No plugin command is running.");
-    }
+    static_cast<void>(stage_.telegraph().do_(addresses::plugin_stop));
 }
 
 void NativeCode::check_plugins(std::string_view id) {
@@ -3724,10 +3682,9 @@ void NativeCode::check_plugins(std::string_view id) {
             return;
         }
     }
-    for (auto& [ask, worker] : health_asks_) {
-        worker.request_stop();  // the last asks, no longer wanted
-    }
-    health_asks_.clear();
+    static std::uint64_t rounds = 0;
+    health_round_ = ++rounds;
+    HealthAsk ask{.round = health_round_};
     health_.clear();
     const PluginLibraries& libraries = PluginLibraries::the();
     sq::files::FileSystem* files = stage_.files();
@@ -3756,40 +3713,18 @@ void NativeCode::check_plugins(std::string_view id) {
         if (plugin.program.empty()) {
             continue;
         }
-        // Its program's own `health`, on a thread of its own.
+        // Its program's own `health`.
         sq::data::JsonValue::Object context{{"workspace", sq::data::JsonValue(shown_workspace)}};
         if (const std::string data = PluginCatalog::the().data_of(plugin.id);
             files != nullptr && !data.empty()) {
             context.emplace("data", sq::data::JsonValue(files->resolve_platform_path(
                                         sq::files::FileType::Local, data)));
         }
-        auto ask = std::make_shared<HealthAsk>();
-        ask->id = plugin.id;
-        std::jthread worker([ask, program = plugin.program,
-                             context = sq::data::JsonValue(std::move(context))](
-                                const std::stop_token& stop) {
-            const auto got = sq::tool::call({.program = program,
-                                             .command = "health",
-                                             .args = {},
-                                             .context = context,
-                                             .stop = stop,
-                                             .most_time = std::chrono::seconds{10}});
-            if (!got.has_value()) {
-                ask->found = got.error().code != sq::tool::ToolErrorCode::NotFound;
-                if (ask->found) {
-                    ask->failure = got.error().what();
-                }
-            } else if (!got->ok) {
-                ask->version = got->version;
-                ask->failure = got->message.empty() ? got->code : got->message;
-            } else {
-                ask->version = got->version;
-                ask->lines = sq::tool::health_of(got->result);
-            }
-            ask->done = true;
-        });
-        health_asks_.emplace_back(std::move(ask), std::move(worker));
+        ask.plugins.push_back({.id = plugin.id,
+                               .program = plugin.program,
+                               .context = sq::data::JsonValue(std::move(context))});
     }
+    static_cast<void>(stage_.telegraph().send(addresses::health_ask, std::move(ask)));
     health_open_ = true;
     health_dirty_ = true;
     show_health(true);
@@ -3815,40 +3750,27 @@ void NativeCode::close_health() {
     if (!health_open_) {
         return;
     }
-    for (auto& [ask, worker] : health_asks_) {
-        worker.request_stop();
-    }
-    health_asks_.clear();
+    health_round_ = 0;  // what is still asked is not waited for
     health_.clear();
     health_open_ = false;
     show_health(false);
 }
 
+void NativeCode::health_answered(HealthAnswer answer) {
+    const auto at = std::ranges::find(health_, answer.id, &sq::PluginHealth::id);
+    if (answer.round != health_round_ || at == health_.end()) {
+        return;  // another look's, or the tab closed
+    }
+    at->program_found = answer.found;
+    at->version = std::move(answer.version);
+    at->failure = std::move(answer.failure);
+    at->lines = std::move(answer.lines);
+    at->answered = answer.found;
+    health_dirty_ = true;
+}
+
 void NativeCode::follow_health() {
-    if (!health_open_) {
-        return;
-    }
-    bool waiting = false;
-    for (auto& [ask, worker] : health_asks_) {
-        if (!ask->done) {
-            waiting = true;
-            continue;
-        }
-        const auto at = std::ranges::find(health_, ask->id, &sq::PluginHealth::id);
-        if (at == health_.end() || at->answered || !at->program_found) {
-            continue;  // taken already
-        }
-        at->program_found = ask->found;
-        at->version = ask->version;
-        at->failure = ask->failure;
-        at->lines = ask->lines;
-        at->answered = ask->found;
-        health_dirty_ = true;
-    }
-    if (waiting) {
-        request_frame_in(0.25);
-    }
-    if (!health_dirty_) {
+    if (!health_open_ || !health_dirty_) {
         return;
     }
     health_dirty_ = false;
@@ -3903,80 +3825,79 @@ void NativeCode::try_load_library() {
                           warning.empty() ? std::string{} : "\n\nWarning: " + warning));
 }
 
+namespace {
+
+/// Answers that came while Home was shown, and that only Code can show.
+std::vector<PluginAnswer> for_code;
+
+}  // namespace
+
+void keep_for_code(PluginAnswer answer) {
+    for_code.push_back(std::move(answer));
+}
+
 void NativeCode::follow_plugin_run() {
-    if (plugin_runs_.empty()) {
-        return;
-    }
-    request_frame_in(0.1);
-    for (std::size_t i = 0; i < plugin_runs_.size();) {
-        if (!plugin_runs_[i].first->done) {
-            ++i;
-            continue;
-        }
-        plugin_runs_[i].second.join();
-        const std::shared_ptr<PluginRun> run = std::move(plugin_runs_[i].first);
-        plugin_runs_.erase(plugin_runs_.begin() + static_cast<std::ptrdiff_t>(i));
-        play_trace(std::format("Code: {} answered: {}{}", run->title, run->ok ? "ok" : "failed: ",
-                               run->ok ? std::format(" (kind {}, play action {}, has build {})",
-                                                     static_cast<int>(run->answer.kind),
-                                                     static_cast<int>(run->answer.action),
-                                                     run->answer.start.find("build") != nullptr)
-                                       : run->text));
-        if (!run->ok) {
-            say_failed(*run, run->text);
-            continue;
-        }
-        const sq::tool::ToolAnswer& answer = run->answer;
-        show_status(run->title + " done");
-        switch (answer.kind) {
-            case sq::tool::AnswerKind::text:
-                show_note(run->title, answer.text.empty() ? "Done." : answer.text);
-                break;
-            case sq::tool::AnswerKind::open:
-                static_cast<void>(open_native_file(stage_, shown_workspace, answer.path,
-                                                   std::max<std::int64_t>(answer.line, 1)));
-                break;
-            case sq::tool::AnswerKind::edits:
-                // Shown as a refactor's plan: applied only on your tap.
-                if (replace_plan_ != nullptr) {
-                    show_status("A replace is still being planned; " + run->title +
-                                "'s edits were not shown.");
-                } else {
-                    replace_plan_ = run->plan;
-                }
-                break;
-            case sq::tool::AnswerKind::list: {
-                if (answer.items.empty()) {
-                    show_note(answer.title.empty() ? run->title : answer.title, "Nothing.");
-                    break;
-                }
-                std::vector<Place> places;
-                for (const sq::tool::AnswerItem& item : answer.items) {
-                    if (places.size() == most_places) {
-                        break;
-                    }
-                    places.push_back({.label = item.label,
-                                      .path = item.path,
-                                      .line = static_cast<std::uint32_t>(
-                                          std::clamp<std::int64_t>(item.line, 0, 1 << 30))});
-                }
-                show_places(answer.title.empty() ? run->title : answer.title, places,
-                            answer.items.size());
-                break;
-            }
-            case sq::tool::AnswerKind::run:
-                run_argv_on_home(stage_, answer.argv,
-                                 answer.title.empty() ? run->title : answer.title);
-                break;
-            case sq::tool::AnswerKind::play:
-                follow_play_answer(*run);
-                break;
-        }
+    for (PluginAnswer& answer : std::exchange(for_code, {})) {
+        plugin_answered(std::move(answer));
     }
 }
 
-void NativeCode::say_failed(const PluginRun& run, const std::string& why) {
-    if (run.from_home) {
+void NativeCode::plugin_answered(PluginAnswer run) {
+    waited_for(run.title, run.root);
+    if (!run.ok) {
+        say_failed(run.from_home, run.text);
+        return;
+    }
+    const sq::tool::ToolAnswer& answer = run.answer;
+    const bool elsewhere = run.root != shown_workspace;
+    if (elsewhere && answer.kind != sq::tool::AnswerKind::text) {
+        // What it names is in a workspace no longer shown.
+        show_status(run.title + " is done, in " +
+                    std::filesystem::path(run.root).filename().string());
+        return;
+    }
+    show_status(run.title + " done");
+    switch (answer.kind) {
+        case sq::tool::AnswerKind::text:
+            show_note(run.title, answer.text.empty() ? "Done." : answer.text);
+            break;
+        case sq::tool::AnswerKind::open:
+            static_cast<void>(open_native_file(stage_, shown_workspace, answer.path,
+                                               std::max<std::int64_t>(answer.line, 1)));
+            break;
+        case sq::tool::AnswerKind::edits:
+            planned(std::move(run.plan));  // as a refactor's: applied only on your tap
+            break;
+        case sq::tool::AnswerKind::list: {
+            if (answer.items.empty()) {
+                show_note(answer.title.empty() ? run.title : answer.title, "Nothing.");
+                break;
+            }
+            std::vector<Place> places;
+            for (const sq::tool::AnswerItem& item : answer.items) {
+                if (places.size() == most_places) {
+                    break;
+                }
+                places.push_back({.label = item.label,
+                                  .path = item.path,
+                                  .line = static_cast<std::uint32_t>(
+                                      std::clamp<std::int64_t>(item.line, 0, 1 << 30))});
+            }
+            show_places(answer.title.empty() ? run.title : answer.title, places,
+                        answer.items.size());
+            break;
+        }
+        case sq::tool::AnswerKind::run:
+            run_argv_on_home(stage_, answer.argv,
+                             answer.title.empty() ? run.title : answer.title);
+            break;
+        case sq::tool::AnswerKind::play:
+            break;  // the Play window's (PluginCalls)
+    }
+}
+
+void NativeCode::say_failed(bool from_home, const std::string& why) {
+    if (from_home) {
         say_on_home(why);  // where its button was (Jesse, Dec 29: Code shown, no reason)
         go_home(stage_);
         return;
@@ -3984,134 +3905,73 @@ void NativeCode::say_failed(const PluginRun& run, const std::string& why) {
     show_status(why);
 }
 
-void NativeCode::follow_play_answer(const PluginRun& run) {
-    PlayWindow& play = PlayWindow::the();
-    switch (run.answer.action) {
-        case sq::tool::PlayAction::start: {
-            // The plugin's own link_port setting; 0 (or none) picks a free one.
-            std::uint16_t port = 0;
-            const sq::data::JsonValue settings = PluginCatalog::the().settings_of(run.plugin_id);
-            if (const sq::data::JsonValue* p = settings.find("link_port"); p != nullptr) {
-                if (const auto* n = p->unsigned_integer_if(); n != nullptr && *n <= 65535) {
-                    port = static_cast<std::uint16_t>(*n);
-                } else if (const auto* i = p->signed_integer_if(); i != nullptr && *i > 0 && *i <= 65535) {
-                    port = static_cast<std::uint16_t>(*i);
-                } else if (const auto* d = p->real_if(); d != nullptr && *d >= 1.0 && *d <= 65535.0) {
-                    port = static_cast<std::uint16_t>(*d);
-                }
-            }
-            // The Runner's last run id: the build is the next.
-            std::uint64_t runs_before = 0;
-            if (const auto shot = stage_.telegraph().snapshot(addresses::output)) {
-                const auto parsed = sq::data::parse_json(std::string_view(
-                    reinterpret_cast<const char*>(shot->bytes.data()), shot->bytes.size()));
-                const sq::data::JsonValue* id = parsed.has_value() ? parsed->find("id") : nullptr;
-                if (const auto* n = id != nullptr ? id->unsigned_integer_if() : nullptr) {
-                    runs_before = *n;
-                } else if (const auto* i = id != nullptr ? id->signed_integer_if() : nullptr;
-                           i != nullptr && *i > 0) {
-                    runs_before = static_cast<std::uint64_t>(*i);
-                }
-            }
-            const std::string why = play.start(
-                run.answer.start, port,
-                [this, title = run.title](std::vector<std::string> argv, std::string named) {
-                    run_argv_on_home(stage_, std::move(argv),
-                                     named.empty() ? title + ": the build" : named);
-                },
-                runs_before);
-            play_trace("Code: play start: " + (why.empty() ? std::string("taken") : why));
-            if (!why.empty()) {
-                say_failed(run, run.title + ": " + why);
-            } else if (run.from_home && play.state() == PlayState::starting) {
-                // No build to wait for (the library is up to date, as after
-                // Build debug): Home, where its button was, follows the
-                // window and says what came of it, as after a build.
-                go_home(stage_);
-            }
-            play_checked_ = false;
-            request_frame_in(0.1);
-            break;
-        }
-        case sq::tool::PlayAction::stop:
-            show_status(play.stop());
-            request_frame_in(0.1);
-            break;
-        case sq::tool::PlayAction::log: {
-            std::string why;
-            const std::string text = play.crash_log(why);
-            if (text.empty()) {
-                show_status(why);
-            } else {
-                show_note("The last game's crash log", text);
-            }
-            break;
-        }
+void NativeCode::play_said(const PlayAnswer& answer) {
+    if (answer.from_home) {
+        say_failed(true, answer.title.empty() ? answer.text : answer.title + ": " + answer.text);
+    } else if (answer.line) {
+        show_status(answer.text);
+    } else {
+        show_note(answer.title, answer.text);
     }
 }
 
 void NativeCode::follow_play() {
-    PlayWindow& play = PlayWindow::the();
-    if (!play.busy()) {
+    if (play_seen_ == play_now_version()) {
         return;
     }
-    if (play.state() == PlayState::building) {
-        if (const auto shot = stage_.telegraph().snapshot(addresses::output)) {
-            // Read only when the snapshot is new.
-            runner_.read(shot->sequence,
-                         std::string_view(reinterpret_cast<const char*>(shot->bytes.data()),
-                                          shot->bytes.size()));
-        }
+    play_seen_ = play_now_version();
+    const PlayNow& play = play_now();
+    if (!play.status.empty()) {
+        show_status(play.status);
     }
-    std::vector<PlayAnswer> answers;
-    if (const std::string said = play.follow(runner_, answers); !said.empty()) {
-        show_status(said);
-    }
-    for (const PlayAnswer& answer : answers) {
-        show_note(answer.title, answer.text);
+    if (std::exchange(play_runs_, play.runs) != play.runs &&
+        (play.state == PlayState::building ||
+         (play.from_home && play.state == PlayState::starting))) {
+        // A Run asked for here: Home has its build on the Run card, and says
+        // what came of the window. Without a build (the library is up to
+        // date, as after Build debug), only when its button was there.
+        go_home(stage_);
     }
     // What the running game offers, against what its plugin declares: a
     // command in one and not the other is said, never run blindly
-    // (editor-link.md, section 4).
-    if (play.state() != PlayState::running) {
-        play_checked_ = false;
-    } else if (!play_checked_ && !play.game_commands().empty()) {
-        play_checked_ = true;
-        const std::vector<std::string>& offered = play.game_commands();
-        std::vector<std::string> declared;
-        for (const PluginCommand& command : PluginCatalog::the().commands()) {
-            if (command.runs_in == "play") {
-                declared.push_back(command.console);
-            }
-        }
-        std::string missing;
-        std::string extra;
-        for (const std::string& name : declared) {
-            if (std::ranges::find(offered, name) == offered.end()) {
-                missing += (missing.empty() ? "" : ", ") + name;
-            }
-        }
-        for (const std::string& name : offered) {
-            if (std::ranges::find(declared, name) == declared.end()) {
-                extra += (extra.empty() ? "" : ", ") + name;
-            }
-        }
-        if (!missing.empty() || !extra.empty()) {
-            std::string text;
-            if (!missing.empty()) {
-                text += "The plugin declares commands this game does not offer, so they are not "
-                        "sent: " + missing + ".";
-            }
-            if (!extra.empty()) {
-                text += std::string(text.empty() ? "" : "\n\n") +
-                        "This game offers commands the plugin does not declare (type them in "
-                        "the game's console): " + extra + ".";
-            }
-            show_note("The game and its plugin differ", text);
+    // (editor-link.md, section 4). Once a Run.
+    static std::uint64_t checked = 0;
+    if (play.state != PlayState::running || play.game_commands.empty() || checked == play.runs) {
+        return;
+    }
+    checked = play.runs;
+    const std::vector<std::string>& offered = play.game_commands;
+    std::vector<std::string> declared;
+    for (const PluginCommand& command : PluginCatalog::the().commands()) {
+        if (command.runs_in == "play") {
+            declared.push_back(command.console);
         }
     }
-    if (play.busy()) {
-        request_frame_in(0.25);
+    const auto lacking = [](const std::vector<std::string>& names,
+                            const std::vector<std::string>& from) {
+        std::string list;
+        for (const std::string& name : names) {
+            if (!std::ranges::contains(from, name)) {
+                list += (list.empty() ? "" : ", ") + name;
+            }
+        }
+        return list;
+    };
+    const std::string missing = lacking(declared, offered);
+    const std::string extra = lacking(offered, declared);
+    std::string text;
+    if (!missing.empty()) {
+        text = "The plugin declares commands this game does not offer, so they are not sent: " +
+               missing + ".";
+    }
+    if (!extra.empty()) {
+        text += std::string(text.empty() ? "" : "\n\n") +
+                "This game offers commands the plugin does not declare (type them in the game's "
+                "console): " +
+                extra + ".";
+    }
+    if (!text.empty()) {
+        show_note("The game and its plugin differ", text);
     }
 }
 
@@ -4327,94 +4187,6 @@ end)";
 }
 
 namespace {
-/// :SqReplace's look through a workspace: its files, not those under a
-/// folder that starts with '.' (.git, .cache) or its build folder, and not
-/// a file too large to be source or that holds a NUL (a binary).
-constexpr std::size_t replace_most_files = 20000;
-constexpr std::uintmax_t replace_largest_file = std::uintmax_t{8} << 20U;
-constexpr std::size_t replace_lines_shown = 300;
-
-/// `text`'s changes, as edits at lines and columns (bytes), in order.
-std::vector<sq::code::TextEdit> as_edits(std::string_view text,
-                                         const std::vector<sq::text::TextChange>& changes) {
-    std::vector<sq::code::TextEdit> edits;
-    edits.reserve(changes.size());
-    std::size_t line = 0;
-    std::size_t line_start = 0;
-    std::size_t scanned = 0;
-    const auto place = [&](std::size_t at) {
-        for (; scanned < at; ++scanned) {
-            if (text[scanned] == '\n') {
-                ++line;
-                line_start = scanned + 1;
-            }
-        }
-        return sq::gui::TextPosition{line, at - line_start};
-    };
-    for (const sq::text::TextChange& c : changes) {
-        const sq::gui::TextPosition from = place(static_cast<std::size_t>(c.begin));
-        const sq::gui::TextPosition to = place(static_cast<std::size_t>(c.end));
-        edits.push_back({.from = from, .to = to, .text = c.text});
-    }
-    return edits;
-}
-
-/// A change as the preview shows it: where, what goes, what comes.
-std::string change_line(std::string_view name, std::size_t line, std::string_view old_text,
-                        std::string_view new_text) {
-    constexpr std::size_t most = 40;
-    const auto cut = [](std::string_view s) {
-        std::string out;
-        for (const char c : s.substr(0, most)) {
-            out += c == '\n' ? ' ' : c;
-        }
-        return s.size() > most ? out + "..." : out;
-    };
-    return std::string(name) + ":" + std::to_string(line + 1) + "  " + cut(old_text) + " -> " +
-           cut(new_text);
-}
-
-}  // namespace
-
-namespace {
-
-/// How long sqedit may take: listing its recipes, and planning or making one.
-constexpr std::chrono::milliseconds recipes_most_time{10'000};
-constexpr std::chrono::milliseconds refactor_most_time{60'000};
-
-/// What sqedit said when it could not, or why it could not be asked; one
-/// too old for recipes (before 0.4) said so, as that is what to do about it.
-std::string sqedit_said(const sq::tool::ToolResult<sq::tool::ToolResponse>& got) {
-    if (!got.has_value()) {
-        if (got.error().code == sq::tool::ToolErrorCode::NotFound) {
-            return "sqedit is not installed (Packages has it).";
-        }
-        return std::string("sqedit: ") + got.error().what();
-    }
-    if (got->code == "command") {
-        return "This sqedit has no recipes: refactors need sqedit 0.4 or later.";
-    }
-    return got->message.empty() ? "sqedit: " + got->code : got->message;
-}
-
-const std::string* text_of(const sq::data::JsonValue& in, std::string_view key) {
-    const sq::data::JsonValue* at = in.find(key);
-    return at != nullptr ? at->string_if() : nullptr;
-}
-
-std::optional<std::uint64_t> whole_of(const sq::data::JsonValue& in, std::string_view key) {
-    const sq::data::JsonValue* at = in.find(key);
-    if (at == nullptr) {
-        return std::nullopt;
-    }
-    if (const std::uint64_t* n = at->unsigned_integer_if()) {
-        return *n;
-    }
-    if (const std::int64_t* n = at->signed_integer_if(); n != nullptr && *n >= 0) {
-        return static_cast<std::uint64_t>(*n);
-    }
-    return std::nullopt;
-}
 
 /// A line's words, split at spaces and tabs.
 std::vector<std::string> words_of(std::string_view line) {
@@ -4435,74 +4207,22 @@ std::vector<std::string> words_of(std::string_view line) {
 }  // namespace
 
 void NativeCode::ask_recipes() {
-    recipes_root_ = shown_workspace;
-    if (shown_workspace.empty()) {
+    if (recipes_root_ == shown_workspace) {
         return;
     }
-    if (recipe_worker_.joinable()) {
-        recipe_worker_.request_stop();
-        recipe_worker_.join();
+    recipes_root_ = shown_workspace;
+    if (!shown_workspace.empty()) {
+        static_cast<void>(
+            stage_.telegraph().do_(addresses::recipes_ask, std::string_view(shown_workspace)));
     }
-    auto list = std::make_shared<RecipeList>();
-    recipe_list_ = list;
-    // Stopped when Code goes: Android made the window again while sqedit was
-    // asked, and sqIDE waited out its ten seconds ("sqIDE isn't responding").
-    recipe_worker_ = std::jthread([list, root = shown_workspace](const std::stop_token& stop) {
-        const auto got = sq::tool::call({.program = "sqedit",
-                                         .command = "recipe.list",
-                                         .args = sq::data::JsonValue(sq::data::JsonValue::Object{
-                                             {"root", sq::data::JsonValue(root)}}),
-                                         .stop = stop,
-                                         .most_time = recipes_most_time});
-        if (!got.has_value() || !got->ok) {
-            list->failed = sqedit_said(got);
-            list->done = true;
-            return;
-        }
-        const sq::data::JsonValue* recipes = got->result.find("recipes");
-        if (const sq::data::JsonValue::Array* each =
-                recipes != nullptr ? recipes->array_if() : nullptr) {
-            for (const sq::data::JsonValue& r : *each) {
-                const std::string* name = text_of(r, "name");
-                if (name == nullptr) {
-                    continue;
-                }
-                Recipe recipe{.name = *name};
-                if (const std::string* summary = text_of(r, "summary")) {
-                    recipe.summary = *summary;
-                }
-                if (const sq::data::JsonValue* args = r.find("args")) {
-                    if (const sq::data::JsonValue::Array* names = args->array_if()) {
-                        for (const sq::data::JsonValue& a : *names) {
-                            if (const std::string* arg = a.string_if()) {
-                                recipe.args.push_back(*arg);
-                            }
-                        }
-                    }
-                }
-                list->recipes.push_back(std::move(recipe));
-            }
-        }
-        list->done = true;
-    });
-    request_frame_in(0.1);
 }
 
-void NativeCode::follow_recipes() {
-    if (recipes_root_ != shown_workspace) {
-        ask_recipes();
-    }
-    if (recipe_list_ == nullptr) {
+void NativeCode::take_recipes(RecipeList list) {
+    if (list.root != shown_workspace) {
         return;
     }
-    if (!recipe_list_->done) {
-        request_frame_in(0.1);
-        return;
-    }
-    recipe_worker_.join();
-    const std::shared_ptr<RecipeList> list = std::exchange(recipe_list_, nullptr);
-    recipes_ = std::move(list->recipes);
-    recipes_failed_ = std::move(list->failed);
+    recipes_ = std::move(list.recipes);
+    recipes_failed_ = std::move(list.failed);
     const auto at = std::ranges::find(commands_, std::string_view("SqRefactor"), &Command::name);
     if (at != commands_.end()) {
         at->first.clear();
@@ -4513,6 +4233,22 @@ void NativeCode::follow_recipes() {
     if (OpenFiles* files = current()) {
         files->commands_given = false;  // nvim given the names to complete from
     }
+}
+
+void NativeCode::made(const RefactorMade& made) {
+    waited_for("change", made.root);
+    if (!made.failed.empty()) {
+        show_note("Nothing changed", made.failed);
+        return;
+    }
+    for (const auto& [from, to] : made.moves) {
+        follow_move(from, to, true);  // read again where open (check_disk)
+    }
+    disk_check_ = disk_every;  // the edited files read again now, not in a second
+    said_ = std::to_string(made.count) + (made.count == 1 ? " change, " : " changes, ") +
+            std::to_string(made.moves.size()) +
+            (made.moves.size() == 1 ? " file moved" : " files moved");
+    show_status(said_);
 }
 
 void NativeCode::refactor(std::string_view line) {
@@ -4572,143 +4308,10 @@ void NativeCode::refactor(std::string_view line) {
         return;
     }
     save_all();  // what is planned over is what is shown
-    if (replace_worker_.joinable()) {
-        replace_worker_.request_stop();
-        replace_worker_.join();
-    }
-    auto plan = std::make_shared<ReplacePlan>();
-    replace_plan_ = plan;
-    show_status("Planning " + words.front() + "...");
-    sq::data::JsonValue::Array args;
-    for (std::size_t i = 1; i < words.size(); ++i) {
-        args.emplace_back(words[i]);
-    }
-    sq::data::JsonValue request(sq::data::JsonValue::Object{
-        {"root", sq::data::JsonValue(shown_workspace)},
-        {"name", sq::data::JsonValue(words.front())},
-        {"args", sq::data::JsonValue(std::move(args))},
-    });
-    replace_worker_ = std::jthread([plan, root = shown_workspace, request = std::move(request),
-                                    name = words.front()](const std::stop_token& stop) {
-        auto got = sq::tool::call({.program = "sqedit",
-                                   .command = "recipe.plan",
-                                   .args = request,
-                                   .stop = stop,
-                                   .most_time = refactor_most_time});
-        if (!got.has_value() || !got->ok) {
-            plan->failed = sqedit_said(got);
-            plan->done = true;
-            return;
-        }
-        plan->nothing = "The " + name + " recipe changes nothing here.";
-        read_plan(got->result, root, *plan, stop);
-        plan->done = true;
-    });
-    request_frame_in(0.05);
-}
-
-void NativeCode::read_plan(const sq::data::JsonValue& result, const std::string& root,
-                           ReplacePlan& plan, const std::stop_token& stop) {
-    const std::string inside = root + "/";
-    const auto shown_name = [&inside](const std::string& path) {
-        return std::string_view(path).substr(path.starts_with(inside) ? inside.size() : 0);
-    };
-    if (const sq::data::JsonValue* moves = result.find("moves")) {
-        if (const sq::data::JsonValue::Array* each = moves->array_if()) {
-            for (const sq::data::JsonValue& m : *each) {
-                const std::string* from = text_of(m, "from");
-                const std::string* to = text_of(m, "to");
-                if (from != nullptr && to != nullptr) {
-                    plan.moves.emplace_back(*from, *to);
-                    plan.shown.push_back("move " + std::string(shown_name(*from)) + " -> " +
-                                         std::string(shown_name(*to)));
-                }
-            }
-        }
-    }
-    const sq::data::JsonValue* files = result.find("files");
-    const sq::data::JsonValue::Array* listed = files != nullptr ? files->array_if() : nullptr;
-    for (std::size_t f = 0; listed != nullptr && f < listed->size() && !stop.stop_requested();
-         ++f) {
-        const sq::data::JsonValue& file = (*listed)[f];
-        const std::string* path = text_of(file, "path");
-        const std::string* hash = text_of(file, "hash");
-        const std::optional<std::uint64_t> size = whole_of(file, "size");
-        const sq::data::JsonValue* changed = file.find("changes");
-        const sq::data::JsonValue::Array* changes =
-            changed != nullptr ? changed->array_if() : nullptr;
-        if (path == nullptr || hash == nullptr || !size || changes == nullptr) {
-            plan.failed = "sqedit's plan could not be read.";
-            break;
-        }
-        ++plan.looked_at;
-        std::ifstream in(*path, std::ios::binary);
-        const std::string text(std::istreambuf_iterator<char>(in), {});
-        sq::text::TextStamp stamp{.size = *size};
-        const auto [end, error] =
-            std::from_chars(hash->data(), hash->data() + hash->size(), stamp.hash, 16);
-        if (error != std::errc{} || sq::text::stamp_of(text) != stamp) {
-            plan.failed = std::string(shown_name(*path)) + " changed while it was planned.";
-            break;
-        }
-        std::vector<sq::text::TextChange> made;
-        made.reserve(changes->size());
-        for (const sq::data::JsonValue& c : *changes) {
-            const std::optional<std::uint64_t> begin = whole_of(c, "begin");
-            const std::optional<std::uint64_t> stop_at = whole_of(c, "end");
-            const std::string* put = text_of(c, "new");
-            if (!begin || !stop_at || put == nullptr || *begin > *stop_at ||
-                *stop_at > text.size()) {
-                plan.failed = "sqedit's plan could not be read.";
-                break;
-            }
-            made.push_back({.begin = *begin, .end = *stop_at, .text = *put});
-        }
-        if (!plan.failed.empty()) {
-            break;
-        }
-        PlannedFile planned{.path = *path, .stamp = stamp, .edits = as_edits(text, made)};
-        for (std::size_t i = 0; i < made.size() && plan.shown.size() < replace_lines_shown; ++i) {
-            const sq::text::TextChange& c = made[i];
-            plan.shown.push_back(
-                change_line(shown_name(*path), planned.edits[i].from.line,
-                            std::string_view(text).substr(c.begin, c.end - c.begin), c.text));
-        }
-        plan.count += made.size();
-        plan.files.push_back(std::move(planned));
-    }
-    if (!plan.failed.empty()) {
-        plan.files.clear();
-        plan.moves.clear();
-    } else if (!plan.moves.empty()) {
-        plan.sqedit_plan = result;  // made by sqedit, moves and all
-    }
-}
-
-void NativeCode::follow_refactor() {
-    if (refactor_made_ == nullptr) {
-        return;
-    }
-    if (!refactor_made_->done) {
-        request_frame_in(0.05);
-        return;
-    }
-    refactor_worker_.join();
-    const std::shared_ptr<RefactorMade> made = std::exchange(refactor_made_, nullptr);
-    show_status({});
-    if (!made->failed.empty()) {
-        show_note("Nothing changed", made->failed);
-        return;
-    }
-    for (const auto& [from, to] : made->moves) {
-        follow_move(from, to, true);  // read again where open (check_disk)
-    }
-    disk_check_ = disk_every;  // the edited files read again now, not in a second
-    said_ = std::to_string(made->count) + (made->count == 1 ? " change, " : " changes, ") +
-            std::to_string(made->moves.size()) +
-            (made->moves.size() == 1 ? " file moved" : " files moved");
-    show_status(said_);
-    request_frame_in(0.05);
+    wait_for("plan", "Planning " + words.front() + "...");
+    PlanAsk ask{.root = shown_workspace, .name = words.front()};
+    ask.args.assign(words.begin() + 1, words.end());
+    static_cast<void>(stage_.telegraph().send(addresses::plan_ask, std::move(ask)));
 }
 
 void NativeCode::ask_replace() {
@@ -4748,7 +4351,7 @@ void NativeCode::plan_replace(std::string what, std::string with, bool pattern) 
     if (what.empty() || shown_workspace.empty()) {
         return;
     }
-    // Checked here, so a mistake is said at once: the thread compiles its own.
+    // Checked here, so a mistake is said at once: the job compiles its own.
     if (pattern) {
         if (auto p = sq::text::Pattern::compile(what); !p.has_value()) {
             show_note("Not replaced", pattern_said(p.error(), what, "Pattern"));
@@ -4760,110 +4363,19 @@ void NativeCode::plan_replace(std::string what, std::string with, bool pattern) 
         return;
     }
     save_all();
-    if (replace_worker_.joinable()) {
-        replace_worker_.request_stop();
-        replace_worker_.join();
-    }
-    auto plan = std::make_shared<ReplacePlan>();
-    replace_plan_ = plan;
-    show_status("Looking through the files...");
-    replace_worker_ = std::jthread([plan, root = shown_workspace, what = std::move(what),
-                                    with = std::move(with), pattern](const std::stop_token& stop) {
-        namespace fs = std::filesystem;
-        auto compiled =
-            pattern ? sq::text::Pattern::compile(what)
-                    : sq::text::PatternResult<sq::text::Pattern>(sq::text::Pattern::literal(what));
-        auto replacement = sq::text::Replacement::compile(with);
-        if (!compiled.has_value() || !replacement.has_value()) {
-            plan->done = true;
-            return;
-        }
-        const std::string inside = root + "/";
-        std::error_code error;
-        std::vector<std::string> paths;
-        for (auto it = fs::recursive_directory_iterator(
-                 root, fs::directory_options::skip_permission_denied, error);
-             !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
-            if (stop.stop_requested()) {
-                plan->done = true;
-                return;
-            }
-            const std::string name = it->path().filename().string();
-            if (it->is_directory(error)) {
-                if (name.starts_with(".") || (it.depth() == 0 && name == "build")) {
-                    it.disable_recursion_pending();
-                }
-                continue;
-            }
-            if (!it->is_regular_file(error) || it->file_size(error) > replace_largest_file) {
-                continue;
-            }
-            if (paths.size() == replace_most_files) {
-                plan->cut = true;
-                break;
-            }
-            paths.push_back(it->path().string());
-        }
-        std::ranges::sort(paths);
-        for (const std::string& path : paths) {
-            if (stop.stop_requested()) {
-                break;
-            }
-            ++plan->looked_at;
-            std::ifstream in(path, std::ios::binary);
-            std::string text(std::istreambuf_iterator<char>(in), {});
-            if (!in.good() && !in.eof()) {
-                continue;
-            }
-            if (text.find('\0') != std::string::npos) {
-                continue;  // a binary
-            }
-            auto changes = sq::text::plan_changes(text, *compiled, *replacement);
-            if (!changes.has_value()) {
-                const sq::text::PatternErrorCode code = changes.error().code;
-                const bool in_with = code == sq::text::PatternErrorCode::NoSuchCaptureNumber ||
-                                     code == sq::text::PatternErrorCode::NoSuchCaptureName;
-                plan->failed = (path.starts_with(inside) ? path.substr(inside.size()) : path) +
-                               ": " + (in_with ? "replacement: " : "pattern: ") +
-                               changes.error().what();
-                plan->files.clear();
-                break;
-            }
-            if (changes->empty()) {
-                continue;
-            }
-            PlannedFile file{
-                .path = path, .stamp = sq::text::stamp_of(text), .edits = as_edits(text, *changes)};
-            const std::string_view name =
-                std::string_view(path).substr(path.starts_with(inside) ? inside.size() : 0);
-            for (std::size_t i = 0; i < changes->size() && plan->shown.size() < replace_lines_shown;
-                 ++i) {
-                const sq::text::TextChange& c = (*changes)[i];
-                plan->shown.push_back(
-                    change_line(name, file.edits[i].from.line,
-                                std::string_view(text).substr(c.begin, c.end - c.begin), c.text));
-            }
-            plan->count += changes->size();
-            plan->files.push_back(std::move(file));
-        }
-        plan->done = true;
-    });
-    request_frame_in(0.05);
+    wait_for("plan", "Looking through the files...");
+    static_cast<void>(stage_.telegraph().send(addresses::plan_ask,
+                                              PlanAsk{.root = shown_workspace,
+                                                      .what = std::move(what),
+                                                      .with = std::move(with),
+                                                      .pattern = pattern}));
 }
 
-void NativeCode::follow_replace() {
-    if (replace_plan_ == nullptr) {
-        return;
+void NativeCode::planned(ReplacePlan plan) {
+    waited_for("plan", plan.root);
+    if (plan.root != shown_workspace) {
+        return;  // another workspace was opened since: its files are not these
     }
-    if (!replace_plan_->done) {
-        request_frame_in(0.05);
-        return;
-    }
-    if (replace_worker_.joinable()) {
-        replace_worker_.join();  // none when a plugin's edits gave the plan
-    }
-    show_status({});
-    const ReplacePlan& plan = *replace_plan_;
     refactor_problems_.clear();
     if (!plan.failed.empty()) {
         // A mistake in a recipe or a grammar goes in Problems too, where a tap opens it.
@@ -4872,12 +4384,10 @@ void NativeCode::follow_replace() {
         }
         show_note("Not replaced",
                   refactor_problems_.empty() ? plan.failed : plan.failed + " (in Problems too)");
-        replace_plan_.reset();
         return;
     }
     if (plan.count == 0 && plan.moves.empty() && !plan.nothing.empty()) {
         show_note("Nothing to change", plan.nothing);
-        replace_plan_.reset();
         return;
     }
     if (plan.count == 0 && plan.moves.empty()) {
@@ -4886,7 +4396,6 @@ void NativeCode::follow_replace() {
                       (plan.cut ? " (Only the first " + std::to_string(replace_most_files) +
                                       " files are looked through.)"
                                 : std::string()));
-        replace_plan_.reset();
         return;
     }
     std::string title =
@@ -4921,15 +4430,16 @@ void NativeCode::follow_replace() {
     static_cast<void>(scroll->set_content(std::move(rows)));
     sheet->body().add(std::move(scroll)).fill().grow();
     sheet->add_action(apply_replace_action, plan.nothing.empty() ? "Replace" : "Change");
+    replace_plan_ = std::make_unique<ReplacePlan>(std::move(plan));
     sheet->add_close("Cancel");
     show_sheet(std::move(sheet));
 }
 
 void NativeCode::apply_replace() {
-    if (replace_plan_ == nullptr || !replace_plan_->done) {
+    if (replace_plan_ == nullptr) {
         return;
     }
-    const std::shared_ptr<ReplacePlan> plan = std::exchange(replace_plan_, nullptr);
+    const std::unique_ptr<ReplacePlan> plan = std::move(replace_plan_);
     // Every file still as it was planned, or none changed: a file written
     // since (here, by git, by a formatter) would take edits at wrong places.
     std::vector<std::string> moved;
@@ -4960,26 +4470,9 @@ void NativeCode::apply_replace() {
     }
     if (!plan->moves.empty()) {
         // Files moved as well: sqedit makes it all on the disk, every file or
-        // none, then the moves; the open files follow (follow_refactor).
-        if (refactor_worker_.joinable()) {
-            refactor_worker_.join();
-        }
-        auto made = std::make_shared<RefactorMade>();
-        made->moves = plan->moves;
-        made->count = plan->count;
-        refactor_made_ = made;
-        show_status("Changing the files...");
-        refactor_worker_ = std::jthread([made, plan] {
-            const auto got = sq::tool::call({.program = "sqedit",
-                                             .command = "replace.apply",
-                                             .args = plan->sqedit_plan,
-                                             .most_time = refactor_most_time});
-            if (!got.has_value() || !got->ok) {
-                made->failed = sqedit_said(got);
-            }
-            made->done = true;
-        });
-        request_frame_in(0.05);
+        // none, then the moves; the open files follow (made).
+        wait_for("change", "Changing the files...");
+        static_cast<void>(stage_.telegraph().send(addresses::plan_apply, std::move(*plan)));
         return;
     }
     std::vector<sq::code::LspEdit> edits;
@@ -6095,14 +5588,12 @@ void NativeCode::act(double delta_seconds) {
     follow_vim_edits();
     follow_vim_popup();
     follow_ghost();
-    follow_git();
     follow_debugger();
-    follow_replace();
-    follow_recipes();
-    follow_refactor();
+    ask_recipes();
     follow_plugins();
     follow_plugin_run();
     follow_play();
+    follow_waiting();
     if (OpenFiles* files = current()) {
         const OpenFile* file = shown_file();
         const auto debug = debugging.find(shown_workspace);
@@ -6145,6 +5636,14 @@ void NativeCode::woken() noexcept {
 
 void NativeCode::input_capture(sq::gui::InputEvent& event) {
     pipe_frames_.poked();
+    if (status_vim_ == nullptr && !status_waits_ && !status_->text().empty() &&
+        (event.type == sq::gui::InputType::pointer_down ||
+         event.type == sq::gui::InputType::key_down)) {
+        const OpenFiles* files = current();
+        if (files == nullptr || files->vim == nullptr) {
+            show_status(said_);  // read by now (plain_status)
+        }
+    }
     sq::gui::Widget::input_capture(event);
 }
 

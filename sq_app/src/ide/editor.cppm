@@ -42,11 +42,10 @@ namespace addresses {
 inline constexpr sq::messaging::Key<std::string_view, sq::messaging::do_> edit{"ed.edit"};
 /// What became of the last: {"status": N, "output": sqgui's JSON, or why not}.
 inline constexpr sq::messaging::SnapshotKey edited{"ed.edited"};
-/// Write the layout files waiting in layout_saves() (layout_desk.cppm).
-inline constexpr sq::messaging::Key<void, sq::messaging::do_> save{"ed.save"};
-/// How the last went: {"path", "how": 0 written, 1 changed, 2 failed, "why",
-/// "mark": the text's, in decimal}.
-inline constexpr sq::messaging::SnapshotKey saved{"ed.saved"};
+/// A layout file to write (LayoutDesk::save gives them).
+inline constexpr sq::messaging::ParcelKey<LayoutSave> save{"ed.save"};
+/// How one went.
+inline constexpr sq::messaging::ParcelKey<LayoutWritten> saved{"ed.saved"};
 /// Open a file at a line in the workspace's own neovim (Code), through its
 /// socket: {"workspace": DIR, "file": PATH, "line": N}. Nothing when that
 /// neovim is not running (Home starts it at the line instead).
@@ -65,26 +64,29 @@ inline constexpr sq::messaging::SnapshotKey described{"ed.described"};
     return std::string(workspace) + "/build/.nvim.sock";
 }
 
-/// The model's part that edits layout files: it runs sqgui, the prefix's,
-/// as Workspaces runs square (the model's thread, never the UI's).
+/// The model's part that edits layout files: it has sqgui, the prefix's, run
+/// for it, and the files written, each by a job (Telegraph::work).
 class Editor final {
 public:
-    static constexpr std::array takes{addresses::edit.name(), addresses::save.name(),
-                                      addresses::go_to.name(), addresses::describe.name()};
+    static constexpr auto takes = sq::messaging::names_of(
+        addresses::edit, addresses::save, addresses::go_to, addresses::describe);
 
     explicit Editor(sqterm::Places places) : places_(std::move(places)) {}
 
-    void start(sq::messaging::Telegraph& /*t*/) {}
     void receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received);
 
 private:
-    /// Every waiting file written, each answered.
+    /// The next waiting file written, unless one is.
     void save(sq::messaging::Telegraph& t);
-    void go_to(std::string_view request);
-    void describe(sq::messaging::Telegraph& t, std::string_view request);
+    void go_to(sq::messaging::Telegraph& t, std::string_view request);
+
     sqterm::Places places_;
+    LayoutSaves waiting_;
+    bool writing_ = false;
     /// What was last written to each file, by its mark.
     std::map<std::string, std::uint64_t, std::less<>> written_;
+    sq::messaging::Job going_;
+    sq::messaging::Job describing_;
 };
 
 /// The app's icons: the APK's fonts/SymbolsNerdFontMono-Regular.ttf (Nerd
@@ -282,7 +284,7 @@ private:
     bool apply(sqgui::Changed made, std::string_view run = {});
     void turned(const std::optional<sqgui::History::Turn>& turn, bool back);
     void save_layouts();
-    void saved(std::string_view json);
+    void saved(const LayoutWritten& written);
     /// What a sqgui command did (New, Rename, Landing, Add): the files read again.
     void edited(std::string_view json);
     static void property_changed(void* context, const std::string& key, const std::string& value,
@@ -440,8 +442,7 @@ private:
     // The model's answers heard since this screen was made.
     std::uint64_t edited_sequence_ = 0;
     bool have_edited_ = false;
-    std::uint64_t saved_sequence_ = 0;
-    bool have_saved_ = false;
+    sq::Taken saved_;  ///< ed.saved, while this screen is
     std::uint64_t described_sequence_ = 0;
     bool have_described_ = false;
 

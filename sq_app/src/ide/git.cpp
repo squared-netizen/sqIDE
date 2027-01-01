@@ -13,8 +13,6 @@ module sqide;
 
 import sqterm;
 import sq.code;
-import sq.data;
-import sq.term;
 
 namespace sqide {
 
@@ -27,33 +25,24 @@ constexpr int commit_ms = 60'000;  // a commit's hooks
 constexpr std::size_t most_bytes = std::size_t{4} << 20U;
 constexpr std::string_view log_count = "50";
 
-/// What one git command did.
-struct Ran {
-    bool ran = false;  ///< it started (else `said` says why not)
-    int status = 0;
-    std::string output;
-    std::string said;
-};
-
-[[nodiscard]] Ran run_git(const std::vector<std::string>& environment, const std::string& cwd,
-                          std::initializer_list<std::string_view> arguments, int timeout_ms) {
-    const std::vector<std::string_view> args(arguments);
-    const std::vector<std::string_view> env(environment.begin(), environment.end());
-    Ran ran;
-    auto result = sq::term::run_to_end(
-        {.program = "git", .arguments = args, .environment = env, .directory = cwd},
-        {.timeout_ms = timeout_ms, .most_bytes = most_bytes});
-    if (!result.has_value()) {
-        ran.said = "git could not be started";
-        return ran;
-    }
-    ran.ran = true;
-    ran.status = result->exit.signal != 0 ? 128 + result->exit.signal : result->exit.code;
-    ran.output = std::move(result->output);
-    ran.said = std::move(result->errors);
-    if (result->cut_short) {
-        ran.said += ran.said.empty() || ran.said.ends_with('\n') ? "" : "\n";
-        ran.said += "(cut short: it took too long or wrote too much)\n";
+[[nodiscard]] ProgramRan run_git(const sqterm::Places& places, const std::string& cwd,
+                                 std::initializer_list<std::string_view> arguments, int most_ms,
+                                 const std::stop_token& stop) {
+    ProgramRan ran = run_program(places,
+                                 {.name = "git",
+                                  .arguments = {arguments.begin(), arguments.end()},
+                                  .directory = cwd,
+                                  // No password asked of no one; a status leaves the
+                                  // index to the terminal's git.
+                                  .also = {"GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"},
+                                  .most_ms = most_ms,
+                                  .most_bytes = most_bytes},
+                                 stop);
+    if (ran.missing()) {
+        ran.errors = "git is not installed: pkg install git";
+    } else if (ran.cut_short) {
+        ran.errors += ran.errors.empty() || ran.errors.ends_with('\n') ? "" : "\n";
+        ran.errors += "(cut short: it took too long or wrote too much)\n";
     }
     return ran;
 }
@@ -108,171 +97,123 @@ struct Ran {
     return ::close(fd) == 0 && ::rename(next.c_str(), path.c_str()) == 0;
 }
 
-/// One ask answered, as git.state's text: on the worker's thread.
-[[nodiscard]] std::string answer(std::string_view request, std::uint64_t id,
-                                 const sqterm::Places& places,
-                                 const std::vector<std::string>& environment) {
-    const auto parsed = sq::data::parse_json(request);
-    const auto field = [&parsed](std::string_view name) {
-        return parsed.has_value() ? text_of(parsed->find(name)) : std::string();
-    };
-    const std::string cwd = field("cwd");
-    const std::string what = field("what");
-    const std::string path = field("path");
-    Ran ran;
-    std::string file;
-    if (cwd.empty()) {
-        ran.said = "no workspace to ask git about";
-    } else if (what == "status") {
-        // Each new file named, not its folder: each one's diff can be shown.
-        const auto& a = sq::code::git_status_arguments;
-        ran =
-            run_git(environment, cwd, {a[0], a[1], a[2], a[3], "--untracked-files=all"}, quick_ms);
-    } else if (what == "log") {
-        ran =
-            run_git(environment, cwd, {"log", "-n", log_count, sq::code::git_log_format}, quick_ms);
-    } else if (what == "diff") {
-        // status names paths from the repository's top, which may be above cwd.
-        const Ran top = run_git(environment, cwd, {"rev-parse", "--show-toplevel"}, quick_ms);
-        const std::string root = top.ran && top.status == 0 && top.output.ends_with('\n')
-                                     ? top.output.substr(0, top.output.size() - 1)
-                                     : cwd;
-        if (!inside(path)) {
-            ran.said = "not a file in this repository: " + path;
-        } else if (field("untracked") == "yes") {
-            // A new file: all of it added. git says 1 when the two differ.
-            ran = run_git(environment, root, {"diff", "--no-index", "--", "/dev/null", path},
-                          quick_ms);
-            ran.status = ran.status == 1 ? 0 : ran.status;
-        } else {
-            ran = run_git(environment, root, {"diff", "HEAD", "--", path}, quick_ms);
-            if (ran.ran && ran.status != 0) {
-                // No commit yet: what is staged, and what is not.
-                Ran staged = run_git(environment, root, {"diff", "--cached", "--", path}, quick_ms);
-                const Ran rest = run_git(environment, root, {"diff", "--", path}, quick_ms);
-                staged.output += rest.output;
-                staged.status = staged.status != 0 ? staged.status : rest.status;
-                ran = std::move(staged);
-            }
-        }
-        if (ran.ran && ran.status == 0) {
-            file = diff_file(places, path);
-            if (ran.output.empty()) {
-                ran.output = "No changes in " + path + ".\n";
-            }
-            if (!write_file(file, ran.output)) {
-                ran.said = "the diff could not be written to " + file;
-                ran.status = 1;
-                file.clear();
-            }
-            ran.output.clear();  // in the file: not held twice
-        }
-    } else if (what == "commit") {
-        const std::string message = field("message");
-        if (message.empty()) {
-            ran.said = "a commit needs a message";
-        } else {
-            ran = run_git(environment, cwd, {"add", "-A"}, quick_ms);
-            if (ran.ran && ran.status == 0) {
-                ran = run_git(environment, cwd, {"commit", "-m", message}, commit_ms);
-            }
-        }
-    } else {
-        ran.said = "git cannot be asked " + what;
+/// `ask`'s diff, written to a file of its own; why not in what it returns.
+[[nodiscard]] GitAnswer diff_of(const GitAsk& ask, const sqterm::Places& places,
+                                const std::stop_token& stop) {
+    GitAnswer answer{.cwd = ask.cwd, .what = ask.what};
+    // status names paths from the repository's top, which may be above cwd.
+    const ProgramRan top =
+        run_git(places, ask.cwd, {"rev-parse", "--show-toplevel"}, quick_ms, stop);
+    const std::string root = top.well() && top.output.ends_with('\n')
+                                 ? top.output.substr(0, top.output.size() - 1)
+                                 : ask.cwd;
+    if (!inside(ask.path)) {
+        answer.said = "not a file in this repository: " + ask.path;
+        return answer;
     }
-    const bool done = ran.ran && ran.status == 0;
-    return "{\"id\": " + std::to_string(id) + ", \"cwd\": " + json_string(cwd) +
-           ", \"what\": " + json_string(what) + ", \"path\": " + json_string(path) +
-           ", \"state\": " + json_string(done ? "done" : "failed") +
-           ", \"status\": " + std::to_string(ran.status) + ", \"said\": " + json_string(ran.said) +
-           ", \"output\": " + json_string(ran.output) + ", \"file\": " + json_string(file) + "}";
+    ProgramRan ran;
+    if (ask.untracked) {
+        // A new file: all of it added. git says 1 when the two differ.
+        ran = run_git(places, root, {"diff", "--no-index", "--", "/dev/null", ask.path}, quick_ms,
+                      stop);
+        ran.status = ran.status == 1 ? 0 : ran.status;
+    } else {
+        ran = run_git(places, root, {"diff", "HEAD", "--", ask.path}, quick_ms, stop);
+        if (!ran.well()) {
+            // No commit yet: what is staged, and what is not.
+            ran = run_git(places, root, {"diff", "--cached", "--", ask.path}, quick_ms, stop);
+            const ProgramRan rest =
+                run_git(places, root, {"diff", "--", ask.path}, quick_ms, stop);
+            ran.output += rest.output;
+            ran.status = ran.status != 0 ? ran.status : rest.status;
+        }
+    }
+    answer.said = std::move(ran.errors);
+    if (!ran.well()) {
+        return answer;
+    }
+    answer.file = diff_file(places, ask.path);
+    if (ran.output.empty()) {
+        ran.output = "No changes in " + ask.path + ".\n";
+    }
+    if (!write_file(answer.file, ran.output)) {
+        answer.said = "the diff could not be written to " + answer.file;
+        return answer;
+    }
+    answer.done = true;
+    return answer;
 }
 
-void publish(sq::messaging::Telegraph& t, std::string_view text) {
-    const std::span<std::byte> room = t.snapshot(addresses::git_state, text.size());
-    if (room.size() < text.size()) {
-        return;
+/// One ask answered: on a job's thread.
+[[nodiscard]] GitAnswer answer_of(const GitAsk& ask, const sqterm::Places& places,
+                                  const std::stop_token& stop) {
+    ProgramRan ran;
+    switch (ask.what) {
+        case GitWhat::status: {
+            // Each new file named, not its folder: each one's diff can be shown.
+            const auto& a = sq::code::git_status_arguments;
+            ran = run_git(places, ask.cwd, {a[0], a[1], a[2], a[3], "--untracked-files=all"},
+                          quick_ms, stop);
+            break;
+        }
+        case GitWhat::log:
+            ran = run_git(places, ask.cwd, {"log", "-n", log_count, sq::code::git_log_format},
+                          quick_ms, stop);
+            break;
+        case GitWhat::diff:
+            return diff_of(ask, places, stop);
+        case GitWhat::commit:
+            if (ask.message.empty()) {
+                ran.errors = "a commit needs a message";
+                break;
+            }
+            ran = run_git(places, ask.cwd, {"add", "-A"}, quick_ms, stop);
+            if (ran.well()) {
+                ran = run_git(places, ask.cwd, {"commit", "-m", ask.message}, commit_ms, stop);
+            }
+            break;
     }
-    std::memcpy(room.data(), text.data(), text.size());
-    static_cast<void>(t.publish(addresses::git_state, text.size()));
+    return {.cwd = ask.cwd,
+            .what = ask.what,
+            .done = ran.well(),
+            .said = std::move(ran.errors),
+            .output = std::move(ran.output)};
 }
 
 }  // namespace
 
-Git::Git(sqterm::Places places) : places_(std::move(places)), environment_(environment(places_)) {
-    environment_.emplace_back("GIT_TERMINAL_PROMPT=0");  // no password asked of no one
-    environment_.emplace_back(
-        "GIT_OPTIONAL_LOCKS=0");  // a status leaves the index to the terminal's git
-}
-
-Git::~Git() {
-    if (worker_.joinable()) {
-        worker_.join();  // git ends within its limit
+std::string_view name_of(GitWhat what) noexcept {
+    switch (what) {
+        case GitWhat::status:
+            return "status";
+        case GitWhat::log:
+            return "log";
+        case GitWhat::diff:
+            return "diff";
+        case GitWhat::commit:
+            return "commit";
     }
-    if (done_in_ >= 0) {
-        ::close(done_in_);
-        ::close(done_out_);
-    }
+    return {};
 }
 
 void Git::receive(sq::messaging::Telegraph& t, const sq::messaging::Received& received) {
-    if (received.telegram.address().name != addresses::git.name()) {
+    std::optional<GitAsk> ask = unpack(received, addresses::git_ask);
+    if (!ask) {
         return;
     }
-    std::string request(reinterpret_cast<const char*>(received.data.data()), received.data.size());
-    if (worker_.joinable()) {
-        next_ = std::move(request);  // after this one: the last asked
-        return;
-    }
-    start(t, std::move(request));
-}
-
-void Git::start(sq::messaging::Telegraph& t, std::string request) {
-    ++id_;
-    const auto parsed = sq::data::parse_json(request);
-    const std::string cwd = parsed.has_value() ? text_of(parsed->find("cwd")) : std::string();
-    const std::string what = parsed.has_value() ? text_of(parsed->find("what")) : std::string();
-    const std::string head = "{\"id\": " + std::to_string(id_) + ", \"cwd\": " + json_string(cwd) +
-                             ", \"what\": " + json_string(what) + ", \"state\": ";
-    if (done_in_ < 0) {
-        std::array<int, 2> ends{-1, -1};
-        if (::pipe2(ends.data(), O_CLOEXEC | O_NONBLOCK) != 0) {
-            publish(t, head + "\"failed\", \"said\": \"sqIDE: no pipe for git\"}");
-            return;
-        }
-        if (!t.watch(ends[0])) {
-            ::close(ends[0]);
-            ::close(ends[1]);
-            publish(t, head + "\"failed\", \"said\": \"sqIDE: cannot watch git\"}");
-            return;
-        }
-        done_in_ = ends[0];
-        done_out_ = ends[1];
-    }
-    publish(t, head + "\"running\"}");
-    worker_ = std::jthread([this, request = std::move(request), id = id_] {
-        answer_ = answer(request, id, places_, environment_);
-        const char done = 1;
-        while (::write(done_out_, &done, 1) < 0 && errno == EINTR) {
-        }
-    });
-}
-
-void Git::readable(sq::messaging::Telegraph& t, int fd) {
-    if (fd != done_in_) {
-        return;
-    }
-    std::array<char, 16> drained{};
-    while (::read(done_in_, drained.data(), drained.size()) > 0) {
-    }
-    if (!worker_.joinable()) {
-        return;
-    }
-    worker_.join();  // its answer_ is ours from here
-    publish(t, answer_);
-    answer_ = std::string();  // not held between asks
-    if (!next_.empty()) {
-        start(t, std::exchange(next_, std::string()));
+    // One workspace's in order: a status asked after a commit has it.
+    const auto turn = sq::messaging::in_order(ask->cwd);
+    const bool commit = ask->what == GitWhat::commit;
+    auto job = [ask = std::move(*ask), places = places_](const std::stop_token& stop) {
+        return answer_of(ask, places, stop);
+    };
+    const auto told = [](Git& /*me*/, sq::messaging::Telegraph& to, GitAnswer answer) {
+        static_cast<void>(to.send(addresses::git_answered, std::move(answer)));
+    };
+    if (commit) {
+        t.work(*this, std::move(job), told, turn, sq::messaging::finish);
+    } else {
+        asked_.keep(t.work(*this, std::move(job), told, turn));
     }
 }
 

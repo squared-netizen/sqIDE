@@ -34,7 +34,11 @@ export module sqide:native_code;
 import sq.function;
 import sqterm;
 import :ui;
+import :git;
 import :play;
+import :plugin_calls;
+import :refactors;
+import :servers;
 import :scroller;
 import :completion_list;
 import :file_tree;
@@ -129,6 +133,11 @@ struct GridNvims {
 /// next C or C++ file), and its nvim unless something in it is unsaved
 /// (started again when Vim keys need it).
 void stop_native_helpers(const std::string& workspace);
+/// The language servers the model starts, taken whatever screen is shown. In
+/// squared_main, before any screen is made.
+void start_code(sq::Stage& stage);
+/// A plugin's answer that came while another screen was shown, for Code to show.
+void keep_for_code(PluginAnswer answer);
 
 /// The widget: the file shown, its tabs, the screens' drawers.
 class NativeCode final : public sq::gui::Widget {
@@ -233,42 +242,46 @@ private:
     void replace_pattern(std::string_view what, std::string_view with, bool all,
                          sq::gui::SelectableText& said);
     /// :SqReplace: what to find and what to put in its place, in every file
-    /// of the workspace; Preview plans the changes (on a thread of their own)
+    /// of the workspace; Preview plans the changes (Refactors, in the model)
     /// and shows each, and only then are they made.
     void ask_replace();
-    /// The changes planned on a thread (plan_replace), what was typed in
-    /// ask_replace's sheet read; the sheet that shows them once it is done.
+    /// The changes asked for, what was typed in ask_replace's sheet read;
+    /// then the sheet that shows them.
     void plan_replace(std::string what, std::string with, bool pattern);
-    void follow_replace();
+    void planned(ReplacePlan plan);
     /// The planned changes made, as a rename's are (an undo step a file),
     /// when every file is still as it was planned: else none, and said. A
     /// refactor that moves files is made by sqedit (replace.apply: every
-    /// file or none, then the moves), its tabs following (follow_refactor).
+    /// file or none, then the moves), its tabs following (made).
     void apply_replace();
     /// :SqRefactor: one of sqedit's recipes (`sqedit recipe`, refactors in
     /// Lua) run over the workspace, `line` its name and arguments (`module
-    /// app.net app.network`), planned on a thread and shown as :SqReplace's
+    /// app.net app.network`), planned and shown as :SqReplace's
     /// changes are, made only then. Empty: a sheet lists the recipes.
     void refactor(std::string_view line);
-    /// The workspace's recipes asked of sqedit (recipe.list, on a thread):
+    /// The workspace's recipes asked of sqedit when another is shown:
     /// :SqRefactor's first argument completes from their names.
     void ask_recipes();
-    void follow_recipes();
+    void take_recipes(RecipeList list);
     /// The plugins' commands taken in when they change: in commands_ after
     /// sqIDE's own, in the Commands sheet, and given to nvim again.
     void follow_plugins();
-    /// A plugin's command run with a line's words as its arguments, off the UI thread.
+    /// A plugin's command run with a line's words as its arguments (PluginCalls, in the model).
     void run_plugin(const PluginCommand& command, std::string_view line);
-    /// Its answer shown once it is in: a note, or why not on the status line.
+    /// Its answer shown: a note, or why not on the status line.
+    void plugin_answered(PluginAnswer run);
+    /// Those Home kept for Code, in act.
     void follow_plugin_run();
     /// sqgame's test play (sqide:play): the play window's state in the
     /// status line, its commands' answers as notes, and what the running
     /// game offers checked against the plugin once it is up.
     void follow_play();
-    bool play_checked_ = false;
+    void play_said(const PlayAnswer& answer);
+    std::uint64_t play_seen_ = 0;  ///< play_now's version, as last shown
+    std::uint64_t play_runs_ = 0;  ///< the last Run seen
     /// sqedit's replace.apply, done: the moved files' tabs follow, and what
     /// was made is said.
-    void follow_refactor();
+    void made(const RefactorMade& made);
     /// The tabs made again (in act: never from inside one of their own taps).
     void fill_tabs();
     /// Files shown (`shown`, :SqFiles) or left: the tree in the view's place.
@@ -460,13 +473,20 @@ private:
     void sheet_ran(sq::gui::Sheet& sheet, std::uint32_t id);
     /// The sheet open, closed.
     void close_sheet();
-    /// git asked `what` about the shown workspace (Git's git.ask): "status",
-    /// "log", "diff" (of `path`; `untracked`: a new file) or "commit" (all
-    /// changes, with `message`); its answer shown once it comes (follow_git).
-    void ask_git(std::string_view what, std::string_view path = {}, bool untracked = false,
-                 std::string_view message = {});
-    /// git's answer to the last ask, when it has come: a sheet, a diff opened (each frame).
-    void follow_git();
+    /// git asked `what` about the shown workspace (Git, in the model): diff
+    /// of `path` (`untracked`: a new file), commit all changes with `message`.
+    void ask_git(GitWhat what, std::string path = {}, bool untracked = false,
+                 std::string message = {});
+    /// `what` asked of the model, `line` in the status line until it is answered.
+    void wait_for(std::string what, std::string line);
+    /// Answered: whether `root`'s was waited for.
+    static bool waited_for(std::string_view what, std::string_view root);
+    void follow_waiting();
+    bool status_waits_ = false;  ///< the status line says what is waited for
+    /// The status line with no nvim: what was said last, or a failed save.
+    void plain_status();
+    /// Its answer: a sheet, a diff opened.
+    void git_answered(const GitAnswer& answer);
     /// The changes git found, in a sheet: a tap shows one's diff; Commit all, History.
     void show_changes(const sq::code::GitStatus& status);
     /// The last commits, in a sheet.
@@ -570,53 +590,14 @@ private:
     /// :SqReplace's fields, while its sheet is open.
     sq::gui::TextField* replace_what_ = nullptr;
     sq::gui::TextField* replace_with_ = nullptr;
-    /// A file's changes as planned: the file as it was (its stamp), and the
-    /// edits that make them.
-    struct PlannedFile {
-        std::string path;
-        sq::text::TextStamp stamp;
-        std::vector<sq::code::TextEdit> edits;
-    };
-    /// What :SqReplace's Preview found: the files to change, a line for each
-    /// of the first changes (what the sheet shows), or why none.
-    struct ReplacePlan {
-        std::vector<PlannedFile> files;
-        std::vector<std::string> shown;
-        std::size_t count = 0;
-        std::size_t looked_at = 0;
-        bool cut = false;  ///< more files than are looked through
-        std::string failed;
-        /// A refactor's: the files it moves (from, to), and its plan as sqedit
-        /// gave it, sent back to make it; what to say when it changes nothing.
-        std::vector<std::pair<std::string, std::string>> moves;
-        sq::data::JsonValue sqedit_plan{};
-        std::string nothing;
-        std::atomic<bool> done = false;
-    };
-    std::shared_ptr<ReplacePlan> replace_plan_;
-    /// sqedit's plan shape (`replace.plan`, a plugin's `edits`) read into
-    /// `plan`, each file checked against the disk; off the UI thread.
-    static void read_plan(const sq::data::JsonValue& result, const std::string& root,
-                          ReplacePlan& plan, const std::stop_token& stop);
+    /// What is shown for a yes (planned), until it is made.
+    std::unique_ptr<ReplacePlan> replace_plan_;
     /// Where the last refactor failed, when sqedit named a recipe's or a
     /// grammar's line: shown with the build's and clangd's in Problems.
     std::vector<sq::code::BuildProblem> refactor_problems_;
-    /// sqedit's recipes, as recipe.list gives them.
-    struct Recipe {
-        std::string name;
-        std::string summary{};
-        std::vector<std::string> args{};
-    };
-    struct RecipeList {
-        std::vector<Recipe> recipes;
-        std::string failed;  ///< why there are none (no sqedit, one too old)
-        std::atomic<bool> done = false;
-    };
-    std::shared_ptr<RecipeList> recipe_list_;  ///< being asked
-    std::vector<Recipe> recipes_;              ///< the last asked
+    std::vector<Recipe> recipes_;  ///< sqedit's, the last asked
     std::string recipes_failed_;
     std::string recipes_root_;  ///< the workspace they were asked for
-    std::jthread recipe_worker_;
     /// How many of commands_ are sqIDE's own (the plugins' come after).
     std::size_t own_commands_ = 0;
     /// The plugin catalog's version the commands were last taken from.
@@ -632,30 +613,14 @@ private:
     bool tabs_problems_ = false;
     std::uint64_t problems_seen_ = ~std::uint64_t{0};
     bool commands_shown_ = false;
-    /// A plugin command being run: its answer, or why there is none.
-    struct PluginRun {
-        std::string title;      ///< `:SqgameMapOpen`
-        std::string plugin_id;  ///< its plugin's id: its settings (a play answer's link port)
-        bool ok = false;
-        std::string text;  ///< why not, when not ok
-        sq::tool::ToolAnswer answer;
-        std::shared_ptr<ReplacePlan> plan;  ///< an `edits` answer's, read off the UI thread
-        std::atomic<bool> done = false;
-        /// A Home button's: why it failed is said on Home, shown again.
-        bool from_home = false;
-    };
     /// The line being run is a Home button's (run_from_home): its plugin
     /// run is marked so. Set and cleared around that one line.
     bool running_from_home_ = false;
     bool traced_waiting_ = false;
-    RunnerNow runner_;  ///< the Runner's last run, for the play window's build  // the trace said
-                        ///< it waits for the plugins' commands
-    /// Why a plugin run failed: on Home for a Home button's, else the status line.
-    void say_failed(const PluginRun& run, const std::string& why);
-    /// A plugin's `play` answer: start, stop, or the crash log.
-    void follow_play_answer(const PluginRun& run);
-    /// The plugin commands running, side by side, each on a thread of its own.
-    std::vector<std::pair<std::shared_ptr<PluginRun>, std::jthread>> plugin_runs_;
+    /// The model's answers, taken while this Code is.
+    std::array<sq::Taken, 7> takes_;
+    /// Why a command failed: on Home for a Home button's, else the status line.
+    void say_failed(bool from_home, const std::string& why);
     /// Each running plugin command stopped (:SqPluginStop).
     void stop_plugins();
     /// Each plugin asked `health` (:SqPluginCheck), or the one `id` (or
@@ -665,16 +630,8 @@ private:
     /// health, in the code's place while shown, and on the bar only while
     /// open. :SqPluginCheck opens it; a long press on it, Back, or going to
     /// a file or Problems closes it.
-    struct HealthAsk {
-        std::string id;
-        std::atomic<bool> done = false;
-        bool found = true;
-        std::string version;
-        std::string failure;
-        std::vector<sq::tool::HealthLine> lines;
-    };
     std::vector<sq::PluginHealth> health_;
-    std::vector<std::pair<std::shared_ptr<HealthAsk>, std::jthread>> health_asks_;
+    std::uint64_t health_round_ = 0;  ///< which asking is waited for
     Scroller* health_pane_ = nullptr;
     bool health_open_ = false;   ///< its tab is on the bar
     bool health_shown_ = false;  ///< in the code's place
@@ -683,22 +640,13 @@ private:
     void show_health(bool shown);
     void close_health();
     void follow_health();
+    void health_answered(HealthAnswer answer);
     /// Back, asked first (Stage::take_back): the Health tab closed, if open.
     bool took_back() noexcept;
     /// Loads sqterm's sqplugin-hello library from the prefix through
     /// sq.plugin and shows its answer (:SqPluginTryLoad): its id and its
     /// greeting, a later interface asked for by name (plugin Sprint 3).
     void try_load_library();
-    /// A refactor being made (replace.apply): the moves to follow once done.
-    struct RefactorMade {
-        std::vector<std::pair<std::string, std::string>> moves;
-        std::size_t count = 0;
-        std::string failed;
-        std::atomic<bool> done = false;
-    };
-    std::shared_ptr<RefactorMade> refactor_made_;
-    std::jthread refactor_worker_;
-    std::jthread replace_worker_;                 ///< planning (joined, stopped, when Code goes)
     sq::gui::ContextMenu* tab_menu_ = nullptr;    ///< a tab's context menu, while open
     sq::gui::ContextMenu* depth_menu_ = nullptr;  ///< the depth's menu, while open
     std::string tab_held_;                        ///< the file whose tab was held
@@ -832,10 +780,6 @@ private:
     /// A rename's edits to files whose lines are still being found.
     std::vector<sq::code::LspEdit> pending_edits_;
     std::uint64_t diagnostics_seen_ = ~std::uint64_t{0};
-    /// What git was last asked ("status", "log", ...; empty: nothing waits),
-    /// and git.state's sequence when it was asked.
-    std::string git_asked_;
-    std::uint64_t git_seen_ = 0;
     /// A save that failed ("Not saved: ..."), in the status line until a
     /// save works or nothing is left unsaved.
     std::string said_;
