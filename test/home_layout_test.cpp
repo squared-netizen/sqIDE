@@ -119,9 +119,15 @@ std::pair<Areas, Areas> home_at(const fs::path& player, int w, int h, std::strin
     if (home != nullptr) {
         before = {home->cards_area(), home->output_area()};
     }
-    // A run that fails: Home opens its output by itself.
+    // A run that fails: Home opens its output by itself, once it has ended
+    // (its words come while it runs, before there is a failure to show).
     sqide::run_argv_on_home(app.stage, {"/bin/sh", "-c", "echo built; exit 1"}, "Build");
-    for (int i = 0; i < 200 && !shows(app.stage, "built"); ++i) {
+    const auto opened = [&] {
+        const sqide::HomeView* shown = home_view(app.stage);
+        return shown != nullptr && shown->output_area().height > 0.0F &&
+               shows(app.stage, "built");
+    };
+    for (int i = 0; i < 500 && !opened(); ++i) {
         window.frame(app);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
