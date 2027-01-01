@@ -265,7 +265,10 @@ end
 local function held_by_dump(process)
   local stack = shell("su 0 debuggerd -b " .. process)
   if not stack:find("sysTid=") then return nil end -- the dump can time out
-  if stack:find("MutexLock") and stack:find("ndk_translation::") then return true end
+  -- Its own lock, asked for by its own code: ndk_translation:: to Android 15,
+  -- berberis:: (the same library) since 16.
+  if stack:find("MutexLock") and (stack:find("ndk_translation::") or
+      stack:find("libndk_translation%.so %(berberis::")) then return true end
   print(("  process %s, a program not begun, by its dump:\n%s"):format(process, stack:sub(1, 6000)))
   return false
 end
