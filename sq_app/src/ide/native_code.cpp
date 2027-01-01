@@ -2149,7 +2149,7 @@ void NativeCode::wait_for(std::string what, std::string line) {
     request_frame();
 }
 
-bool NativeCode::waited_for(std::string_view what, std::string_view root) {
+bool code_waited_for(std::string_view what, std::string_view root) {
     return std::erase_if(waiting_for, [&](const Waiting& one) {
                return one.what == what && one.root == root;
            }) != 0;
@@ -2158,15 +2158,17 @@ bool NativeCode::waited_for(std::string_view what, std::string_view root) {
 void NativeCode::follow_waiting() {
     const auto last = std::ranges::find_last(waiting_for, shown_workspace, &Waiting::root);
     if (!last.empty()) {
-        show_status(last.begin()->line);  // over nvim's line while it lasts
         status_waits_ = true;
+        if (!cmdline_->visible()) {  // what is typed after `:` is seen all the same
+            put_status(last.begin()->line);
+        }
     } else if (std::exchange(status_waits_, false)) {
         show_status(said_);  // answered, or another workspace is shown
     }
 }
 
 void NativeCode::git_answered(const GitAnswer& answer) {
-    if (!waited_for("git", answer.cwd) || answer.cwd != shown_workspace) {
+    if (!code_waited_for("git", answer.cwd) || answer.cwd != shown_workspace) {
         return;  // another workspace was opened since
     }
     if (!answer.done) {
@@ -2569,8 +2571,10 @@ vim.keymap.set({ 'i', 's' }, '<M-h>', jump(-1, '<M-h>'), { expr = true })
     } else {
         said = std::string(grid.showmode());
     }
-    show_status(said);
-    status_vim_ = vim;  // after show_status, which forgets it
+    if (!status_waits_) {  // the line of what is waited for stays over it
+        put_status(said);
+    }
+    status_vim_ = vim;
 }
 
 void NativeCode::plain_status() {
@@ -2596,10 +2600,15 @@ void NativeCode::cmdline_pasted(sq::gui::TextField& /*field*/, std::string_view 
 
 void NativeCode::show_status(const std::string& said) {
     status_vim_ = nullptr;  // another line, maybe: nvim's is built again next
+    status_waits_ = false;  // and it stays, unless something is waited for still
     if (cmdline_->visible()) {
         cmdline_->set_visible(false);  // nvim's command line shows again if still open
         invalidate_layout();
     }
+    put_status(said);
+}
+
+void NativeCode::put_status(const std::string& said) {
     if (said != status_->text() || said.empty() == status_->visible()) {
         set_message(*status_, said);
         status_->set_visible(!said.empty());
@@ -3843,12 +3852,15 @@ void NativeCode::follow_plugin_run() {
 }
 
 void NativeCode::plugin_answered(PluginAnswer run) {
-    waited_for(run.title, run.root);
+    code_waited_for(run.title, run.root);
     if (!run.ok) {
         say_failed(run.from_home, run.text);
         return;
     }
     const sq::tool::ToolAnswer& answer = run.answer;
+    if (answer.kind == sq::tool::AnswerKind::play) {
+        return;  // what comes of it the Play window's model says (follow_play)
+    }
     const bool elsewhere = run.root != shown_workspace;
     if (elsewhere && answer.kind != sq::tool::AnswerKind::text) {
         // What it names is in a workspace no longer shown.
@@ -3892,7 +3904,7 @@ void NativeCode::plugin_answered(PluginAnswer run) {
                              answer.title.empty() ? run.title : answer.title);
             break;
         case sq::tool::AnswerKind::play:
-            break;  // the Play window's (PluginCalls)
+            break;  // said above
     }
 }
 
@@ -4236,7 +4248,7 @@ void NativeCode::take_recipes(RecipeList list) {
 }
 
 void NativeCode::made(const RefactorMade& made) {
-    waited_for("change", made.root);
+    code_waited_for("change", made.root);
     if (!made.failed.empty()) {
         show_note("Nothing changed", made.failed);
         return;
@@ -4372,7 +4384,7 @@ void NativeCode::plan_replace(std::string what, std::string with, bool pattern) 
 }
 
 void NativeCode::planned(ReplacePlan plan) {
-    waited_for("plan", plan.root);
+    code_waited_for("plan", plan.root);
     if (plan.root != shown_workspace) {
         return;  // another workspace was opened since: its files are not these
     }

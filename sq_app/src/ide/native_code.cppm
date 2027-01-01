@@ -138,6 +138,9 @@ void stop_native_helpers(const std::string& workspace);
 void start_code(sq::Stage& stage);
 /// A plugin's answer that came while another screen was shown, for Code to show.
 void keep_for_code(PluginAnswer answer);
+/// What `what` of the workspace `root` was waited for in Code is here: its
+/// status line stops saying so. Whether it was waited for.
+bool code_waited_for(std::string_view what, std::string_view root);
 
 /// The widget: the file shown, its tabs, the screens' drawers.
 class NativeCode final : public sq::gui::Widget {
@@ -316,6 +319,8 @@ private:
     void disk_chosen(std::uint32_t id);
     /// `said` in the status line over the tabs (empty: the line hidden).
     void show_status(const std::string& said);
+    /// The same, what is said for now: nvim's line, built already, comes back after.
+    void put_status(const std::string& said);
     /// The symbol row's buttons, made once.
     void make_symbols();
     /// The key row's buttons (Esc, Tab, Ctrl, the arrows, ':'), made once.
@@ -479,8 +484,7 @@ private:
                  std::string message = {});
     /// `what` asked of the model, `line` in the status line until it is answered.
     void wait_for(std::string what, std::string line);
-    /// Answered: whether `root`'s was waited for.
-    static bool waited_for(std::string_view what, std::string_view root);
+    /// The status line says what is waited for, in place of nvim's.
     void follow_waiting();
     bool status_waits_ = false;  ///< the status line says what is waited for
     /// The status line with no nvim: what was said last, or a failed save.

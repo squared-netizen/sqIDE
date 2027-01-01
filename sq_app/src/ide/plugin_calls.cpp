@@ -150,8 +150,8 @@ void PluginCalls::call(sq::messaging::Telegraph& t, PluginCall asked) {
                                                               .title = answer.title,
                                                               .root = answer.root,
                                                               .from_home = answer.from_home}));
-                     return;
                  }
+                 // A game's too: the screen that asked waits until it has this.
                  static_cast<void>(tt.send(addresses::plugin_answered, std::move(answer)));
              })});
 }

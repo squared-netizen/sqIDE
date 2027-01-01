@@ -31,7 +31,8 @@ struct PluginCall {
     bool from_home = false;       ///< a Home button's: what fails is said there
 };
 
-/// What came of it, for the screen: all but a game's start and stop.
+/// What came of it, for the screen that waits for it: every command's, once (a
+/// game's start and stop says nothing there; the Play window's model does).
 struct PluginAnswer {
     std::string title = {};  ///< `:SqgameMapOpen`
     std::string root = {};
